@@ -124,7 +124,7 @@ Prefer composition and clear responsibilities. Use Stream subclassing where it h
 
 A Skynet player account is independent of a Vendetta Online character. A player can own multiple characters. Each character has its own alliance membership and alliance permissions. A player can use the desktop client without having an active game character.
 
-The server tracks active connections. A connection references a player after successful login and a character after selection. Neither the player nor the character owns a connection. A selected character must belong to the authenticated player. The desktop client can switch characters without logging out. An in-game client uses one character for its game session. Multiboxing may produce several active connections for the same player account, each using a different character. Track these connections separately; logging in as one character must not disconnect the player's other characters.
+The server tracks active connections. A connection references a player after successful login and a character after selection. Neither the player nor the character owns a connection. A selected character must belong to the authenticated player. The desktop client can switch characters without logging out. An in-game client uses one character for its game session. Multiboxing may produce several active connections for the same player account, each using a different character. Track these connections separately; logging in as one character must not disconnect the player's other characters. A desktop client may select the same character that is active in an in-game client. Both connections remain active and can use that character's alliance permissions.
 
 Store connection-specific state using Linux::Event's `data` accessor. Create a fresh state hash for every accepted Stream; do not share a mutable hash across clients.
 
@@ -225,7 +225,6 @@ Use temporary databases and isolated network ports for automated tests. Test dis
 ## Decisions still open
 
 - How to verify in-game character identity.
-- Whether a desktop client can use the same character concurrently with an in-game client.
 - Production transport security and authentication method, based on VO networking and frame-time testing.
 - Final database schema, indexes, migration details, and data attribution.
 - Detailed wire response and error formats, permission catalog, and defaults beyond the agreed baseline.
