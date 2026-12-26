@@ -21,14 +21,15 @@ die "Invalid server address or port\n"
 
 my $loop = Linux::Event::Loop->new;
 my $app = RmlUi::Application->new(
-    title => 'Skynet Desktop Client', width => 820, height => 620,
+    title => 'Skynet Desktop Client', width => 900, height => 760,
 );
 my ($client, $requested);
 my $status = 'Disconnected';
-my ($player, $character);
+my ($player, $character, $alliance);
 my @characters;
 my $characters_dirty = 1;
 my $refresh_characters = 0;
+my $refresh_alliance = 0;
 my @messages;
 my $dirty = 1;
 
@@ -59,9 +60,11 @@ sub receive_message ($message, $bytes) {
     log_message('IN  ' . decode('UTF-8', $bytes));
     return unless $message->{ok};
     my $action = $message->{action} // '';
-    if ($action eq 'account.login_result') {
+    if ($action eq 'account.login_result' || $action eq 'account.register_result') {
         $player = $message->{player};
         $character = $message->{character};
+        $alliance = undef;
+        $refresh_alliance = $character ? 1 : 0;
         @characters = ();
         $characters_dirty = 1;
         $refresh_characters = 1;
@@ -72,6 +75,11 @@ sub receive_message ($message, $bytes) {
     }
     elsif ($action eq 'account.character_select_result') {
         $character = $message->{character};
+        $alliance = undef;
+        $refresh_alliance = 1;
+    }
+    elsif ($action =~ /\Aalliance\./ && exists $message->{alliance}) {
+        $alliance = $message->{alliance};
     }
     elsif ($action eq 'account.logout_result') {
         clear_identity();
@@ -80,10 +88,11 @@ sub receive_message ($message, $bytes) {
 
 # Reset the local account and character list on logout or disconnect.
 sub clear_identity () {
-    ($player, $character) = (undef, undef);
+    ($player, $character, $alliance) = (undef, undef, undef);
     @characters = ();
     $characters_dirty = 1;
     $refresh_characters = 0;
+    $refresh_alliance = 0;
     $dirty = 1;
 }
 
@@ -137,8 +146,8 @@ sub disconnect_server () {
 # Send a test RPC and redact credentials in the protocol inspector.
 sub send_rpc ($action = "system.ping", %fields) {
     return unless $client && $status eq 'Connected';
-    if ($action =~ /\Aaccount\./ && $host ne '127.0.0.1' && $host ne '::1') {
-        log_message('Development account actions require a loopback address');
+    if ($action =~ /\A(?:account|alliance)\./ && $host ne '127.0.0.1' && $host ne '::1') {
+        log_message('Development account and alliance actions require a loopback address');
         return;
     }
     my $message = { action => $action, %fields };
@@ -153,7 +162,9 @@ my $ok = eval {
     my $context = $app->context;
     $doc->get_element_by_id('address')->set_inner_rml(escape_rml("$host:$port"));
     for my $name (qw(connect disconnect ping database-ping counter-read counter-increment
-                     register login logout character-list character-select)) {
+                     register login logout character-list character-select
+                     alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
+                     alliance-invitations alliance-accept alliance-decline)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -164,6 +175,10 @@ my $ok = eval {
     my $password_input = $doc->get_element_by_id('password');
     my $choice_container = $doc->get_element_by_id('character-choice-container');
     my $character_select = $doc->get_element_by_id('character-choice');
+    my $alliance_name = $doc->get_element_by_id('alliance-name');
+    my $lookup_name = $doc->get_element_by_id('lookup-name');
+    my $target_id = $doc->get_element_by_id('target-id');
+    my $invitation_id = $doc->get_element_by_id('invitation-id');
     my $log = $doc->get_element_by_id('log');
     my $log_height;
 
@@ -194,6 +209,21 @@ my $ok = eval {
             send_rpc('account.character_select',
                 character_id => $character_select->get_attribute('value') // '',
             ) if $action eq 'character-select';
+            send_rpc('alliance.create', name => $alliance_name->get_attribute('value') // '')
+                if $action eq 'alliance-create';
+            send_rpc('alliance.status') if $action eq 'alliance-status';
+            send_rpc('alliance.leave') if $action eq 'alliance-leave';
+            send_rpc('alliance.find_character', name => $lookup_name->get_attribute('value') // '')
+                if $action eq 'alliance-find';
+            send_rpc('alliance.invite', target_character_id => $target_id->get_attribute('value') // '')
+                if $action eq 'alliance-invite';
+            send_rpc('alliance.remove', target_character_id => $target_id->get_attribute('value') // '')
+                if $action eq 'alliance-remove';
+            send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
+            send_rpc('alliance.accept', invitation_id => $invitation_id->get_attribute('value') // '')
+                if $action eq 'alliance-accept';
+            send_rpc('alliance.decline', invitation_id => $invitation_id->get_attribute('value') // '')
+                if $action eq 'alliance-decline';
         }
 
         # Keep socket handling and SDL work on the same main thread.
@@ -201,6 +231,10 @@ my $ok = eval {
         if ($refresh_characters) {
             $refresh_characters = 0;
             send_rpc('account.character_list');
+        }
+        if ($refresh_alliance) {
+            $refresh_alliance = 0;
+            send_rpc('alliance.status');
         }
         if ($characters_dirty) {
             # RmlUi moves options into its internal widget. Replace the whole
@@ -240,6 +274,9 @@ my $ok = eval {
             my $identity = $player ? $player->{username} : 'Not logged in';
             $identity .= ' / ' . $character->{name} if $character;
             $doc->get_element_by_id('identity')->set_inner_rml(escape_rml($identity));
+            my $membership = $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')'
+                : ($character ? 'No alliance' : 'Select a character');
+            $doc->get_element_by_id('alliance-status-text')->set_inner_rml(escape_rml($membership));
             $log->set_inner_rml(join '', map {
                 '<div class="entry">' . escape_rml($_) . '</div>'
             } @messages);

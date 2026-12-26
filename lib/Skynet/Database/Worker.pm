@@ -5,6 +5,7 @@ use DBI;
 use DBD::SQLite 1.76;
 use DBD::SQLite::Constants qw(DBD_SQLITE_STRING_MODE_UNICODE_STRICT);
 use Skynet::Database::Account;
+use Skynet::Database::Alliance;
 
 # Open the SQLite database and initialize its small development schema.
 sub new ($class, $path) {
@@ -29,7 +30,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version != 1 && $version != 2) {
+    elsif ($version != 1 && $version != 2 && $version != 3) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -59,13 +60,22 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 2');
         $dbh->commit;
     }
+    if ($version < 3) {
+        $dbh->begin_work;
+        Skynet::Database::Alliance->create_schema($dbh);
+        $dbh->do('PRAGMA user_version = 3');
+        $dbh->commit;
+    }
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
         dbh => $dbh, accounts => Skynet::Database::Account->new($dbh),
+        alliances => Skynet::Database::Alliance->new($dbh),
     }, $class;
     $self->_counter;
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
-    $dbh->selectrow_array('SELECT id, player_id, name FROM characters LIMIT 0');
+    $dbh->selectrow_array('SELECT id, player_id, name, alliance_id FROM characters LIMIT 0');
+    $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
+    $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
     return $self;
 }
 
@@ -118,18 +128,29 @@ sub execute ($self, $request) {
         return { id => $id, ok => 1, result => { value => $value } };
     }
 
-    # Resolve only the account operations explicitly supported by the worker.
-    my %account_methods = (
-        'account.register' => 'register',
-        'account.login' => 'login',
-        'account.character_list' => 'character_list',
-        'account.character_select' => 'character_select',
+    # Resolve only the operations explicitly supported by each worker module.
+    my %methods = (
+        'account.register' => ['accounts', 'register'],
+        'account.login' => ['accounts', 'login'],
+        'account.character_list' => ['accounts', 'character_list'],
+        'account.character_select' => ['accounts', 'character_select'],
+        'alliance.status' => ['alliances', 'status'],
+        'alliance.create' => ['alliances', 'create'],
+        'alliance.find_character' => ['alliances', 'find_character'],
+        'alliance.invite' => ['alliances', 'invite'],
+        'alliance.invitations' => ['alliances', 'invitations'],
+        'alliance.accept' => ['alliances', 'accept'],
+        'alliance.decline' => ['alliances', 'decline'],
+        'alliance.leave' => ['alliances', 'leave'],
+        'alliance.remove' => ['alliances', 'remove'],
     );
-    if (my $method = $account_methods{$operation}) {
-        my $reply = eval { $self->{accounts}->$method($params) };
+    if (my $handler = $methods{$operation}) {
+        my ($module, $method) = @$handler;
+        my $reply = eval { $self->{$module}->$method($params) };
         unless ($reply) {
+            eval { $self->{dbh}->rollback unless $self->{dbh}{AutoCommit} };
             # Do not log credentials or query parameters.
-            warn "Database account operation failed\n";
+            warn "Database operation failed\n";
             return { id => $id, ok => 0, error => 'Database operation failed' };
         }
         return { id => $id, %$reply };

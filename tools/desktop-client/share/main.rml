@@ -33,6 +33,26 @@
         <button id="character-list">Refresh</button>
     </div>
     <div id="identity">Not logged in</div>
+    <div id="alliance-status-text">Select a character</div>
+    <div id="alliance-controls">
+        <input id="alliance-name" type="text" placeholder="Alliance name" maxlength="64"/>
+        <button id="alliance-create">Create Alliance</button>
+        <button id="alliance-status">Status / Members</button>
+        <button id="alliance-leave">Leave</button>
+    </div>
+    <div id="invite-controls">
+        <input id="lookup-name" type="text" placeholder="Character name"/>
+        <button id="alliance-find">Find</button>
+        <input id="target-id" type="text" placeholder="Character ID"/>
+        <button id="alliance-invite">Invite</button>
+        <button id="alliance-remove">Remove</button>
+    </div>
+    <div id="invitation-controls">
+        <button id="alliance-invitations">Invitations</button>
+        <input id="invitation-id" type="text" placeholder="Invitation ID"/>
+        <button id="alliance-accept">Accept</button>
+        <button id="alliance-decline">Decline</button>
+    </div>
     <div id="label">Protocol messages</div>
     <div id="log"></div>
 </body>

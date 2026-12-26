@@ -17,6 +17,7 @@ use Skynet::Database;
 use Skynet::RPC;
 use Skynet::RPC::System;
 use Skynet::RPC::Account;
+use Skynet::RPC::Alliance;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -46,6 +47,7 @@ sub new ($class, %option) {
     $self->{rpc} = Skynet::RPC->new(
         system => Skynet::RPC::System->new(server => $self),
         account => Skynet::RPC::Account->new(server => $self),
+        alliance => Skynet::RPC::Alliance->new(server => $self),
     );
     return $self;
 }

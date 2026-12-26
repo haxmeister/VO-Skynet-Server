@@ -84,7 +84,8 @@ ok(!status($a)->{player}, 'new connection is unauthenticated');
 ok(!call($a, 'character_list')->{ok}, 'character RPC requires login');
 ok(!call($a, 'register', username => 'Alice', password => '')->{ok}, 'reject empty password');
 ok(call($a, 'register', username => 'Alice', password => $password)->{ok}, 'account registered');
-ok(!status($a)->{player}, 'registration does not log in');
+ok(status($a)->{player}, 'registration logs in automatically');
+ok(call($a, 'logout')->{ok}, 'logout before testing duplicate registration');
 ok(!call($a, 'register', username => 'ALICE', password => $password)->{ok}, 'case-insensitive duplicate rejected');
 my $wrong = call($a, 'login', username => 'alice', password => 'z', character_name => 'Unwanted');
 my $missing = login($a, 'nobody');
@@ -145,6 +146,7 @@ is_deeply(status($b)->{character}, $second, 'logout leaves other sessions intact
 
 my $other = connect_peer();
 ok(call($other, 'register', username => 'Bob', password => $password)->{ok}, 'another account registered');
+ok(call($other, 'logout')->{ok}, 'logout before login test');
 my $bob = login($other, 'Bob')->{player};
 isnt($bob->{id}, $player->{id}, 'different account ID');
 is_deeply(call($other, 'character_list', player_id => $player->{id})->{characters}, [],
@@ -187,7 +189,7 @@ $server->stop;
 
 # Inspect the migrated database only from the test; the server never opens it.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 2, 'v1 database migrated to v2');
+is($dbh->selectrow_array('PRAGMA user_version'), 3, 'v1 database migrated to v3');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 17, 'migration preserves counter');
 my $hashes = $dbh->selectcol_arrayref('SELECT password_hash FROM players ORDER BY id');
 is(scalar @$hashes, 2, 'two hashed credentials stored');

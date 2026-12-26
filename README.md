@@ -26,8 +26,9 @@ JSON messages. The categorized RPC router supports `system.ping`. The
 standalone database worker accepts asynchronous requests over private pipes.
 It owns all SQLite reads and writes. A development counter tests persistent
 storage. Development accounts support registration, login, logout and
-automatic game character association, listing and desktop selection. Alliance membership and asteroid
-import are not implemented yet.
+automatic game character association, listing and desktop selection. Alliance
+creation, invitations and basic membership are now available. Permission
+delegation and asteroid import are not implemented yet.
 
 Run it from the repository root:
 
@@ -70,8 +71,8 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 Skynet databases are migrated to version 2 automatically
-without losing the counter. The worker restricts database files to the owner.
+database. Version 1 and 2 Skynet databases are migrated to version 3 automatically
+without losing the counter, accounts or characters. The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
 
 To exercise the worker by itself:
@@ -108,7 +109,7 @@ desktop inspector hides outgoing passwords.
 | `account.character_select` | `character_id` |
 
 Each reply has the action name with `_result` appended and an `ok` field.
-Registration does not log in. Login returns a `player` identity and a
+Registration logs in automatically, without selecting a character. Login returns a `player` identity and a
 `character` identity (null for desktop login). Game login supplies its
 current character name. After verifying the password, Skynet finds or adds
 that character on the account and selects it for this game connection.
@@ -127,7 +128,7 @@ Skynet imposes no naming rules beyond a nonempty value. For now, the server
 matches names within an account to existing Skynet character IDs. These are
 not verified VO identities. We will investigate stable game IDs and verify
 ownership before production use. The actual VO plugin, character removal,
-alliance management, and production transport security are future work.
+permission delegation, and production transport security are future work.
 Character management may use a web interface later.
 
 To simulate a game login before the VO plugin is built, register a disposable
@@ -140,6 +141,43 @@ terminal. Enter a JSON line using the username and test password you registered:
 
 Click **Refresh** in the logged-in desktop client, choose the character in
 the list, and click **Select**.
+
+## Development alliances
+
+Select a character before using any alliance RPC. Each character can be
+in only one alliance at a time. An alliance name must be nonblank and
+at most 64 characters; names are unique (case-insensitive).
+
+| Action | Fields |
+| --- | --- |
+| `alliance.create` | `name` |
+| `alliance.status` | None |
+| `alliance.find_character` | `name` (exact character name) |
+| `alliance.invite` | `target_character_id` |
+| `alliance.invitations` | None |
+| `alliance.accept` | `invitation_id` |
+| `alliance.decline` | `invitation_id` |
+| `alliance.remove` | `target_character_id` |
+| `alliance.leave` | None |
+
+All replies use the action with `_result` appended and an `ok` field.
+Creating an alliance makes the selected character its administrator.
+The administrator may send invitations and remove other members. The
+recipient must accept the invitation to join. Joining clears any other
+invitations for that character. A regular member can leave an alliance.
+Administrators cannot leave or remove themselves until administration
+transfer or alliance disbanding is implemented.
+
+The `status` reply contains the current `alliance` (or null) and its
+`members`. Creating, accepting, leaving, and removing also return this
+status. Character lookup returns matching names and Skynet IDs without
+exposing account usernames. Invitation listing returns only invitations
+for the selected character.
+
+The worker reads current membership for every alliance operation rather
+than caching permissions. Changes apply across game and desktop connections.
+Administrative permission delegation is a later milestone. All alliance
+RPCs are still restricted to local development.
 
 ## Tests
 

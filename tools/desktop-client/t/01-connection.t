@@ -67,7 +67,9 @@ sub account_request ($action, %fields) {
 }
 
 my %credentials = (username => 'TestDesktop', password => 'p');
-ok(account_request('register', %credentials)->{ok}, 'desktop account registered');
+my $registration = account_request('register', %credentials);
+ok($registration->{ok} && $registration->{player}, 'desktop registration logs in');
+ok(account_request('logout')->{ok}, 'logout before simulated game login');
 my $simulated_game = account_request('login', %credentials, character_name => 'Test Pilot!');
 ok($simulated_game->{ok}, 'simulated game logged in');
 my $character = $simulated_game->{character};
@@ -80,6 +82,12 @@ unlike($received[-1][1], qr/password/, 'login reply contains no password field')
 is_deeply(account_request('character_list')->{characters}, [$character], 'desktop lists characters');
 is_deeply(account_request('character_select', character_id => $character->{id})->{character},
     $character, 'desktop selects a character');
+$client->send_message({ action => 'alliance.create', name => 'Desktop Alliance' });
+ok(wait_until(sub { $received[-1][0]{action} eq 'alliance.create_result' }), 'desktop receives alliance creation result');
+is($received[-1][0]{alliance}{role}, 'administrator', 'desktop selected character becomes administrator');
+$client->send_message({ action => 'alliance.status' });
+ok(wait_until(sub { $received[-1][0]{action} eq 'alliance.status_result' }), 'desktop receives alliance status');
+is($received[-1][0]{members}[0]{id}, $character->{id}, 'desktop sees alliance member');
 ok(account_request('logout')->{ok}, 'desktop logged out');
 
 $client->close;

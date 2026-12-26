@@ -55,7 +55,10 @@ sub register ($self, $params) {
         ON CONFLICT(username) DO NOTHING
     }, undef, $params->{username}, $hash);
     return { ok => 0, error => 'Username already in use' } unless $inserted > 0;
-    return { ok => 1, result => {} };
+    return { ok => 1, result => {
+        player => { id => 0 + $dbh->sqlite_last_insert_rowid, username => $params->{username} },
+        character => undef,
+    } };
 }
 
 # Verify account credentials and attach the current game character when supplied.

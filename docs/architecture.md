@@ -24,6 +24,18 @@ Regular alliance members can submit asteroid scans, search their alliance's aste
 
 Keep invitation, removal, role assignment, and role management permissions separate. Prevent users from granting themselves unauthorized powers. Server administration is separate from alliance administration.
 
+The first membership milestone permits administrator invitations and removal,
+recipient acceptance or decline, and regular member departure. The
+administrator cannot leave until transfer or disbanding is implemented.
+Store one nullable alliance ID on the character row, the administrator
+character ID on the alliance row, and invitations in their own table.
+Joining clears the recipient's remaining invitations. Check membership
+and administration in the worker for each operation; this avoids stale
+authorization across connections. Add in-memory permission state when
+broadcasts and chat require it, and keep it updated across connections.
+Delegated permissions, including granting a regular member invitation
+permission, remain the next step.
+
 The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated characters can contribute to the public data. Design for voluntary publication of alliance data later.
 
 Collect scans automatically when the game API permits it. Validate scans, avoid duplicate asteroid records, track contributions, and protect valid records from bad updates. Preserve the original Flyboy backup during migration. Verify the imported data before using it. Do not put the raw database backup, credentials, or private alliance data in this public repository.
@@ -64,8 +76,9 @@ defaults to `skynet.sqlite3`; change its location with `--database PATH`.
 Use SQLite's application ID and schema version to identify a Skynet
 database. Refuse unrelated files instead of modifying them. The first
 schema contained only a development counter. Version 2 adds players and
-characters via an in-place migration that preserves the counter. The schema
-does not yet include alliances or asteroid data. Password hashing and
+characters via an in-place migration that preserves the counter. Version 3 adds alliances, a nullable alliance ID on each character,
+and persistent invitations while preserving existing data. It does not
+yet include asteroid data. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 
@@ -88,6 +101,7 @@ lib/
         Protocol.pm
         RPC.pm
         RPC/
+            Handler.pm
             Account.pm
             Alliance.pm
             Chat.pm
@@ -98,6 +112,7 @@ lib/
         Database/
             Worker.pm
             Account.pm
+            Alliance.pm
 t/
 tools/
     desktop-client/
@@ -117,9 +132,11 @@ LICENSE
 | Skynet::Protocol | Shared JSON encoding, decoding, and basic message validation. No socket, player, or database logic. |
 | Skynet::RPC | Routes requests to the proper RPC category and method. |
 | Skynet::RPC::* | Application operations grouped by subject. |
+| Skynet::RPC::Handler | Shared identity-scoped request callbacks; no remotely callable RPC methods. |
 | Skynet::Database | Main-process database request API, pending callbacks, IPC, and worker lifecycle. No SQL. |
 | Skynet::Database::Worker | SQLite connection, schema setup, and operation dispatch, in the database process. |
 | Skynet::Database::Account | Account and character SQL and password verification, in the database process. |
+| Skynet::Database::Alliance | Alliance membership, invitations and authorization checks in the database process. |
 
 Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
 
@@ -151,7 +168,7 @@ $stream->data->{character} = $character;
 
 Provide short accessors such as `$client->player`, `$client->character`, and `$client->authenticated` on the Connection subclass.
 
-A new connection has no player or character. Login loads a trusted player identity and account permissions. Character selection loads the character's membership and permissions. When a connection closes, remove it from the registry and release both references. Do not change persistent identities. Ignore login and character selection results that arrive for a closed connection or an outdated request.
+A new connection has no player or character. Successful registration also logs the player in. Login loads a trusted player identity and account permissions. Character selection loads the character's membership and permissions. When a connection closes, remove it from the registry and release both references. Do not change persistent identities. Ignore login and character selection results that arrive for a closed connection or an outdated request.
 
 The server must use the authenticated player and selected character instead of trusting names, alliance IDs, or permissions claimed in incoming messages. Account-level actions use player permissions. Alliance actions use only the selected character's membership and permissions; do not combine permissions from multiple characters on the same account. Update active authorization state when permissions or the selected character change. Avoid circular references; use weak references when an owned object needs a reference back to its owner.
 

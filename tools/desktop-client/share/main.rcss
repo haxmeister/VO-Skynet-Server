@@ -19,7 +19,8 @@ body {
     margin-left: 16px;
 }
 #address { display: block; color: #a1b3c3; margin-bottom: 18px; }
-#controls, #counter-controls, #account-controls, #character-controls { display: block; margin-bottom: 12px; }
+#controls, #counter-controls, #account-controls, #character-controls,
+#alliance-controls, #invite-controls, #invitation-controls { display: block; margin-bottom: 10px; }
 button {
     display: inline-block;
     background-color: #23465a;
@@ -46,7 +47,8 @@ select selectarrow { width: 18px; height: 20px; background-color: #49748d; }
 select selectbox { background-color: #0a1520; border: 1px #49748d; }
 select option { display: block; padding: 6px 8px; }
 select option:hover, select option:checked { background-color: #376480; }
-#identity { display: block; color: #efac63; margin-bottom: 10px; }
+#identity, #alliance-status-text { display: block; color: #efac63; margin-bottom: 8px; }
+#target-id, #invitation-id { width: 110px; }
 button:hover { background-color: #376480; }
 #label { display: block; color: #8ec7db; margin-bottom: 8px; }
 #log {

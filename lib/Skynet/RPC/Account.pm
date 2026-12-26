@@ -1,35 +1,9 @@
 package Skynet::RPC::Account;
 
 use v5.36;
-use Scalar::Util qw(weaken);
+use parent 'Skynet::RPC::Handler';
 use Skynet::Player;
 use Skynet::Character;
-
-# Create the handler for account login and character selection.
-sub new ($class, %option) {
-    my $self = bless { server => $option{server} }, $class;
-    weaken($self->{server});
-    return $self;
-}
-
-# Send a result or a validation error using the matching response action.
-sub _reply ($self, $client, $action, %reply) {
-    $client->send_message({ action => $action . '_result', %reply });
-}
-
-# Reject account operations outside the loopback development listener.
-sub _enabled ($self, $client, $action) {
-    return 1 if $self->{server}->development_accounts;
-    $self->_reply($client, $action, ok => 0, error => 'Development accounts require a loopback listener');
-    return 0;
-}
-
-# Require login for operations that act on a player's characters.
-sub _require_player ($self, $client, $action) {
-    return 1 if $client->authenticated;
-    $self->_reply($client, $action, ok => 0, error => 'Login required');
-    return 0;
-}
 
 # Validate the username and password without logging either credential.
 sub _credentials ($self, $client, $action, $message) {
@@ -43,35 +17,7 @@ sub _credentials ($self, $client, $action, $message) {
     return { username => $username, password => $password };
 }
 
-# Submit an identity operation and discard replies invalidated by logout or disconnect.
-sub _request ($self, $client, $action, $params, $success) {
-    my $state = $client->data;
-    if ($state->{identity_pending}) {
-        $self->_reply($client, $action, ok => 0, error => 'Account request pending');
-        return;
-    }
-
-    my $token = ++$state->{identity_sequence};
-    $state->{identity_pending} = $token;
-    my $target = $client;
-    weaken($target);
-    $self->{server}->database->request($action, $params, sub ($reply) {
-        return unless $target && !$target->is_closed;
-        my $state = $target->data;
-        return unless ($state->{identity_pending} // 0) == $token;
-        delete $state->{identity_pending};
-
-        if ($reply->{ok}) {
-            my $result = $success->($target, $reply->{result});
-            $self->_reply($target, $action, ok => 1, %$result);
-        }
-        else {
-            $self->_reply($target, $action, ok => 0, error => $reply->{error});
-        }
-    });
-}
-
-# Create an account without changing the connection's login state.
+# Register an account and log this connection in immediately.
 sub rpc_register ($self, $client, $message) {
     my $action = 'account.register';
     return unless $self->_enabled($client, $action);
@@ -79,7 +25,9 @@ sub rpc_register ($self, $client, $message) {
         return $self->_reply($client, $action, ok => 0, error => 'Log out first');
     }
     my $params = $self->_credentials($client, $action, $message) or return;
-    $self->_request($client, $action, $params, sub ($target, $result) { return {} });
+    $self->_request($client, $action, $params, sub ($target, $result) {
+        return $self->_set_identity($target, $result);
+    });
 }
 
 # Authenticate an account and optionally attach the current game character.
@@ -99,16 +47,21 @@ sub rpc_login ($self, $client, $message) {
         $params->{character_name} = $name;
     }
     $self->_request($client, $action, $params, sub ($target, $result) {
-        my $state = $target->data;
-        $state->{player} = Skynet::Player->new(%{ $result->{player} });
-        $state->{character} = $result->{character}
-            ? Skynet::Character->new(%{ $result->{character} }) : undef;
-        $state->{game_session} = defined($state->{character}) ? 1 : 0;
-        return {
-            player => $target->player->as_hash,
-            character => $target->character ? $target->character->as_hash : undef,
-        };
+        return $self->_set_identity($target, $result);
     });
+}
+
+# Install the trusted identity returned by the worker, for registration or login.
+sub _set_identity ($self, $target, $result) {
+    my $state = $target->data;
+    $state->{player} = Skynet::Player->new(%{ $result->{player} });
+    $state->{character} = $result->{character}
+        ? Skynet::Character->new(%{ $result->{character} }) : undef;
+    $state->{game_session} = defined($state->{character}) ? 1 : 0;
+    return {
+        player => $target->player->as_hash,
+        character => $target->character ? $target->character->as_hash : undef,
+    };
 }
 
 # Clear only this connection's identity and invalidate pending identity replies.

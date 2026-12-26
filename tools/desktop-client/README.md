@@ -31,8 +31,9 @@ automatically.
 
 1. Connect to the local server.
 2. Enter a username and any nonempty disposable test password.
-3. Click **Register**. Enter the same password again and click **Login**.
-   The password field is cleared after each request; the inspector redacts it.
+3. Click **Register** to create the account and log in automatically.
+   For an existing account, click **Login** instead. The password field
+   is cleared after each request; the inspector redacts it.
 4. If you have no characters yet, simulate a game login in another terminal
    using `nc 127.0.0.1 6736` and the following JSON line with your own
    disposable account details:
@@ -49,6 +50,26 @@ automatically.
 
 There is no manual character creation in the desktop client. The actual
 VO plugin is not implemented in this milestone.
+
+## Test alliances
+
+1. Select a character from your account.
+2. Enter a name and click **Create Alliance**. Click **Status / Members** to
+   inspect its members and your role.
+3. In another desktop or simulated game client, register another account,
+   attach a different character, and log in.
+4. On the alliance administrator's desktop, enter the other character's name
+   and click **Find**. Copy its Skynet ID from the inspector into
+   **Character ID**, then click **Invite**.
+5. On the invited character's desktop, click **Invitations**. Enter the
+   invitation ID shown in the inspector and click **Accept** or **Decline**.
+6. Use **Status / Members** to check membership on both connections.
+   An administrator may use **Remove** with a member's ID. A regular
+   member may use **Leave**.
+
+The membership label updates after a successful operation on this client.
+Use **Status / Members** to refresh changes made by another session.
+Permission delegation and administrator transfer/disband are not implemented yet.
 
 The character records are for development only; no VO character ownership
 verification has been implemented. Account actions require a loopback
