@@ -11,7 +11,7 @@ WriteMakefile(
         'Linux::Event' => '0.122',
         'JSON::PP'     => 0,
         'DBI'          => 0,
-        'DBD::SQLite'  => 0,
+        'DBD::SQLite'  => '1.76',
         'Crypt::Argon2' => '0.010',
     },
     TEST_REQUIRES => {

@@ -66,13 +66,17 @@ sub account_request ($action, %fields) {
     return $reply;
 }
 
-my %credentials = (username => 'TestDesktop', password => 'desktop test password');
+my %credentials = (username => 'TestDesktop', password => 'p');
 ok(account_request('register', %credentials)->{ok}, 'desktop account registered');
+my $simulated_game = account_request('login', %credentials, character_name => 'Test Pilot!');
+ok($simulated_game->{ok}, 'simulated game logged in');
+my $character = $simulated_game->{character};
+ok($character->{id}, 'game login created and selected a character');
+ok(account_request('logout')->{ok}, 'simulated game logged out');
 my $logged_in = account_request('login', %credentials);
-ok($logged_in->{ok}, 'desktop logged in');
+ok($logged_in->{ok}, 'desktop logged in without selecting or creating a character');
+ok(!defined $logged_in->{character}, 'desktop starts with no character');
 unlike($received[-1][1], qr/password/, 'login reply contains no password field');
-my $character = account_request('character_create', name => 'Test Pilot')->{character};
-ok($character->{id}, 'desktop created a character');
 is_deeply(account_request('character_list')->{characters}, [$character], 'desktop lists characters');
 is_deeply(account_request('character_select', character_id => $character->{id})->{character},
     $character, 'desktop selects a character');

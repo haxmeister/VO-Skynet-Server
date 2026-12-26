@@ -3,7 +3,7 @@
 This development tool uses the same TCP and JSON protocol as the game client
 will use. It can connect, disconnect, send a server or database ping, and display incoming and
 outgoing JSON. It can also register and log in to a development account
-and create, list and select characters.
+and choose from the characters already linked by game login.
 
 Install RmlUi 0.06 or later on your graphical desktop, in addition to the
 server dependencies. Run these commands from the repository root:
@@ -30,15 +30,25 @@ automatically.
 ## Test account login
 
 1. Connect to the local server.
-2. Enter a username and a disposable test password of at least 15 characters.
+2. Enter a username and any nonempty disposable test password.
 3. Click **Register**. Enter the same password again and click **Login**.
    The password field is cleared after each request; the inspector redacts it.
-4. Enter a character name and click **Create**. Click **List** to see the
-   character IDs in the inspector.
-5. Enter a character ID and click **Select**. The current account and
-   character appear above the inspector.
+4. If you have no characters yet, simulate a game login in another terminal
+   using `nc 127.0.0.1 6736` and the following JSON line with your own
+   disposable account details:
+
+   ```json
+   {"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
+   ```
+
+5. Click **Refresh**. Choose the character by name from the dropdown and
+   click **Select**. The current account and character appear above the
+   inspector. The list also loads automatically at desktop login.
 6. Open another desktop client, log in using the same account, and select a
    character. Both connections remain independent. Try **Logout** on one.
+
+There is no manual character creation in the desktop client. The actual
+VO plugin is not implemented in this milestone.
 
 The character records are for development only; no VO character ownership
 verification has been implemented. Account actions require a loopback

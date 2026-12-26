@@ -58,7 +58,7 @@ sub register ($self, $params) {
     return { ok => 1, result => {} };
 }
 
-# Verify account credentials and return only the authenticated identity.
+# Verify account credentials and attach the current game character when supplied.
 sub login ($self, $params) {
     my $player = $self->{dbh}->selectrow_hashref(
         'SELECT id, username, password_hash FROM players WHERE username = ?',
@@ -71,22 +71,26 @@ sub login ($self, $params) {
     return { ok => 0, error => 'Invalid username or password' }
         unless $player && $matches;
     delete $player->{password_hash};
-    return { ok => 1, result => $player };
+
+    my $character;
+    if (exists $params->{character_name}) {
+        $character = $self->_attach_character($player->{id}, $params->{character_name});
+    }
+    return { ok => 1, result => { player => $player, character => $character } };
 }
 
-# Add a development character to the authenticated player's account.
-sub character_create ($self, $params) {
+# Find or add the current game character after successful account authentication.
+sub _attach_character ($self, $player_id, $name) {
     my $dbh = $self->{dbh};
-    my $inserted = $dbh->do(q{
+    $dbh->do(q{
         INSERT INTO characters (player_id, name) VALUES (?, ?)
         ON CONFLICT(player_id, name) DO NOTHING
-    }, undef, $params->{player_id}, $params->{name});
-    return { ok => 0, error => 'Character already exists on this account' }
-        unless $inserted > 0;
-    return { ok => 1, result => {
-        id => 0 + $dbh->sqlite_last_insert_rowid,
-        player_id => $params->{player_id}, name => $params->{name},
-    } };
+    }, undef, $player_id, $name);
+    my $character = $dbh->selectrow_hashref(
+        'SELECT id, player_id, name FROM characters WHERE player_id = ? AND name = ?',
+        undef, $player_id, $name,
+    ) or die "Could not attach game character\n";
+    return $character;
 }
 
 # List only the characters owned by the authenticated player.

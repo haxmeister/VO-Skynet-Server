@@ -18,17 +18,19 @@
     </div>
     <div id="account-controls">
         <input id="username" type="text" placeholder="Username" maxlength="32"/>
-        <input id="password" type="password" placeholder="Test password" maxlength="128"/>
+        <input id="password" type="password" placeholder="Test password"/>
         <button id="register">Register</button>
         <button id="login">Login</button>
         <button id="logout">Logout</button>
     </div>
     <div id="character-controls">
-        <input id="character-name" type="text" placeholder="Character name" maxlength="32"/>
-        <button id="character-create">Create</button>
-        <button id="character-list">List</button>
-        <input id="character-id" type="text" placeholder="ID" maxlength="15"/>
+        <span id="character-choice-container">
+            <select id="character-choice">
+                <option value="">Choose character</option>
+            </select>
+        </span>
         <button id="character-select">Select</button>
+        <button id="character-list">Refresh</button>
     </div>
     <div id="identity">Not logged in</div>
     <div id="label">Protocol messages</div>

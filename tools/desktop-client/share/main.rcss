@@ -28,7 +28,7 @@ button {
     padding: 8px 16px;
     margin-right: 10px;
 }
-input {
+input, select {
     display: inline-block;
     width: 150px;
     height: 20px;
@@ -39,7 +39,13 @@ input {
     border: 1px #49748d;
 }
 #password { width: 190px; }
-#character-id { width: 64px; }
+#character-choice-container { display: inline-block; }
+#character-choice { width: 250px; }
+select selectvalue { color: #f1f6fa; }
+select selectarrow { width: 18px; height: 20px; background-color: #49748d; }
+select selectbox { background-color: #0a1520; border: 1px #49748d; }
+select option { display: block; padding: 6px 8px; }
+select option:hover, select option:checked { background-color: #376480; }
 #identity { display: block; color: #efac63; margin-bottom: 10px; }
 button:hover { background-color: #376480; }
 #label { display: block; color: #8ec7db; margin-bottom: 8px; }

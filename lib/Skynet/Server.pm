@@ -159,6 +159,7 @@ sub _disconnected ($self, $client) {
     return unless delete $self->{connections}{$id};
     delete $client->data->{rpc};
     delete $client->data->{identity_pending};
+    delete $client->data->{game_session};
     $client->data->{player} = undef;
     $client->data->{character} = undef;
     say "Connection $id closed";

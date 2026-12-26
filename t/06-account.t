@@ -1,4 +1,5 @@
 use v5.36;
+use utf8;
 use Test::More;
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
@@ -9,7 +10,9 @@ use Skynet::Protocol;
 
 my $directory = tempdir(CLEANUP => 1);
 my $path = "$directory/skynet.sqlite3";
-my $password = 'development test password';
+my $password = 'x'; # Disposable local test password.
+my $first_name = 'Pilot One! (Ä)';
+my $second_name = 'Pilot Two?';
 my $server;
 
 # Start a real server with the same isolated database on a new port.
@@ -79,16 +82,16 @@ start_server();
 my $a = connect_peer();
 ok(!status($a)->{player}, 'new connection is unauthenticated');
 ok(!call($a, 'character_list')->{ok}, 'character RPC requires login');
-ok(!call($a, 'register', username => 'a', password => 'short')->{ok}, 'reject invalid credentials');
+ok(!call($a, 'register', username => 'Alice', password => '')->{ok}, 'reject empty password');
 ok(call($a, 'register', username => 'Alice', password => $password)->{ok}, 'account registered');
 ok(!status($a)->{player}, 'registration does not log in');
 ok(!call($a, 'register', username => 'ALICE', password => $password)->{ok}, 'case-insensitive duplicate rejected');
-my $wrong = login($a, 'alice', 'incorrect test password');
+my $wrong = call($a, 'login', username => 'alice', password => 'z', character_name => 'Unwanted');
 my $missing = login($a, 'nobody');
 is($wrong->{error}, $missing->{error}, 'unknown account and bad password have same error');
 ok(!$wrong->{ok}, 'bad password rejected');
 send_messages($a,
-    { action => 'account.login', username => 'alice', password => $password },
+    { action => 'account.login', username => 'alice', password => $password, character_name => $first_name },
     { action => 'system.ping' },
 );
 is(receive($a)->{action}, 'system.pong', 'network ping bypasses password verification');
@@ -99,24 +102,36 @@ my $player = $logged_in->{player};
 is($player->{username}, 'Alice', 'stored username returned');
 ok(!exists $player->{password_hash} && !exists $player->{password}, 'no credentials returned');
 isa_ok($server->connection(1)->player, 'Skynet::Player');
-ok(!$server->connection(1)->character, 'login does not select a character');
-ok(!login($a, 'alice')->{ok}, 'cannot silently replace a logged-in identity');
-my $first = call($a, 'character_create', name => 'Pilot One')->{character};
-my $second = call($a, 'character_create', name => 'Pilot Two')->{character};
-ok($first->{id} && $second->{id}, 'two character records created');
-is($first->{player_id}, $player->{id}, 'character owner comes from authenticated account');
-ok(!call($a, 'character_create', name => 'pilot one')->{ok}, 'duplicate character name on account rejected');
-is_deeply(call($a, 'character_list')->{characters}, [$first, $second], 'both characters listed');
-is_deeply(call($a, 'character_select', character_id => $first->{id})->{character},
-    $first, 'first connection selected Pilot One');
+my $first = $logged_in->{character};
+ok($first->{id}, 'game login attaches first character automatically');
+is($first->{name}, $first_name, 'game name preserved including punctuation and UTF-8');
+is($first->{player_id}, $player->{id}, 'character owner is authenticated account');
 isa_ok($server->connection(1)->character, 'Skynet::Character');
+ok(!login($a, 'alice')->{ok}, 'cannot silently replace a logged-in identity');
+ok(call($a, 'logout')->{ok}, 'game character logs out');
+my $rejoin = call($a, 'login', username => 'Alice', password => $password, character_name => $first_name);
+is_deeply($rejoin->{character}, $first, 'same game character reuses persistent ID');
 
 my $b = connect_peer();
-is_deeply(login($b, 'Alice')->{player}, $player, 'second connection logs in as same player');
-is_deeply(call($b, 'character_select', character_id => $second->{id})->{character},
-    $second, 'second connection selects another character');
+my $second_login = call($b, 'login', username => 'Alice', password => $password, character_name => $second_name);
+is_deeply($second_login->{player}, $player, 'second connection logs in as same player');
+my $second = $second_login->{character};
+is($second->{name}, $second_name, 'second game login selects its own character');
+isnt($second->{id}, $first->{id}, 'different characters have distinct IDs');
+is_deeply(call($b, 'character_list')->{characters}, [$first, $second],
+    'only the two authenticated game characters are listed; failed login did not add one');
+ok(!call($b, 'character_select', character_id => $first->{id})->{ok},
+    'game connection cannot switch away from current character');
+is_deeply(status($b)->{character}, $second, 'game character remains selected');
 my $desktop = connect_peer();
-ok(login($desktop, 'Alice')->{ok}, 'desktop logs into same account');
+my $desktop_login = login($desktop, 'Alice');
+ok($desktop_login->{ok}, 'desktop logs into same account');
+ok(!defined $desktop_login->{character}, 'desktop login does not attach or select a character');
+send_messages($desktop, { action => 'account.character_create', name => 'Fake Character' },
+    { action => 'account.character_list' });
+my $list = receive($desktop);
+is($list->{action}, 'account.character_list_result', 'old create RPC is gone');
+is_deeply($list->{characters}, [$first, $second], 'desktop cannot manually create a character');
 is_deeply(call($desktop, 'character_select', character_id => $first->{id})->{character},
     $first, 'desktop can share first character');
 is_deeply(status($a)->{character}, $first, 'first game connection still has its character');
@@ -136,8 +151,12 @@ is_deeply(call($other, 'character_list', player_id => $player->{id})->{character
     'client-supplied owner ID cannot list another account');
 ok(!call($other, 'character_select', player_id => $player->{id}, character_id => $first->{id})->{ok},
     'cannot select another account character');
-my $own = call($other, 'character_create', name => 'Pilot One', player_id => $player->{id})->{character};
-is($own->{player_id}, $bob->{id}, 'creation ignores a forged owner ID');
+ok(call($other, 'logout')->{ok}, 'other desktop logs out');
+my $own = call($other, 'login', username => 'Bob', password => $password,
+    character_name => $first_name, player_id => $player->{id})->{character};
+is($own->{player_id}, $bob->{id}, 'game login ignores a forged owner ID');
+ok(call($other, 'logout')->{ok}, 'other game logs out');
+ok(login($other, 'Bob')->{ok}, 'other desktop logs in again');
 is_deeply(call($other, 'character_select', character_id => $own->{id})->{character},
     $own, 'owner can select own character');
 ok(!call($other, 'character_select', character_id => $first->{id})->{ok}, 'foreign character still denied');

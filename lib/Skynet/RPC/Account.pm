@@ -35,9 +35,9 @@ sub _require_player ($self, $client, $action) {
 sub _credentials ($self, $client, $action, $message) {
     my ($username, $password) = @$message{qw(username password)};
     unless (defined($username) && !ref($username) && $username =~ /\A[A-Za-z0-9_]{3,32}\z/
-        && defined($password) && !ref($password) && length($password) >= 15 && length($password) <= 128) {
+        && defined($password) && !ref($password) && length($password)) {
         $self->_reply($client, $action, ok => 0,
-            error => 'Use a 3-32 character username (letters, numbers, underscore) and a 15-128 character password');
+            error => 'Use a 3-32 character username (letters, numbers, underscore) and a nonempty password');
         return;
     }
     return { username => $username, password => $password };
@@ -82,7 +82,7 @@ sub rpc_register ($self, $client, $message) {
     $self->_request($client, $action, $params, sub ($target, $result) { return {} });
 }
 
-# Authenticate credentials and associate the player with this connection.
+# Authenticate an account and optionally attach the current game character.
 sub rpc_login ($self, $client, $message) {
     my $action = 'account.login';
     return unless $self->_enabled($client, $action);
@@ -90,10 +90,24 @@ sub rpc_login ($self, $client, $message) {
         return $self->_reply($client, $action, ok => 0, error => 'Log out first');
     }
     my $params = $self->_credentials($client, $action, $message) or return;
+    if (exists $message->{character_name}) {
+        my $name = $message->{character_name};
+        # The game supplies its own name; Skynet does not impose a naming policy.
+        unless (defined($name) && !ref($name) && length($name)) {
+            return $self->_reply($client, $action, ok => 0, error => 'Missing game character name');
+        }
+        $params->{character_name} = $name;
+    }
     $self->_request($client, $action, $params, sub ($target, $result) {
-        $target->data->{player} = Skynet::Player->new(%$result);
-        $target->data->{character} = undef;
-        return { player => $target->player->as_hash };
+        my $state = $target->data;
+        $state->{player} = Skynet::Player->new(%{ $result->{player} });
+        $state->{character} = $result->{character}
+            ? Skynet::Character->new(%{ $result->{character} }) : undef;
+        $state->{game_session} = defined($state->{character}) ? 1 : 0;
+        return {
+            player => $target->player->as_hash,
+            character => $target->character ? $target->character->as_hash : undef,
+        };
     });
 }
 
@@ -104,6 +118,7 @@ sub rpc_logout ($self, $client, $message) {
     delete $client->data->{identity_pending};
     $client->data->{player} = undef;
     $client->data->{character} = undef;
+    delete $client->data->{game_session};
     $self->_reply($client, $action, ok => 1);
 }
 
@@ -115,19 +130,6 @@ sub rpc_status ($self, $client, $message) {
         player => $client->player ? $client->player->as_hash : undef,
         character => $client->character ? $client->character->as_hash : undef,
     );
-}
-
-# Create an unverified development character on the logged-in player's account.
-sub rpc_character_create ($self, $client, $message) {
-    my $action = 'account.character_create';
-    return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
-    my $name = $message->{name};
-    unless (defined($name) && !ref($name) && length($name) <= 32
-        && $name =~ /\A[A-Za-z0-9](?:[A-Za-z0-9 _.\-]*[A-Za-z0-9])?\z/) {
-        return $self->_reply($client, $action, ok => 0, error => 'Invalid character name');
-    }
-    $self->_request($client, $action, { player_id => $client->player->id, name => $name },
-        sub ($target, $result) { return { character => $result } });
 }
 
 # List only the logged-in player's characters.
@@ -142,6 +144,9 @@ sub rpc_character_list ($self, $client, $message) {
 sub rpc_character_select ($self, $client, $message) {
     my $action = 'account.character_select';
     return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
+    if ($client->data->{game_session}) {
+        return $self->_reply($client, $action, ok => 0, error => 'Game character is selected at login');
+    }
     my $id = $message->{character_id};
     unless (defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/) {
         return $self->_reply($client, $action, ok => 0, error => 'Invalid character ID');

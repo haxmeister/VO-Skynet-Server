@@ -2,6 +2,8 @@ package Skynet::Database::Worker;
 
 use v5.36;
 use DBI;
+use DBD::SQLite 1.76;
+use DBD::SQLite::Constants qw(DBD_SQLITE_STRING_MODE_UNICODE_STRICT);
 use Skynet::Database::Account;
 
 # Open the SQLite database and initialize its small development schema.
@@ -10,6 +12,7 @@ sub new ($class, $path) {
         if !length($path) || $path =~ /[;\0]/ || $path eq ':memory:' || $path =~ /\Afile:/;
     my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
         RaiseError => 1, PrintError => 0, AutoCommit => 1,
+        sqlite_string_mode => DBD_SQLITE_STRING_MODE_UNICODE_STRICT,
     });
     $dbh->sqlite_busy_timeout(1000);
     $dbh->do('PRAGMA foreign_keys = ON');
@@ -119,7 +122,6 @@ sub execute ($self, $request) {
     my %account_methods = (
         'account.register' => 'register',
         'account.login' => 'login',
-        'account.character_create' => 'character_create',
         'account.character_list' => 'character_list',
         'account.character_select' => 'character_select',
     );

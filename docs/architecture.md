@@ -129,7 +129,15 @@ Prefer composition and clear responsibilities. Use Stream subclassing where it h
 
 A Skynet player account is independent of a Vendetta Online character. A player can own multiple characters. Each character has its own alliance membership and alliance permissions. A player can use the desktop client without having an active game character.
 
-The server tracks active connections. A connection references a player after successful login and a character after selection. Neither the player nor the character owns a connection. A selected character must belong to the authenticated player. The desktop client can switch characters without logging out. An in-game client uses one character for its game session. Multiboxing may produce several active connections for the same player account, each using a different character. Track these connections separately; logging in as one character must not disconnect the player's other characters. A desktop client may select the same character that is active in an in-game client. Both connections remain active and can use that character's alliance permissions.
+The server tracks active connections. A connection references a player after successful login and a character after selection. Neither the player nor the character owns a connection. A selected character must belong to the authenticated player. When the VO
+plugin logs in, it obtains the currently active character from the game,
+then includes the game-provided name in the login request. The server
+authenticates the account first, then attaches or finds the character and
+selects it for that connection. Repeated game logins reuse the character
+record. Do not impose Skynet-specific character name rules. The desktop
+client logs in without a game character and uses the existing character
+list rather than manually creating characters. The game connection uses
+its login character for the session. The desktop client can switch characters without logging out. An in-game client uses one character for its game session. Multiboxing may produce several active connections for the same player account, each using a different character. Track these connections separately; logging in as one character must not disconnect the player's other characters. A desktop client may select the same character that is active in an in-game client. Both connections remain active and can use that character's alliance permissions.
 
 Store connection-specific state using Linux::Event's `data` accessor. Create a fresh state hash for every accepted Stream; do not share a mutable hash across clients.
 
@@ -149,7 +157,7 @@ The server must use the authenticated player and selected character instead of t
 
 ## Protocol and RPC
 
-Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The starting wire format is newline-delimited UTF-8 JSON. Confirm framing behavior in tests. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. Character creation is unverified and does not claim a real VO character; character names are unique only within each account until verification is designed.
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The starting wire format is newline-delimited UTF-8 JSON. Confirm framing behavior in tests. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. For these local tests, any nonempty password is accepted; production password requirements remain open. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
 
 Actions use a category and method name, such as:
 
@@ -209,6 +217,12 @@ Reuse Skynet::Protocol and the same network protocol as the in-game Lua client. 
 
 Keep desktop client code, RmlUi assets, and its tests in its own tools directory.
 
+Players should eventually be able to manage their linked characters, for
+example removing a character deleted in-game or changing its alliance.
+The server owns these operations and enforces alliance permissions. The
+management UI may be a web interface later instead of or in addition to
+the desktop client. Do not decide that UI or implement a web server yet.
+
 ## Development and testing
 
 Build in small steps. Review and test each step before adding the next. Do not implement features simply to complete the planned directory layout.
@@ -229,7 +243,8 @@ Use temporary databases and isolated network ports for automated tests. Test dis
 
 ## Decisions still open
 
-- How to verify in-game character identity.
+- How to retrieve a stable in-game character identifier and verify ownership.
+- The eventual user interface for managing linked characters and their alliances.
 - Production transport security and authentication method, based on VO networking and frame-time testing.
 - Final database schema, indexes, migration details, and data attribution.
 - Detailed wire response and error formats, permission catalog, and defaults beyond the agreed baseline.

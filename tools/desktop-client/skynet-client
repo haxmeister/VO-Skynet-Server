@@ -26,6 +26,9 @@ my $app = RmlUi::Application->new(
 my ($client, $requested);
 my $status = 'Disconnected';
 my ($player, $character);
+my @characters;
+my $characters_dirty = 1;
+my $refresh_characters = 0;
 my @messages;
 my $dirty = 1;
 
@@ -58,14 +61,30 @@ sub receive_message ($message, $bytes) {
     my $action = $message->{action} // '';
     if ($action eq 'account.login_result') {
         $player = $message->{player};
-        $character = undef;
+        $character = $message->{character};
+        @characters = ();
+        $characters_dirty = 1;
+        $refresh_characters = 1;
+    }
+    elsif ($action eq 'account.character_list_result') {
+        @characters = @{ $message->{characters} };
+        $characters_dirty = 1;
     }
     elsif ($action eq 'account.character_select_result') {
         $character = $message->{character};
     }
     elsif ($action eq 'account.logout_result') {
-        ($player, $character) = (undef, undef);
+        clear_identity();
     }
+}
+
+# Reset the local account and character list on logout or disconnect.
+sub clear_identity () {
+    ($player, $character) = (undef, undef);
+    @characters = ();
+    $characters_dirty = 1;
+    $refresh_characters = 0;
+    $dirty = 1;
 }
 
 # Open an asynchronous TCP connection and install lifecycle callbacks.
@@ -94,7 +113,7 @@ sub connect_server () {
             },
             on_close => sub ($connection) {
                 # Reflect a local or remote disconnect.
-                ($player, $character) = (undef, undef);
+                clear_identity();
                 set_status('Disconnected');
             },
         );
@@ -111,7 +130,7 @@ sub connect_server () {
 sub disconnect_server () {
     $client->close if $client && !$client->is_closed;
     $client = undef;
-    ($player, $character) = (undef, undef);
+    clear_identity();
     set_status('Disconnected');
 }
 
@@ -134,7 +153,7 @@ my $ok = eval {
     my $context = $app->context;
     $doc->get_element_by_id('address')->set_inner_rml(escape_rml("$host:$port"));
     for my $name (qw(connect disconnect ping database-ping counter-read counter-increment
-                     register login logout character-create character-list character-select)) {
+                     register login logout character-list character-select)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -143,8 +162,8 @@ my $ok = eval {
     $doc->show;
     my $username_input = $doc->get_element_by_id('username');
     my $password_input = $doc->get_element_by_id('password');
-    my $name_input = $doc->get_element_by_id('character-name');
-    my $id_input = $doc->get_element_by_id('character-id');
+    my $choice_container = $doc->get_element_by_id('character-choice-container');
+    my $character_select = $doc->get_element_by_id('character-choice');
     my $log = $doc->get_element_by_id('log');
     my $log_height;
 
@@ -171,17 +190,33 @@ my $ok = eval {
                 }
             }
             send_rpc('account.logout') if $action eq 'logout';
-            send_rpc('account.character_create',
-                name => $name_input->get_attribute('value') // '',
-            ) if $action eq 'character-create';
             send_rpc('account.character_list') if $action eq 'character-list';
             send_rpc('account.character_select',
-                character_id => $id_input->get_attribute('value') // '',
+                character_id => $character_select->get_attribute('value') // '',
             ) if $action eq 'character-select';
         }
 
         # Keep socket handling and SDL work on the same main thread.
         $loop->run_once(20);
+        if ($refresh_characters) {
+            $refresh_characters = 0;
+            send_rpc('account.character_list');
+        }
+        if ($characters_dirty) {
+            # RmlUi moves options into its internal widget. Replace the whole
+            # select element so that refreshes do not append duplicate options.
+            my $selected = $character ? $character->{id} : '';
+            my $options = '<option value=""' . ($selected eq '' ? ' selected="selected"' : '')
+                . '>Choose character</option>';
+            for my $item (@characters) {
+                my $active = $selected eq $item->{id} ? ' selected="selected"' : '';
+                $options .= '<option value="' . escape_rml($item->{id}) . '"' . $active . '>'
+                    . escape_rml($item->{name}) . '</option>';
+            }
+            $choice_container->set_inner_rml('<select id="character-choice">' . $options . '</select>');
+            $character_select = $doc->get_element_by_id('character-choice');
+            $characters_dirty = 0;
+        }
         # Measure the old scroll position after input and before changing layout.
         $context->update or die "RmlUi update failed\n";
         my (undef, $old_y) = $log->scroll_offset;
