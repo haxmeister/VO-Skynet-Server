@@ -3,7 +3,7 @@ use utf8;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use Skynet::Desktop::View qw(visible_controls show_page replace_choices);
+use Skynet::Desktop::View qw(visible_controls show_page replace_choices character_rows);
 
 # Supply defaults for rendering without a running server.
 sub visibility (%state) {
@@ -32,9 +32,18 @@ ok($v->{'account-session'} && !$v->{'account-login-panel'}, 'logged-in account s
 ok($v->{'character-panel'} && $v->{'character-empty'}, 'account without characters explains next step');
 ok(!$v->{'alliance-panel'} && $v->{'alliance-unavailable'}, 'alliance requires selected character');
 
-$v = visibility(%identity, simulate => 1, game_session => 1);
-ok($v->{'character-locked'} && !$v->{'character-panel'}, 'game session cannot change selected character');
-ok(visibility(%identity, simulate => 1)->{'character-panel'}, 'simulator desktop session may select character');
+$v = visibility(%identity, simulate => 1, game_session => 1, character_count => 2);
+ok($v->{'character-panel'} && $v->{'character-roster'}, 'game session shows all linked characters');
+ok($v->{'character-locked'} && !$v->{'character-switch-controls'}, 'game session cannot change selected character');
+ok(visibility(%identity, simulate => 1, character_count => 2)->{'character-switch-controls'}, 'simulator desktop session may select character');
+$v = visibility(%identity, character_count => 2);
+ok($v->{'character-roster'} && $v->{'character-switch-controls'}, 'normal desktop shows roster and selector');
+ok(!visibility(player => $player, character_count => 0)->{'character-switch-controls'}, 'no empty selector');
+my @characters = ($character, { id => 3, name => 'Alternate Pilot' });
+is_deeply([character_rows(\@characters, 2)], ['Pilot (active)', 'Alternate Pilot'], 'all linked characters listed with active marker');
+is_deeply([character_rows(\@characters, 3)], ['Pilot', 'Alternate Pilot (active)'], 'active marker follows character selection');
+is_deeply([character_rows(\@characters)], ['Pilot', 'Alternate Pilot'], 'account without active selection still shows all characters');
+is_deeply([character_rows([])], [], 'empty roster stays empty');
 ok($v->{'alliance-panel'} && !$v->{'alliance-join-panel'}, 'unknown membership not treated as unallied');
 
 $v = visibility(%identity, membership_known => 1, invitation_count => 1);

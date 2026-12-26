@@ -55,19 +55,18 @@
             <div id="character-panel" class="section">
                 <div class="heading">Your characters</div>
                 <div id="character-summary" class="value"></div>
+                <div id="character-roster" class="list"></div>
+                <div id="character-empty" class="notice">No linked characters. Log in through the game simulator to add one for testing, then refresh.</div>
+                <div id="character-locked" class="notice">Game login fixes the active character for this session. Log out to change it, or use the normal desktop client to select any linked character.</div>
                 <div class="controls">
-                    <span id="character-choice-container" class="choice">
-                        <select id="character-choice"><option value="">Choose character</option></select>
+                    <span id="character-switch-controls">
+                        <span id="character-choice-container" class="choice">
+                            <select id="character-choice"><option value="">Choose character</option></select>
+                        </span>
+                        <button id="character-select" class="primary">Select</button>
                     </span>
-                    <button id="character-select" class="primary">Select</button>
                     <button id="character-list">Refresh</button>
                 </div>
-                <div id="character-empty" class="notice">No linked characters. Log in through the game simulator to add one for testing, then refresh.</div>
-            </div>
-            <div id="character-locked" class="section">
-                <div class="heading">Current game character</div>
-                <div id="game-selected" class="value"></div>
-                <div class="notice">Game login selects the character for this session. Log out to change it.</div>
             </div>
         </div>
         <div id="page-alliance" class="page">

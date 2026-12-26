@@ -12,7 +12,7 @@ use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
-use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls);
+use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows);
 
 my $host = '127.0.0.1';
 my $port = 6736;
@@ -148,6 +148,7 @@ sub receive_message ($message, $bytes) {
     }
     elsif ($action eq 'account.character_select_result') {
         $character = $message->{character};
+        $choices_dirty{character} = 1;
         clear_membership();
         $refresh_alliance = 1;
     }
@@ -306,6 +307,8 @@ sub render_state ($doc) {
     if ($choices_dirty{character}) {
         replace_choices($doc, 'character-choice', 'Choose character', named_choices(@characters),
             $character ? $character->{id} : '');
+        replace_log($doc->get_element_by_id('character-roster'),
+            character_rows(\@characters, $character ? $character->{id} : undef));
     }
     if ($choices_dirty{member}) {
         replace_choices($doc, 'member-choice', 'Choose member', named_choices(@removable));
@@ -327,7 +330,7 @@ sub render_state ($doc) {
         character_count => scalar @characters, removable_count => scalar @removable,
         invitation_count => scalar @invitations, target_count => scalar @targets);
     for my $id (keys %$visible) {
-        my $display = $id =~ /\A(?:connect|disconnect|alliance-leave)\z/ ? 'inline-block' : 'block';
+        my $display = $id =~ /\A(?:connect|disconnect|alliance-leave|character-switch-controls)\z/ ? 'inline-block' : 'block';
         set_visible($doc, $id, $visible->{$id}, $display);
     }
 
@@ -335,12 +338,16 @@ sub render_state ($doc) {
     $identity .= ' / ' . $character->{name} if $character;
     my $membership = !$membership_known ? 'Loading membership...'
         : $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')' : 'No alliance';
+    my $character_count = scalar @characters;
+    my $character_summary = $characters_known
+        ? $character_count . ($character_count == 1 ? ' linked character' : ' linked characters')
+        : 'Loading characters...';
+    $character_summary .= $character ? ' — Active: ' . $character->{name} : ' — No character selected';
     my %labels = (
         status => $status,
         identity => $identity,
         'account-name' => $player ? $player->{username} : '',
-        'character-summary' => $character ? 'Active: ' . $character->{name} : 'No character selected',
-        'game-selected' => $character ? $character->{name} : '',
+        'character-summary' => $character_summary,
         'alliance-status-text' => $membership,
         'invitation-summary' => !$invitations_known ? 'Refresh to check for invitations.'
             : @invitations ? scalar(@invitations) . ' pending' : 'No pending invitations.',

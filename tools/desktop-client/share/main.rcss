@@ -71,7 +71,7 @@ input, select {
     border: 1px #49748d;
 }
 #game-character-name { width: 280px; }
-#game-test-controls, #account-session, #character-panel, #character-locked, #alliance-panel,
+#game-test-controls, #account-session, #character-panel, #character-locked, #character-switch-controls, #character-roster, #alliance-panel,
 #alliance-join-panel, #alliance-member-panel, #alliance-admin-panel,
 #invitation-actions, #invite-actions, #remove-controls, #alliance-leave, #disconnect { display: none; }
 .choice { display: inline-block; }

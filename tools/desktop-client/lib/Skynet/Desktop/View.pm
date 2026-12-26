@@ -3,7 +3,7 @@ package Skynet::Desktop::View;
 use v5.36;
 use Exporter qw(import);
 
-our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls);
+our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows);
 
 # Set an element's text without passing user or protocol data to the RML parser.
 sub replace_text ($element, $text) {
@@ -66,6 +66,13 @@ sub show_page ($doc, $page) {
     }
 }
 
+# Display all linked characters and mark only the one active on this connection.
+sub character_rows ($characters, $active = undef) {
+    return map {
+        $_->{name} . (defined($active) && $_->{id} == $active ? ' (active)' : '')
+    } @$characters;
+}
+
 # Decide which controls make sense for the current session and membership.
 # A known empty membership differs from one that has not been fetched yet.
 sub visible_controls (%state) {
@@ -84,8 +91,10 @@ sub visible_controls (%state) {
         'account-login-panel' => $connected && !$player,
         'game-test-controls' => $connected && !$player && $state{simulate},
         'account-session' => $player,
-        'character-panel' => $player && !$locked,
-        'character-empty' => $player && !$locked && $state{characters_known} && !$state{character_count},
+        'character-panel' => $player,
+        'character-roster' => $player && $state{character_count},
+        'character-switch-controls' => $player && !$locked && $state{character_count},
+        'character-empty' => $player && $state{characters_known} && !$state{character_count},
         'character-locked' => $locked,
         'alliance-unavailable' => !$character,
         'alliance-panel' => $character,

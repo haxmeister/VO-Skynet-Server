@@ -62,7 +62,9 @@ automatically.
    name in **Current game character**, reenter the test password, and
    click **Game Login** again.
 
-The simulator is a local development tool, not a VO plugin. The normal
+The simulator is a local development tool, not a VO plugin. The Account tab
+lists all linked characters, including in the simulator. The simulator marks
+its active character but cannot switch it during game login. The normal
 desktop client does not supply or create character names. It only chooses
 from characters attached by game login. Registration in either mode logs
 in without selecting a character; log out first before using **Game Login**
