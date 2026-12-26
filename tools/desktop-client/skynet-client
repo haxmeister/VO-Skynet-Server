@@ -11,6 +11,7 @@ use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
+use Skynet::Desktop::View qw(replace_text replace_log);
 
 my $host = '127.0.0.1';
 my $port = 6736;
@@ -37,12 +38,14 @@ my $refresh_alliance = 0;
 my @messages;
 my $dirty = 1;
 
-# Escape text before writing it into an RmlUi markup element.
+# Escape text only for the character dropdown markup, including data expressions.
 sub escape_rml ($text) {
     $text =~ s/&/&amp;/g;
     $text =~ s/</&lt;/g;
     $text =~ s/>/&gt;/g;
     $text =~ s/"/&quot;/g;
+    $text =~ s/\{/&#123;/g;
+    $text =~ s/\}/&#125;/g;
     return $text;
 }
 
@@ -165,7 +168,7 @@ sub send_rpc ($action = "system.ping", %fields) {
 my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
-    $doc->get_element_by_id('address')->set_inner_rml(escape_rml("$host:$port"));
+    replace_text($doc->get_element_by_id('address'), "$host:$port");
     for my $name (qw(connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
@@ -285,16 +288,15 @@ my $ok = eval {
         }
 
         if ($dirty) {
-            $doc->get_element_by_id('status')->set_inner_rml(escape_rml($status));
+            replace_text($doc->get_element_by_id('status'), $status);
             my $identity = $player ? $player->{username} : 'Not logged in';
             $identity .= ' / ' . $character->{name} if $character;
-            $doc->get_element_by_id('identity')->set_inner_rml(escape_rml($identity));
+            replace_text($doc->get_element_by_id('identity'), $identity);
             my $membership = $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')'
                 : ($character ? 'No alliance' : 'Select a character');
-            $doc->get_element_by_id('alliance-status-text')->set_inner_rml(escape_rml($membership));
-            $log->set_inner_rml(join '', map {
-                '<div class="entry">' . escape_rml($_) . '</div>'
-            } @messages);
+            replace_text($doc->get_element_by_id('alliance-status-text'), $membership);
+            # Native text nodes preserve nested JSON braces without interpreting data binding.
+            replace_log($log, @messages);
         }
         if ($dirty || $resized) {
             # Follow new messages only if the user was already at the bottom.
