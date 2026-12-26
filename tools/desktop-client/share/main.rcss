@@ -34,4 +34,7 @@ button:hover { background-color: #376480; }
     border: 1px #355268;
     padding: 10px;
 }
-.entry { margin-bottom: 6px; }
+.entry {
+    display: block;
+    margin-bottom: 6px;
+}
