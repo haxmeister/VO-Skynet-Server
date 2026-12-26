@@ -1,0 +1,30 @@
+#!/usr/bin/env perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+
+use Getopt::Long qw(GetOptions);
+use IO::Handle;
+use Skynet::Server;
+
+STDOUT->autoflush(1);
+STDERR->autoflush(1);
+
+my %option;
+my $help;
+my $usage = "Usage: $0 [--host ADDRESS] [--port PORT]\n"
+          . "Defaults: 127.0.0.1, port 6736\n";
+
+GetOptions(
+    'host=s' => \$option{host},
+    'port=i' => \$option{port},
+    'help'   => \$help,
+) or die $usage;
+
+die $usage if @ARGV;
+if ($help) {
+    print $usage;
+    exit 0;
+}
+
+Skynet::Server->new(%option)->run;
