@@ -1,5 +1,6 @@
 use v5.36;
 use Test::More;
+use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
 use Scalar::Util qw(refaddr);
@@ -27,7 +28,8 @@ sub connect_to ($port) {
     return $socket;
 }
 
-my $server = Skynet::Server->new(port => 0);
+my $directory = tempdir(CLEANUP => 1);
+my $server = Skynet::Server->new(port => 0, database_path => "$directory/test.sqlite3");
 is($server->connection_count, 0, 'no connections at startup');
 ok(!defined $server->port, 'not listening yet');
 

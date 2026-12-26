@@ -58,6 +58,14 @@ request loop, not an event loop, because SQLite work is synchronous and
 requests run one at a time. Closing STDIN is the normal way to stop the worker;
 the main process waits for it to exit.
 
+Initialize a new SQLite database in the worker, and wait for the worker's
+first successful ping before accepting clients. The development database
+defaults to `skynet.sqlite3`; change its location with `--database PATH`.
+Use SQLite's application ID and schema version to identify a Skynet
+database. Refuse unrelated files instead of modifying them. The first
+schema contains only a development counter for testing reads, writes, and
+restarts; it is not the final account or asteroid schema.
+
 Use Linux::Event for process lifecycle and asynchronous communication. Do not add an external message broker, an ORM, or a pool of workers at the start. Measure performance before adding more processes.
 
 ## Code layout

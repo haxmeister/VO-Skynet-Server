@@ -3,6 +3,7 @@ use v5.36;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
 use IO::Handle;
+use Getopt::Long qw(GetOptions);
 use Skynet::Protocol;
 use Skynet::Database::Worker;
 
@@ -12,13 +13,20 @@ binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 STDOUT->autoflush(1);
 
+my $database_path = 'skynet.sqlite3';
+GetOptions('database=s' => \$database_path)
+    or die "Usage: $0 [--database PATH]\n";
+die "Invalid database path\n" if @ARGV || !length($database_path);
+my $worker = Skynet::Database::Worker->new($database_path);
+
 # Wait for one request, run it synchronously, and send one JSON response.
 while (defined(my $line = <STDIN>)) {
     die "Invalid worker frame\n" unless chomp($line) && length($line) <= 1_048_576;
     my $request = Skynet::Protocol::decode($line);
-    my $response = Skynet::Database::Worker->execute($request);
+    my $response = $worker->execute($request);
     my $bytes = Skynet::Protocol::encode($response);
     die "Worker response too large\n" if length($bytes) > 1_048_576;
     print $bytes, "\n" or die "Worker output failed: $!\n";
 }
 die "Worker input failed: $!\n" if !eof STDIN;
+$worker->close;

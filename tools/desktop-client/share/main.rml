@@ -12,6 +12,10 @@
         <button id="ping">Ping</button>
         <button id="database-ping">Database Ping</button>
     </div>
+    <div id="counter-controls">
+        <button id="counter-read">Read Counter</button>
+        <button id="counter-increment">Increment Counter</button>
+    </div>
     <div id="label">Protocol messages</div>
     <div id="log"></div>
 </body>

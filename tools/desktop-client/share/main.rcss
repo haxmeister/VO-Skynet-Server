@@ -19,7 +19,7 @@ body {
     margin-left: 16px;
 }
 #address { display: block; color: #a1b3c3; margin-bottom: 18px; }
-#controls { display: block; margin-bottom: 18px; }
+#controls, #counter-controls { display: block; margin-bottom: 12px; }
 button {
     display: inline-block;
     background-color: #23465a;

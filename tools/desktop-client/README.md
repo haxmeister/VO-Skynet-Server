@@ -21,7 +21,10 @@ Select **Connect**, then **Ping**. The inspector should show
 `system.ping` and `system.pong`. Select **Disconnect** to close the link.
 Select **Database Ping** to test the worker process. The inspector should show
 `system.database_ping` and `system.database_pong` with `ok: 1`.
-No SQLite database is required yet.
+Select **Read Counter** to read the stored value. Select **Increment Counter**
+to add one, then read it again. Restart the server, reconnect, and read
+the counter to check that it was saved. The worker creates the database
+automatically.
 
 The default server is localhost, port 6736. Use `--host` and `--port`
 to change it. Do not use plain TCP for credentials or private data.

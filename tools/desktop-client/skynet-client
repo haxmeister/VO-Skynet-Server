@@ -95,8 +95,8 @@ sub disconnect_server () {
     set_status('Disconnected');
 }
 
-# Send a system or database ping and show its JSON in the inspector.
-sub ping_server ($action = "system.ping") {
+# Send a test RPC and show its JSON in the inspector.
+sub send_rpc ($action = "system.ping") {
     return unless $client && $status eq 'Connected';
     my $message = { action => $action };
     $client->send_message($message);
@@ -107,7 +107,7 @@ my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     $doc->get_element_by_id('address')->set_inner_rml(escape_rml("$host:$port"));
-    for my $name (qw(connect disconnect ping database-ping)) {
+    for my $name (qw(connect disconnect ping database-ping counter-read counter-increment)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -123,8 +123,10 @@ my $ok = eval {
             undef $requested;
             connect_server()    if $action eq 'connect';
             disconnect_server() if $action eq 'disconnect';
-            ping_server()       if $action eq 'ping';
-            ping_server('system.database_ping') if $action eq 'database-ping';
+            send_rpc()       if $action eq 'ping';
+            send_rpc('system.database_ping') if $action eq 'database-ping';
+            send_rpc('system.counter_read') if $action eq 'counter-read';
+            send_rpc('system.counter_increment') if $action eq 'counter-increment';
         }
 
         # Keep socket handling and SDL work on the same main thread.

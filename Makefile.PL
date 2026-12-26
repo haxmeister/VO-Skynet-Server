@@ -10,6 +10,8 @@ WriteMakefile(
     PREREQ_PM        => {
         'Linux::Event' => '0.122',
         'JSON::PP'     => 0,
+        'DBI'          => 0,
+        'DBD::SQLite'  => 0,
     },
     TEST_REQUIRES => {
         'Test::More' => 0,

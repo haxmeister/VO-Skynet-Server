@@ -12,12 +12,13 @@ STDERR->autoflush(1);
 
 my %option;
 my $help;
-my $usage = "Usage: $0 [--host ADDRESS] [--port PORT]\n"
-          . "Defaults: 127.0.0.1, port 6736\n";
+my $usage = "Usage: $0 [--host ADDRESS] [--port PORT] [--database PATH]\n"
+          . "Defaults: 127.0.0.1, port 6736, database skynet.sqlite3\n";
 
 GetOptions(
     'host=s' => \$option{host},
     'port=i' => \$option{port},
+    'database=s' => \$option{database_path},
     'help'   => \$help,
 ) or die $usage;
 

@@ -22,6 +22,9 @@ sub new ($class, %option) {
     my $host = delete($option{host}) // '127.0.0.1';
     my $port = delete($option{port}) // 6736;
     my $worker = delete($option{worker}) // "bin/skynet-db-worker";
+    my $database_path = delete($option{database_path}) // 'skynet.sqlite3';
+    croak 'database_path must be a nonempty string'
+        if ref($database_path) || !length($database_path);
     croak 'host must be a nonempty string'
         if ref($host) || !length($host);
     croak 'port must be an integer from 0 to 65535'
@@ -36,6 +39,7 @@ sub new ($class, %option) {
         connections => {},
         next_id     => 0,
         worker       => $worker,
+        database_path => $database_path,
         database     => undef,
     }, $class;
     $self->{rpc} = Skynet::RPC->new(system => Skynet::RPC::System->new(server => $self));
@@ -63,7 +67,7 @@ sub connection_count ($self) {
     return scalar keys %{ $self->{connections} };
 }
 
-# Start the listener and arrange for connection lifecycle callbacks.
+# Start the database worker, verify readiness, and then start listening.
 sub start ($self) {
     return $self->port if $self->{listener};
 
@@ -72,35 +76,43 @@ sub start ($self) {
     my $server = $self;
     weaken($server);
 
-    $self->{listener} = Linux::Event::IO::Sock::Listener->new(
-        loop => $self->loop,
-        host => $self->{host},
-        port => $self->{port},
-        stream => {
-            class => 'Skynet::Connection',
-            on_close => sub ($client) {
-                # Remove the Stream from the active registry.
-                $server->_disconnected($client) if $server;
-            },
-        },
-        on_accept => sub ($listener, $client) {
-            # Register a new Stream, or close it if the server is gone.
-            if ($server) {
-                $server->_connected($client);
-            }
-            else {
-                $client->close;
-            }
-        },
-        on_error => sub ($listener, $error) {
-            # Report listener failures without printing message payloads.
-            warn "Listener error: $error\n";
-        },
-    );
-
     my $started = eval {
         $self->{database} = Skynet::Database->new(
-            loop => $self->loop, command => [$^X, $self->{worker}],
+            loop => $self->loop,
+            command => [$^X, $self->{worker}, '--database', $self->{database_path}],
+        );
+
+        # Wait for SQLite initialization before accepting network clients.
+        # This is startup only; RPC requests never wait on the event loop.
+        my $ready;
+        $self->database->request('system.ping', {}, sub ($reply) { $ready = $reply });
+        $self->loop->run_once(50) until $ready;
+        die "Database startup failed: $ready->{error}\n" unless $ready->{ok};
+
+        $self->{listener} = Linux::Event::IO::Sock::Listener->new(
+            loop => $self->loop,
+            host => $self->{host},
+            port => $self->{port},
+            stream => {
+                class => 'Skynet::Connection',
+                on_close => sub ($client) {
+                    # Remove the Stream from the active registry.
+                    $server->_disconnected($client) if $server;
+                },
+            },
+            on_accept => sub ($listener, $client) {
+                # Register a new Stream, or close it if the server is gone.
+                if ($server) {
+                    $server->_connected($client);
+                }
+                else {
+                    $client->close;
+                }
+            },
+            on_error => sub ($listener, $error) {
+                # Report listener failures without printing message payloads.
+                warn "Listener error: $error\n";
+            },
         );
         1;
     };
@@ -160,18 +172,20 @@ sub run ($self) {
     my $server = $self;
     weaken($server);
 
+    my $stopping = 0;
     my $signal = Linux::Event::Kernel::Signal->new(
         loop    => $self->loop,
         signals => [SIGINT, SIGTERM],
         on_signal => sub ($signal, $number, $count) {
             # Leave socket cleanup to run() after the event loop stops.
+            $stopping = 1;
             $server->loop->stop if $server;
         },
     );
 
     my $ok = eval {
         $self->start;
-        $self->loop->run;
+        $self->loop->run unless $stopping;
         1;
     };
     my $error = $@;
@@ -214,10 +228,12 @@ the foreground. Incoming JSON messages are dispatched to RPC handlers.
 
 Creates a server. The default address is C<127.0.0.1> and the default port is
 C<6736>. Pass C<port =E<gt> 0> to let the kernel choose a free port.
+The default SQLite file is C<skynet.sqlite3>; set C<database_path> to change it.
 
 =head2 start
 
-Starts listening and returns the bound port. Does not run the event loop.
+Starts the database worker and waits for it to be ready. Then starts
+listening and returns the bound port.
 
 =head2 loop
 

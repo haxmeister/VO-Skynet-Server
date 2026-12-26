@@ -1,5 +1,6 @@
 use v5.36;
 use Test::More;
+use File::Temp qw(tempdir);
 use FindBin;
 use IPC::Open3;
 use IO::Socket::INET;
@@ -38,9 +39,11 @@ END {
 
 # Start the foreground executable and verify signal-driven shutdown.
 sub check_shutdown ($signal) {
+    my $directory = tempdir(CLEANUP => 1);
     my $err = gensym;
     $child = open3(my $in, my $out, $err,
-        $^X, "$FindBin::Bin/../bin/skynet-server", '--port', '0');
+        $^X, "$FindBin::Bin/../bin/skynet-server", '--port', '0',
+        '--database', "$directory/test.sqlite3");
     close $in;
     my $select = IO::Select->new($out, $err);
     my $output = '';

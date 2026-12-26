@@ -1,6 +1,7 @@
 use v5.36;
 use utf8;
 use Test::More;
+use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
@@ -16,7 +17,8 @@ for my $bad ('not json', '[]', 'null', '42') {
     ok(!eval { Skynet::Protocol::decode($bad); 1 }, 'reject non-object JSON');
 }
 
-my $server = Skynet::Server->new(port => 0);
+my $directory = tempdir(CLEANUP => 1);
+my $server = Skynet::Server->new(port => 0, database_path => "$directory/test.sqlite3");
 my $port = $server->start;
 my $peer = IO::Socket::INET->new(
     PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 3,

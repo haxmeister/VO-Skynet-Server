@@ -16,7 +16,9 @@ use constant MAX_PENDING => 128;
 # Spawn the standalone worker and attach its pipes to the main event loop.
 sub new ($class, %option) {
     my $loop = delete $option{loop} or croak 'loop is required';
-    my $command = delete $option{command} // [$^X, 'bin/skynet-db-worker'];
+    my $path = delete($option{database_path}) // 'skynet.sqlite3';
+    my $command = delete $option{command}
+        // [$^X, 'bin/skynet-db-worker', '--database', $path];
     my $timeout = delete $option{timeout} // 5;
     croak 'Unknown database options' if %option;
     croak 'timeout must be positive' unless $timeout > 0;

@@ -3,7 +3,7 @@ use Test::More;
 use POSIX qw(SIGKILL);
 use IO::Socket::INET;
 use IO::Select;
-use File::Temp qw(tempfile);
+use File::Temp qw(tempfile tempdir);
 use Skynet::Server;
 use Skynet::Protocol;
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
@@ -21,7 +21,8 @@ sub wait_until ($loop, $condition, $seconds = 3) {
 }
 
 my $loop = Linux::Event::Loop->new;
-my $db = Skynet::Database->new(loop => $loop);
+my $directory = tempdir(CLEANUP => 1);
+my $db = Skynet::Database->new(loop => $loop, database_path => "$directory/test.sqlite3");
 ok($db->available, 'worker started');
 isnt($db->pid, $$, 'worker runs in another process');
 my (%result, %called);
@@ -92,14 +93,16 @@ $dead->shutdown;
 # A slow database response must not delay ordinary network RPCs.
 my ($fixture, $worker_path) = tempfile(UNLINK => 1);
 print {$fixture} <<'WORKER';
+use JSON::PP;
 $| = 1;
 while (<STDIN>) {
-    select undef, undef, undef, 0.3;
-    print qq({"id":1,"ok":1,"result":{}}\n);
+    my $request = decode_json($_);
+    select undef, undef, undef, 0.3 if $request->{id} != 1;
+    print encode_json({ id => $request->{id}, ok => 1, result => {} }), "\n";
 }
 WORKER
 close $fixture;
-my $server = Skynet::Server->new(port => 0, worker => $worker_path);
+my $server = Skynet::Server->new(port => 0, worker => $worker_path, database_path => "$directory/unused.sqlite3");
 my $port = $server->start;
 my $peer = IO::Socket::INET->new(
     PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 3,

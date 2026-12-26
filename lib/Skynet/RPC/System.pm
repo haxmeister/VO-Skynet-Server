@@ -32,4 +32,32 @@ sub rpc_database_ping ($self, $client, $message) {
     });
 }
 
+# Read the persistent development counter without changing it.
+sub rpc_counter_read ($self, $client, $message) {
+    $self->_counter_request($client, 'system.counter_read');
+}
+
+# Increment the development counter by one, then return its value.
+sub rpc_counter_increment ($self, $client, $message) {
+    $self->_counter_request($client, 'system.counter_increment');
+}
+
+# Send a fixed counter operation to the worker and reply to its requester.
+sub _counter_request ($self, $client, $operation) {
+    my $database = $self->{server}->database or return;
+    my $target = $client;
+    weaken($target);
+    $database->request($operation, {}, sub ($reply) {
+        # A disconnected client has no recipient for this response.
+        return unless $target && !$target->is_closed;
+        $target->send_message({
+            action => $operation . '_result',
+            ok => $reply->{ok},
+            ($reply->{ok}
+                ? (value => $reply->{result}{value})
+                : (error => $reply->{error})),
+        });
+    });
+}
+
 1;
