@@ -73,7 +73,7 @@ input, select {
 #game-character-name { width: 280px; }
 #game-test-controls, #account-session, #character-panel, #character-locked, #character-switch-controls, #character-roster, #alliance-panel,
 #alliance-join-panel, #alliance-member-panel, #alliance-invite-panel,
-#invitation-actions, #invite-actions, #member-management, #alliance-leave, #disconnect { display: none; }
+#invitation-actions, #invite-actions, #member-management, #alliance-leave, #disconnect, #chat-panel, #chat-alliance { display: none; }
 .choice { display: inline-block; }
 .choice select { width: 280px; }
 select selectvalue { color: #f1f6fa; }
@@ -82,7 +82,8 @@ select selectbox { background-color: #0a1520; border: 1px #49748d; }
 select option { display: block; padding: 6px 8px; }
 select option:hover, select option:checked { background-color: #376480; }
 .list { display: block; max-height: 170px; overflow-y: auto; background-color: #0a1520; padding: 8px; margin-bottom: 8px; }
-#log {
+#chat-text { width: 420px; }
+#log, #chat-log {
     display: block;
     height: 200px;
     overflow-y: scroll;

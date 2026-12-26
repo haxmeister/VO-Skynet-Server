@@ -12,6 +12,7 @@ use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
+use Skynet::Desktop::Chat;
 use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission);
 
 my $host = '127.0.0.1';
@@ -42,6 +43,10 @@ my ($pending, $pending_quiet);
 my ($feedback, $feedback_error) = ('', 0);
 my @messages;
 my ($dirty, $log_dirty) = (1, 1);
+my $chat = Skynet::Desktop::Chat->new;
+my $chat_channel = 'public';
+my ($chat_dirty, $clear_chat_input) = (1, 0);
+my ($chat_pending, $chat_sent);
 
 # Record a bounded set of protocol messages for the inspector.
 sub log_message ($text) {
@@ -60,6 +65,14 @@ sub set_feedback ($text, $error = 0) {
 sub set_status ($value) {
     $status = $value;
     $dirty = 1;
+}
+
+# Reset private and public chat history when the active identity changes.
+sub clear_chat () {
+    $chat->clear;
+    $chat_channel = 'public';
+    ($chat_pending, $chat_sent) = (undef, undef);
+    ($chat_dirty, $clear_chat_input) = (1, 1);
 }
 
 # Discard every character-scoped result when the selected identity changes.
@@ -81,6 +94,7 @@ sub clear_identity () {
     $refresh_characters = 0;
     ($pending, $pending_quiet) = (undef, 0);
     clear_membership();
+    clear_chat();
     $dirty = 1;
 }
 
@@ -89,6 +103,9 @@ sub apply_membership ($message) {
     my $old_id = $alliance ? $alliance->{id} : '';
     my $new_id = $message->{alliance} ? $message->{alliance}{id} : '';
     if ($old_id ne $new_id) {
+        $chat->retain_alliance($message->{alliance} ? $new_id : undef);
+        $chat_channel = 'public' unless $message->{alliance};
+        $chat_dirty = 1;
         @targets = ();
         @invitations = ();
         $lookup_known = $invitations_known = 0;
@@ -103,8 +120,31 @@ sub apply_membership ($message) {
 
 # Update the displayed identity and named choices from successful RPC replies.
 sub receive_message ($message, $bytes) {
-    log_message('IN  ' . decode('UTF-8', $bytes));
     my $action = $message->{action} // '';
+    if ($action eq 'chat.message') {
+        # Show actual chat only in its channel, not in the general diagnostic history.
+        my %display = (%$message, text => '[chat text]');
+        log_message('IN  ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
+        if ($character && $chat->record($message)) {
+            $chat_dirty = 1;
+            $refresh_alliance = 1 if $message->{channel} eq 'alliance'
+                && (!$alliance || $message->{alliance_id} ne $alliance->{id});
+        }
+        return;
+    }
+    log_message('IN  ' . decode('UTF-8', $bytes));
+    if ($action eq 'chat.send_result') {
+        if ($message->{ok}) {
+            $chat_sent = $chat_pending;
+            set_feedback('Message sent.');
+        }
+        else {
+            set_feedback($message->{error} // 'Chat failed', 1);
+            $refresh_alliance = 1 if $chat_channel eq 'alliance' && $character;
+        }
+        $chat_pending = undef;
+        return;
+    }
     my $quiet = 0;
     if (defined($pending) && $action eq $pending . '_result') {
         $quiet = $pending_quiet;
@@ -152,6 +192,7 @@ sub receive_message ($message, $bytes) {
         $character = $message->{character};
         $choices_dirty{character} = 1;
         clear_membership();
+        clear_chat();
         $refresh_alliance = 1;
     }
     elsif ($action =~ /\Aalliance\./ && exists $message->{alliance}) {
@@ -257,6 +298,7 @@ sub send_rpc ($action = "system.ping", %fields) {
     $client->send_message($message);
     my %display = %$message;
     $display{password} = '[redacted]' if exists $display{password};
+    $display{text} = '[chat text]' if $action eq 'chat.send';
     log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
     return 1;
 }
@@ -331,7 +373,7 @@ sub render_state ($doc) {
         character_count => scalar @characters, removable_count => scalar @removable,
         invitation_count => scalar @invitations, target_count => scalar @targets);
     for my $id (keys %$visible) {
-        my $display = $id =~ /\A(?:connect|disconnect|alliance-leave|character-switch-controls)\z/ ? 'inline-block' : 'block';
+        my $display = $id =~ /\A(?:connect|disconnect|alliance-leave|character-switch-controls|chat-alliance)\z/ ? 'inline-block' : 'block';
         set_visible($doc, $id, $visible->{$id}, $display);
     }
 
@@ -356,10 +398,15 @@ sub render_state ($doc) {
             : @invitations ? scalar(@invitations) . ' pending' : 'No pending invitations.',
         'lookup-summary' => !$lookup_known ? 'Search for a linked character by exact name.'
             : @targets ? scalar(@targets) . ' matching character(s)' : 'No matching characters.',
+        'chat-channel-label' => $chat_channel eq 'alliance' && $alliance
+            ? 'Alliance chat — ' . $alliance->{name} : 'Public chat',
         feedback => $feedback,
     );
     replace_text($doc->get_element_by_id($_), $labels{$_}) for keys %labels;
     $doc->get_element_by_id('feedback')->set_attribute('class', $feedback_error ? 'error' : '');
+    for my $channel (qw(public alliance)) {
+        $doc->get_element_by_id("chat-$channel")->set_attribute('class', $chat_channel eq $channel ? 'tab active' : 'tab');
+    }
 }
 
 my $ok = eval {
@@ -369,7 +416,7 @@ my $ok = eval {
     for my $name (qw(tab-server tab-account tab-alliance tab-chat connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
-                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke)) {
+                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh chat-send)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -385,9 +432,12 @@ my $ok = eval {
     my $alliance_name = $doc->get_element_by_id('alliance-name');
     my $lookup_name = $doc->get_element_by_id('lookup-name');
     my $log = $doc->get_element_by_id('log');
+    my $chat_log = $doc->get_element_by_id('chat-log');
+    my $chat_input = $doc->get_element_by_id('chat-text');
     my $page_area = $doc->get_element_by_id('page-area');
-    my ($page_height, $log_height);
+    my ($page_height, $log_height, $chat_height);
     my ($log_y, $log_follow) = (0, 1);
+    my ($chat_y, $chat_follow) = (0, 1);
     show_page($doc, $page);
     render_state($doc);
 
@@ -399,6 +449,12 @@ my $ok = eval {
             my (undef, $content) = $log->scroll_size;
             ($log_y, $log_follow) = ($y, $content - $view - $y <= 2);
         }
+        if ($page eq 'chat' && $character) {
+            my (undef, $y) = $chat_log->scroll_offset;
+            my (undef, $view) = $chat_log->client_size;
+            my (undef, $content) = $chat_log->scroll_size;
+            ($chat_y, $chat_follow) = ($y, $content - $view - $y <= 2);
+        }
         my $page_changed = 0;
         if (defined $requested) {
             my $action = $requested;
@@ -409,7 +465,7 @@ my $ok = eval {
                     $page = $next;
                     show_page($doc, $page);
                     $page_changed = 1;
-                    $refresh_alliance = 1 if $page eq 'alliance' && $character;
+                    $refresh_alliance = 1 if ($page eq 'alliance' || $page eq 'chat') && $character;
                 }
             }
             connect_server() if $action eq 'connect';
@@ -462,6 +518,25 @@ my $ok = eval {
                 my $method = $action eq 'permission-grant' ? 'permission_grant' : 'permission_revoke';
                 send_rpc("alliance.$method", target_character_id => $id, permission => 'invite') if defined $id;
             }
+            if ($action =~ /\Achat-(public|alliance)\z/) {
+                $chat_channel = $1;
+                ($chat_dirty, $dirty, $chat_follow) = (1, 1, 1);
+            }
+            if ($action eq 'chat-refresh') {
+                $refresh_alliance = 1 if $character;
+            }
+            if ($action eq 'chat-send') {
+                my $text = $chat_input->get_attribute('value') // '';
+                if (defined($chat_pending) || ($pending && $pending =~ /\Aaccount\./)) {
+                    set_feedback('Please wait for the current request to finish');
+                }
+                elsif ($text !~ /\S/) {
+                    set_feedback('Enter a message first', 1);
+                }
+                elsif (send_rpc('chat.send', channel => $chat_channel, text => $text)) {
+                    $chat_pending = $text;
+                }
+            }
             send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
             if ($action eq 'alliance-accept' || $action eq 'alliance-decline') {
                 my $id = selected_id($doc, 'invitation-choice');
@@ -473,6 +548,15 @@ my $ok = eval {
         # Keep network callbacks and SDL work on the same main thread.
         $loop->run_once(20);
         refresh_data();
+        if ($clear_chat_input) {
+            # Remove rendered text as well as the stored history when changing identity.
+            replace_log($chat_log);
+            ($chat_y, $chat_follow) = (0, 1);
+        }
+        if ($clear_chat_input || (defined($chat_sent) && ($chat_input->get_attribute('value') // '') eq $chat_sent)) {
+            $chat_input->set_attribute('value', '');
+        }
+        ($clear_chat_input, $chat_sent) = (0, undef);
         if ($dirty) {
             render_state($doc);
             $dirty = 0;
@@ -513,6 +597,30 @@ my $ok = eval {
                 my $target = $log_follow || $log_y > $bottom ? $bottom : $log_y;
                 $log->set_scroll_offset(0, $target);
                 $log_dirty = 0;
+            }
+        }
+        # Chat history has its own scroll position and follows new messages at the bottom.
+        if ($page eq 'chat' && $character) {
+            my (undef, $top) = $chat_log->bounding_box;
+            my (undef, $page_y) = $page_area->scroll_offset;
+            my $height = int($window_height - $top - $page_y - 42);
+            $height = 80 if $height < 80;
+            my $resized = !defined($chat_height) || $chat_height != $height;
+            if ($resized) {
+                $chat_log->set_property('height', $height . 'px');
+                $chat_height = $height;
+            }
+            if ($chat_dirty) {
+                replace_log($chat_log, $chat->rows($chat_channel, $alliance ? $alliance->{id} : undef));
+            }
+            if ($chat_dirty || $resized || $page_changed) {
+                $context->update or die "RmlUi update failed\n";
+                my (undef, $view) = $chat_log->client_size;
+                my (undef, $content) = $chat_log->scroll_size;
+                my $bottom = $content > $view ? $content - $view : 0;
+                my $target = $chat_follow || $chat_y > $bottom ? $bottom : $chat_y;
+                $chat_log->set_scroll_offset(0, $target);
+                $chat_dirty = 0;
             }
         }
         $context->render or die "RmlUi render failed\n";

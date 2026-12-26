@@ -30,7 +30,7 @@ sub _require_player ($self, $client, $action) {
 }
 
 # Submit an identity-scoped operation and discard replies invalidated by logout or disconnect.
-sub _request ($self, $client, $action, $params, $success) {
+sub _request ($self, $client, $action, $params, $success, $settled = undef) {
     my $state = $client->data;
     if ($state->{identity_pending}) {
         $self->_reply($client, $action, ok => 0, error => 'Identity request pending');
@@ -54,7 +54,7 @@ sub _request ($self, $client, $action, $params, $success) {
         else {
             $self->_reply($target, $action, ok => 0, error => $reply->{error});
         }
-    });
+    }, $settled);
 }
 
 1;

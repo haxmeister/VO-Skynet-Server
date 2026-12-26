@@ -21,6 +21,7 @@ my $v = visibility(status => 'Disconnected', %identity);
 ok($v->{connect} && !$v->{disconnect}, 'disconnected client shows Connect');
 ok($v->{'account-offline'} && !$v->{'account-session'}, 'offline account actions hidden');
 ok(!$v->{'alliance-panel'}, 'offline alliance actions hidden');
+ok(!$v->{'chat-panel'} && $v->{'chat-unavailable'}, 'offline chat hidden');
 
 $v = visibility();
 ok($v->{disconnect} && !$v->{connect}, 'connected client shows Disconnect');
@@ -31,6 +32,7 @@ $v = visibility(player => $player, characters_known => 1);
 ok($v->{'account-session'} && !$v->{'account-login-panel'}, 'logged-in account shows logout, not login');
 ok($v->{'character-panel'} && $v->{'character-empty'}, 'account without characters explains next step');
 ok(!$v->{'alliance-panel'} && $v->{'alliance-unavailable'}, 'alliance requires selected character');
+ok(!$v->{'chat-panel'}, 'chat requires selected character');
 
 $v = visibility(%identity, simulate => 1, game_session => 1, character_count => 2);
 ok($v->{'character-panel'} && $v->{'character-roster'}, 'game session shows all linked characters');
@@ -49,9 +51,11 @@ ok($v->{'alliance-panel'} && !$v->{'alliance-join-panel'}, 'unknown membership n
 $v = visibility(%identity, membership_known => 1, invitation_count => 1);
 ok($v->{'alliance-join-panel'} && $v->{'invitation-actions'}, 'unallied character can create or accept invitations');
 ok(!$v->{'alliance-member-panel'} && !$v->{'alliance-invite-panel'}, 'unallied character cannot manage members');
+ok($v->{'chat-panel'} && !$v->{'chat-alliance'}, 'unallied character can only use public chat');
 
 $v = visibility(%identity, membership_known => 1, alliance => { role => 'member' }, removable_count => 2, target_count => 1);
 ok($v->{'alliance-member-panel'} && $v->{'alliance-leave'}, 'ordinary member sees roster and leave');
+ok($v->{'chat-panel'} && $v->{'chat-alliance'}, 'ordinary member sees both chat channels');
 ok(!$v->{'alliance-join-panel'} && !$v->{'alliance-invite-panel'}, 'ordinary member sees no admin actions');
 ok(!$v->{'member-management'} && !$v->{'invite-actions'}, 'member without grants cannot invite or remove');
 
@@ -110,7 +114,7 @@ open my $rml, '<', "$FindBin::Bin/../share/main.rml" or die $!;
 my $markup_file = do { local $/; <$rml> };
 my %ids;
 $ids{$1}++ while $markup_file =~ /\bid="([^"]+)"/g;
-for my $id (sort keys %$v, qw(permission-grant permission-revoke), map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
+for my $id (sort keys %$v, qw(permission-grant permission-revoke chat-public chat-refresh chat-send chat-text chat-log chat-channel-label), map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
     is($ids{$id}, 1, "$id is present once in the document");
 }
 done_testing;

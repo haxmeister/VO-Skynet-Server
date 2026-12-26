@@ -126,7 +126,20 @@
             </div>
         </div>
         <div id="page-chat" class="page">
-            <div class="notice">Chat is not implemented yet.</div>
+            <div id="chat-unavailable" class="notice">Log in and select a character in the Account tab to chat.</div>
+            <div id="chat-panel">
+                <div class="controls">
+                    <button id="chat-public" class="tab active">Public</button>
+                    <button id="chat-alliance" class="tab">Alliance</button>
+                    <button id="chat-refresh">Refresh membership</button>
+                </div>
+                <div id="chat-channel-label" class="value">Public chat</div>
+                <div class="controls">
+                    <input id="chat-text" type="text" placeholder="Write a message" maxlength="512"/>
+                    <button id="chat-send" class="primary">Send</button>
+                </div>
+                <div id="chat-log"></div>
+            </div>
         </div>
     </div>
 </body>

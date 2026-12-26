@@ -31,8 +31,10 @@ Store one nullable alliance ID on the character row, the administrator
 character ID on the alliance row, and invitations in their own table.
 Joining clears the recipient's remaining invitations. Check membership
 and administration in the worker for each operation; this avoids stale
-authorization across connections. Add in-memory permission state when
-broadcasts and chat require it, and keep it updated across connections.
+authorization across connections. The main process now keeps confirmed membership for live alliance chat.
+Membership changes pause private delivery to the affected character until
+the worker confirms the outcome. Additional live permission state can be
+added when a feature needs it.
 The first delegated permission is `invite`. Store named grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
@@ -176,7 +178,7 @@ $stream->data->{character} = $character;
 
 Provide short accessors such as `$client->player`, `$client->character`, and `$client->authenticated` on the Connection subclass.
 
-A new connection has no player or character. Successful registration also logs the player in. Login loads a trusted player identity and account permissions. Character selection loads the character's membership and permissions. When a connection closes, remove it from the registry and release both references. Do not change persistent identities. Ignore login and character selection results that arrive for a closed connection or an outdated request.
+A new connection has no player or character. Successful registration also logs the player in. Login loads a trusted player identity and account permissions. Character selection loads the character's membership. Additional live permissions can be loaded as needed. When a connection closes, remove it from the registry and release both references. Do not change persistent identities. Ignore login and character selection results that arrive for a closed connection or an outdated request.
 
 The server must use the authenticated player and selected character instead of trusting names, alliance IDs, or permissions claimed in incoming messages. Account-level actions use player permissions. Alliance actions use only the selected character's membership and permissions; do not combine permissions from multiple characters on the same account. Update active authorization state when permissions or the selected character change. Avoid circular references; use weak references when an owned object needs a reference back to its owner.
 
@@ -208,7 +210,9 @@ $server->broadcast(
 );
 ```
 
-With no filters, broadcast only to authenticated connections. All supplied filters must match. Alliance filters and alliance permissions are evaluated against the selected character on each connection. For alliance-private data, include the alliance filter. Where needed, include the permission required to receive the message. Provide targeted delivery by player ID for account-level messages and by character ID for character-specific messages. Convenience methods may be added when they simplify real code.
+With no filters, broadcast only to authenticated connections. All supplied filters must match. The initial `broadcast` method accepts `require_character`, `player_id`, `character_id`, and `alliance`. An alliance filter matches only confirmed memberships that are not changing. Reject undefined IDs and unknown filters rather than sending to the wrong audience. The `permission` filter in the example is planned for future features with separate receive permissions.
+
+Public chat requires a selected character. Alliance chat requires confirmed membership; all members may send and receive it for now. The main process delivers live messages without consulting the worker for each message. It does not store chat history.
 
 Sending/reporting and receiving can have separate permissions, such as `chat.send`, `chat.receive`, `sighting.report`, and `sighting.receive`. Apply authorization to direct RPC queries as well as broadcasts. The exact permission names and full role definitions can be refined during implementation.
 
@@ -232,7 +236,7 @@ The main process assigns a request ID and stores the callback in a pending-reque
 
 Use Perl code references and closures. Do not send callbacks or live Perl objects across the process boundary. Keep SQL in the database worker; do not accept SQL from network clients.
 
-Handle errors, timeouts, worker exit, and pending-request cleanup in the database interface. A late response must not send private data to a disconnected or no-longer-authorized client, including one that has switched characters. Keep the request and response logic together in RPC handlers where it aids readability. Do not split out separate callback or request-tracking modules initially.
+Handle errors, timeouts, worker exit, and pending-request cleanup in the database interface. A late response must not send private data to a disconnected or no-longer-authorized client, including one that has switched characters. A membership mutation may still commit after its requesting connection logs out or its request times out. For those writes, `Skynet::Database::request` accepts an optional settlement callback that runs before the ordinary callback on the actual worker response, or reports an unknown outcome if the worker fails. It stays within the pending-request limit even after the ordinary callback expires. Apply confirmed membership changes to all sessions of the affected character; suspend private delivery while the change is pending, and invalidate membership if the outcome is unknown. Keep the request and response logic together in RPC handlers where it aids readability. Do not split out separate callback or request-tracking modules initially.
 
 ## Desktop client
 

@@ -73,17 +73,45 @@ is(scalar @late, 1, 'late response does not invoke callback twice');
 is($slow->pending_count, 0, 'timeout releases pending callback');
 $slow->shutdown;
 
+# A timed-out write can still settle a committed change after the caller is gone.
+my $settlement_worker = Skynet::Database->new(
+    loop => $loop, timeout => 0.05,
+    command => [$^X, '-e', '
+        $|=1;
+        while (<STDIN>) {
+            select undef, undef, undef, 0.2;
+            print qq({"id":1,"ok":1,"result":{}}\n);
+        }
+    '],
+);
+my (@timed_out, @settled);
+$settlement_worker->request('test.write', {}, sub ($reply) { push @timed_out, $reply },
+    sub ($reply, $confirmed) { push @settled, [$reply, $confirmed] });
+ok(wait_until($loop, sub { @timed_out }), 'write caller times out');
+is($timed_out[0]{error}, 'Database request timed out', 'caller sees timeout');
+is(scalar @settled, 0, 'write is not falsely settled on timeout');
+is($settlement_worker->pending_count, 1, 'unsettled write still counts toward pending limit');
+ok(wait_until($loop, sub { @settled }), 'late worker response settles write');
+is_deeply($settled[0], [{ ok => 1, result => {} }, 1], 'actual confirmed outcome delivered');
+is(scalar @timed_out, 1, 'ordinary callback is never repeated');
+is($settlement_worker->pending_count, 0, 'settlement releases pending entry');
+$settlement_worker->shutdown;
+
 # Kill a deliberately waiting worker while two requests are outstanding.
 my $dead = Skynet::Database->new(
     loop => $loop, command => [$^X, '-e', 'while (<STDIN>) { sleep 10 }'],
 );
 my @failed;
-$dead->request('system.ping', {}, sub ($reply) { push @failed, $reply });
+my @unknown_outcome;
+$dead->request('system.ping', {}, sub ($reply) { push @failed, $reply },
+    sub ($reply, $confirmed) { push @unknown_outcome, [$reply, $confirmed] });
 $dead->request('system.ping', {}, sub ($reply) { push @failed, $reply });
 kill SIGKILL, $dead->pid or die "Could not stop test worker: $!";
 ok(wait_until($loop, sub { @failed == 2 }), 'worker exit fails outstanding requests');
 is_deeply([map { $_->{ok} } @failed], [0,0], 'both receive errors');
 is($dead->pending_count, 0, 'worker failure clears callbacks');
+is(scalar @unknown_outcome, 1, 'worker failure settles outstanding write');
+is($unknown_outcome[0][1], 0, 'lost worker outcome is unconfirmed');
 ok(!$dead->available, 'worker rejects further operations');
 my $rejected;
 $dead->request('system.ping', {}, sub ($reply) { $rejected = $reply });

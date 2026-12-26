@@ -69,14 +69,17 @@ sub pid ($self) { $self->{process}->pid }
 sub pending_count ($self) { scalar keys %{ $self->{pending} } }
 
 # Submit an operation and retain its callback until a response or timeout.
-# Rejected requests report an error immediately through the same callback.
-sub request ($self, $operation, $params, $callback) {
+# An optional settlement callback observes the actual outcome even after a timeout.
+sub request ($self, $operation, $params, $callback, $settled = undef) {
     croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    croak 'settlement callback must be a code reference' if defined($settled) && ref($settled) ne 'CODE';
     croak 'operation must be a string' unless defined($operation) && !ref($operation);
     croak 'params must be a hash reference' unless ref($params) eq 'HASH';
 
     unless ($self->available && $self->pending_count < MAX_PENDING) {
-        $self->_invoke($callback, { ok => 0, error => 'Database unavailable or busy' });
+        my $reply = { ok => 0, error => 'Database unavailable or busy' };
+        $self->_settle($settled, $reply, 1) if $settled; # Not sent; no change.
+        $self->_invoke($callback, $reply);
         return;
     }
     my $id = ++$self->{next_id};
@@ -84,7 +87,9 @@ sub request ($self, $operation, $params, $callback) {
         id => $id, operation => $operation, params => $params,
     });
     if (length($bytes) > MAX_FRAME) {
-        $self->_invoke($callback, { ok => 0, error => 'Database request too large' });
+        my $reply = { ok => 0, error => 'Database request too large' };
+        $self->_settle($settled, $reply, 1) if $settled;
+        $self->_invoke($callback, $reply);
         return;
     }
 
@@ -93,11 +98,11 @@ sub request ($self, $operation, $params, $callback) {
     my $timer = Linux::Event::Kernel::Timer->new(
         loop => $self->{loop}, after => $self->{timeout},
         on_timer => sub ($timer) {
-            # Expire the callback; a late response is ignored.
-            $db->_complete($id, { ok => 0, error => 'Database request timed out' }) if $db;
+            # Expire the caller, but retain a required settlement until the worker answers.
+            $db->_timeout($id) if $db;
         },
     );
-    $self->{pending}{$id} = { callback => $callback, timer => $timer };
+    $self->{pending}{$id} = { callback => $callback, timer => $timer, settled => $settled };
 
     my $written = eval { $self->{process}->write_stdin($bytes . "\n") };
     # Zero means queued with backpressure, not failure.
@@ -121,18 +126,39 @@ sub _receive ($self, $bytes) {
             return;
         }
         my $id = delete $reply->{id};
-        $self->_complete($id, $reply);
+        $self->_complete($id, $reply, 1);
         return unless $self->{available};
     }
     $self->_failed('Database response too large')
         if length($self->{input}) > MAX_FRAME;
 }
 
-# Release one pending request and invoke its callback at most once.
-sub _complete ($self, $id, $reply) {
+# Expire the caller without forgetting a write whose actual outcome matters.
+sub _timeout ($self, $id) {
+    my $entry = $self->{pending}{$id} or return;
+    my $reply = { ok => 0, error => 'Database request timed out' };
+    unless ($entry->{settled}) {
+        $self->_complete($id, $reply);
+        return;
+    }
+    my $timer = delete $entry->{timer};
+    $timer->cancel if $timer;
+    my $callback = delete $entry->{callback};
+    $self->_invoke($callback, $reply) if $callback;
+}
+
+# Release a pending request, settling shared state before replying to its caller.
+# A confirmed outcome is a worker response or a request that was never sent.
+sub _complete ($self, $id, $reply, $confirmed = 0) {
     my $entry = delete $self->{pending}{$id} or return;
-    $entry->{timer}->cancel;
-    $self->_invoke($entry->{callback}, $reply);
+    $entry->{timer}->cancel if $entry->{timer};
+    $self->_settle($entry->{settled}, $reply, $confirmed) if $entry->{settled};
+    $self->_invoke($entry->{callback}, $reply) if $entry->{callback};
+}
+
+# Run a settlement callback even if the original caller timed out or disconnected.
+sub _settle ($self, $callback, $reply, $confirmed) {
+    eval { $callback->($reply, $confirmed); 1 } or warn "Database settlement callback failed\n";
 }
 
 # Isolate callback exceptions so one application error does not stop the loop.
@@ -192,8 +218,11 @@ Skynet::Database - Asynchronous requests to the database worker
 The worker runs in a separate program. Requests and replies are newline-delimited
 JSON over private pipes. Callbacks remain in the main process. They receive a
 hash containing C<ok> and either C<result> or C<error>. Rejected requests
-can complete immediately. A timeout releases the callback but does not cancel
-work already sent to the worker.
+can complete immediately. A timeout releases the caller callback but does not
+cancel work already sent to the worker. An optional fourth argument is a settlement callback that
+receives the reply and a confirmation flag when the write actually settles;
+this is retained within the pending-request limit until the reply arrives or
+the worker fails. A false confirmation means the outcome is unknown.
 
 Call C<shutdown> outside event dispatch to close and reap the worker. No SQLite
 connection is opened by this module.

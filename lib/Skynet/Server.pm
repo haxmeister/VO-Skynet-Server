@@ -18,6 +18,7 @@ use Skynet::RPC;
 use Skynet::RPC::System;
 use Skynet::RPC::Account;
 use Skynet::RPC::Alliance;
+use Skynet::RPC::Chat;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -39,6 +40,7 @@ sub new ($class, %option) {
         loop        => Linux::Event::Loop->new,
         listener    => undef,
         connections => {},
+        membership_pending => {},
         next_id     => 0,
         worker       => $worker,
         database_path => $database_path,
@@ -48,6 +50,7 @@ sub new ($class, %option) {
         system => Skynet::RPC::System->new(server => $self),
         account => Skynet::RPC::Account->new(server => $self),
         alliance => Skynet::RPC::Alliance->new(server => $self),
+        chat => Skynet::RPC::Chat->new(server => $self),
     );
     return $self;
 }
@@ -76,6 +79,78 @@ sub connection ($self, $id) {
 # Count the connections currently registered.
 sub connection_count ($self) {
     return scalar keys %{ $self->{connections} };
+}
+
+# Find a live character by ID when checking an affected membership.
+sub active_character ($self, $id) {
+    for my $client (values %{ $self->{connections} }) {
+        my $character = $client->character or next;
+        return $character if $character->id == $id;
+    }
+    return;
+}
+
+# Return a confirmed alliance ID only when no membership change is in flight.
+sub alliance_id ($self, $client) {
+    my $character = $client->character or return;
+    return if $self->{membership_pending}{ $character->id };
+    return $character->alliance_id;
+}
+
+# Pause alliance delivery to a character while the worker changes membership.
+# Only one membership mutation for the same character may be in flight.
+sub begin_membership_change ($self, $id) {
+    return 0 if $self->{membership_pending}{$id};
+    $self->{membership_pending}{$id} = 1;
+    return 1;
+}
+
+# Apply a membership result to every connection selecting the affected character.
+# An uncertain write invalidates membership instead of retaining stale authority.
+sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance = undef) {
+    if (!$confirmed || $reply->{ok}) {
+        for my $client (values %{ $self->{connections} }) {
+            my $character = $client->character or next;
+            next unless $character->id == $id;
+            $character->set_membership($alliance, $confirmed);
+        }
+    }
+    delete $self->{membership_pending}{$id};
+}
+
+# Send one message to authenticated connections matching every supplied filter.
+# Only confirmed membership may satisfy an alliance filter.
+sub broadcast ($self, $message, %filter) {
+    for my $name (qw(player_id character_id alliance)) {
+        next unless exists $filter{$name};
+        my $id = $filter{$name};
+        croak "Broadcast filter $name requires an ID"
+            unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+    }
+    my $require_character = delete $filter{require_character};
+    my $player_id = delete $filter{player_id};
+    my $character_id = delete $filter{character_id};
+    my $alliance_filter = exists $filter{alliance};
+    my $alliance_id = delete $filter{alliance};
+    croak 'Unknown broadcast filters: ' . join(', ', sort keys %filter) if %filter;
+
+    my $delivered = 0;
+    for my $client (values %{ $self->{connections} }) {
+        next if $client->is_closed || !$client->authenticated;
+        next if defined($player_id) && $client->player->id != $player_id;
+        my $character = $client->character;
+        next if ($require_character || defined($character_id) || $alliance_filter) && !$character;
+        next if defined($character_id) && $character->id != $character_id;
+        if ($alliance_filter) {
+            my $current = $self->alliance_id($client);
+            next unless defined($current) && $current == $alliance_id;
+        }
+        # A failed recipient must not close the sending connection.
+        my $sent = eval { $client->send_message($message); 1 };
+        if ($sent) { ++$delivered }
+        else { $client->close }
+    }
+    return $delivered;
 }
 
 # Start the database worker, verify readiness, and then start listening.
@@ -180,6 +255,7 @@ sub stop ($self) {
     if (my $database = delete $self->{database}) {
         $database->shutdown;
     }
+    $self->{membership_pending} = {};
     $self->loop->stop;
     return;
 }

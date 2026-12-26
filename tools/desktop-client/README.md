@@ -22,7 +22,7 @@ The client has four tabs:
 - **Server**: server and database tests, development counter, and the raw protocol log.
 - **Account**: registration, login, logout, and selecting a character.
 - **Alliance**: current membership, member list, invitations, and alliance management.
-- **Chat**: reserved for future game and desktop chat.
+- **Chat**: public and alliance conversations, with separate live histories.
 
 The server connection and current account/character stay visible in every tab.
 The feedback line reports success or errors without having to read JSON.
@@ -110,6 +110,22 @@ invitations remain valid after revocation.
 
 Administrator transfer/disband and other delegated permissions are not
 implemented yet.
+
+## Test chat
+
+Open two or more desktop clients or game simulators and log in with selected
+characters. Open **Chat**, select **Public**, type a message, and click
+**Send**. All connected characters, including the sender, see it.
+
+Select **Alliance** to send messages only to members of the active
+character's alliance. Use **Refresh membership** if the alliance changed
+in another session. Removing a character from an alliance stops private
+delivery on all of its connections, even before they refresh the interface.
+
+The client keeps up to 100 recent messages in memory and displays public
+and alliance chat separately. It clears history when the selected identity
+changes. Chat message text is redacted from the general protocol inspector;
+read it in the Chat tab. No history is stored on the server.
 
 The character records are for development only; no VO character ownership
 verification has been implemented. Account actions require a loopback

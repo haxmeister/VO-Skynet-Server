@@ -2,6 +2,7 @@ package Skynet::RPC::Alliance;
 
 use v5.36;
 use parent 'Skynet::RPC::Handler';
+use Scalar::Util qw(weaken);
 
 # Run an alliance operation using only the identity selected on this connection.
 sub _perform ($self, $client, $action, $message, @fields) {
@@ -33,7 +34,36 @@ sub _perform ($self, $client, $action, $message, @fields) {
         $params{$field} = $value;
     }
 
-    $self->_request($client, $action, \%params, sub ($target, $result) { return $result });
+    # Membership changes affect all sessions, even if this caller logs out.
+    my $settled;
+    if ($action =~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
+        return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')
+            if $client->data->{identity_pending};
+        my $server = $self->{server};
+        my $id = $character->id;
+        if ($action eq 'alliance.remove') {
+            my $alliance_id = $server->alliance_id($client);
+            return $self->_reply($client, $action, ok => 0, error => 'Alliance administrator required')
+                unless defined($alliance_id) && $character->alliance_admin;
+            $id = $params{target_character_id};
+            return $self->_reply($client, $action, ok => 0, error => 'Cannot remove the administrator')
+                if $id == $character->id;
+            # Do not let a foreign administrator pause an unrelated live character.
+            my $other = $server->active_character($id);
+            return $self->_reply($client, $action, ok => 0, error => 'Target is not a member of this alliance')
+                if $other && (!defined($other->alliance_id) || $other->alliance_id != $alliance_id);
+        }
+        return $self->_reply($client, $action, ok => 0, error => 'Membership change pending')
+            unless $server->begin_membership_change($id);
+        weaken($server);
+        $settled = sub ($reply, $confirmed) {
+            return unless $server;
+            my $alliance = $reply->{ok} && $action ne 'alliance.remove'
+                ? $reply->{result}{alliance} : undef;
+            $server->finish_membership_change($id, $reply, $confirmed, $alliance);
+        };
+    }
+    $self->_request($client, $action, \%params, sub ($target, $result) { return $result }, $settled);
 }
 
 # Get the current alliance and member list.

@@ -90,7 +90,7 @@ sub _attach_character ($self, $player_id, $name) {
         ON CONFLICT(player_id, name) DO NOTHING
     }, undef, $player_id, $name);
     my $character = $dbh->selectrow_hashref(
-        'SELECT id, player_id, name FROM characters WHERE player_id = ? AND name = ?',
+        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.player_id = ? AND c.name = ?',
         undef, $player_id, $name,
     ) or die "Could not attach game character\n";
     return $character;
@@ -108,7 +108,7 @@ sub character_list ($self, $params) {
 # Load a character only when it belongs to the authenticated player.
 sub character_select ($self, $params) {
     my $character = $self->{dbh}->selectrow_hashref(
-        'SELECT id, player_id, name FROM characters WHERE id = ? AND player_id = ?',
+        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ?',
         undef, $params->{character_id}, $params->{player_id},
     );
     return { ok => 0, error => 'Character not found on this account' } unless $character;

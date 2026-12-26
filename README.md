@@ -27,8 +27,9 @@ standalone database worker accepts asynchronous requests over private pipes.
 It owns all SQLite reads and writes. A development counter tests persistent
 storage. Development accounts support registration, login, logout and
 automatic game character association, listing and desktop selection. Alliance
-creation, invitations, basic membership, and delegation of invitation permission
-are now available. Asteroid import is not implemented yet.
+creation, invitations, basic membership, delegation of invitation permission,
+and live public and alliance chat are now available. Asteroid import is not
+implemented yet.
 
 Run it from the repository root:
 
@@ -202,6 +203,37 @@ existing permission or revoking an absent one is harmless. The desktop
 client can refresh membership to display changes made by another connection.
 
 All alliance RPCs are still restricted to local development.
+
+## Live chat
+
+Select a character before sending or receiving chat. The initial channels
+are `public` for all connected characters and `alliance` for characters
+in the sender's confirmed alliance. Both game and desktop sessions may
+receive the same message when they select the same character.
+
+Send a single nonblank line of up to 512 characters:
+
+```json
+{"action":"chat.send","channel":"public","text":"Hello!"}
+```
+
+The server broadcasts a `chat.message` event and acknowledges the request
+with a `chat.send_result` containing `ok`. For example:
+
+```json
+{"action":"chat.message","channel":"alliance","alliance_id":5,"sender":{"id":10,"name":"Pilot"},"text":"Hello alliance!"}
+```
+
+Sender identity and the alliance ID come from the server, not from request
+fields. The sender also receives the event. Alliance chat is available to
+all members by default; separate chat permissions are future work.
+
+Chat runs in the main event loop without reading or writing SQLite per
+message. Membership is loaded at character selection and updated across
+sessions when the worker confirms membership changes. Alliance delivery
+pauses for characters whose membership is changing. No messages are saved
+on the server, and offline characters do not receive missed messages.
+Chat is still limited to loopback development listeners.
 
 ## Tests
 
