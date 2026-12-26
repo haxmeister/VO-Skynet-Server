@@ -48,6 +48,12 @@ The historical Flyboy asteroid data will be imported into the **public** asteroi
 
 Collect scans automatically when the game API permits it. Validate scans, avoid duplicate asteroid records, track contributions, and protect valid records from bad updates. Preserve the original Flyboy backup during migration. Verify the imported data before using it. Do not put the raw database backup, credentials, or private alliance data in this public repository.
 
+The original backup has been reviewed and converted into a separate,
+verified SQLite staging file. See [historical Flyboy data](flyboy-data.md)
+and the [offline conversion tool](../tools/flyboy-import/README.md).
+The staging file is not the live Skynet database; preserve the original
+sector/object ID pairs and missing percentages during later migration.
+
 ## Processes
 
 Start with exactly two server processes:

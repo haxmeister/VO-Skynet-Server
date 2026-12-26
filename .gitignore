@@ -6,3 +6,6 @@
 /pm_to_blib
 /skynet.sqlite3
 /skynet.sqlite3-*
+/flyboy_backup.sql
+/flyboy-staging.sqlite3
+/flyboy-staging.sqlite3-*

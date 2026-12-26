@@ -235,6 +235,13 @@ pauses for characters whose membership is changing. No messages are saved
 on the server, and offline characters do not receive missed messages.
 Chat is still limited to loopback development listeners.
 
+## Flyboy asteroid data (offline conversion)
+
+The original Flyboy backup can now be converted into a separate SQLite
+file for inspection. The live Skynet database is not changed. See the
+[conversion instructions](tools/flyboy-import/README.md) and
+[historical data review](docs/flyboy-data.md).
+
 ## Tests
 
 From the repository root, run:
