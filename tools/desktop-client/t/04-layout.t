@@ -3,7 +3,7 @@ use utf8;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use Skynet::Desktop::View qw(visible_controls show_page replace_choices character_rows);
+use Skynet::Desktop::View qw(visible_controls show_page replace_choices character_rows member_rows has_permission);
 
 # Supply defaults for rendering without a running server.
 sub visibility (%state) {
@@ -48,15 +48,27 @@ ok($v->{'alliance-panel'} && !$v->{'alliance-join-panel'}, 'unknown membership n
 
 $v = visibility(%identity, membership_known => 1, invitation_count => 1);
 ok($v->{'alliance-join-panel'} && $v->{'invitation-actions'}, 'unallied character can create or accept invitations');
-ok(!$v->{'alliance-member-panel'} && !$v->{'alliance-admin-panel'}, 'unallied character cannot manage members');
+ok(!$v->{'alliance-member-panel'} && !$v->{'alliance-invite-panel'}, 'unallied character cannot manage members');
 
 $v = visibility(%identity, membership_known => 1, alliance => { role => 'member' }, removable_count => 2, target_count => 1);
 ok($v->{'alliance-member-panel'} && $v->{'alliance-leave'}, 'ordinary member sees roster and leave');
-ok(!$v->{'alliance-join-panel'} && !$v->{'alliance-admin-panel'}, 'ordinary member sees no admin actions');
-ok(!$v->{'remove-controls'} && !$v->{'invite-actions'}, 'member cannot invite or remove yet');
+ok(!$v->{'alliance-join-panel'} && !$v->{'alliance-invite-panel'}, 'ordinary member sees no admin actions');
+ok(!$v->{'member-management'} && !$v->{'invite-actions'}, 'member without grants cannot invite or remove');
+
+$v = visibility(%identity, membership_known => 1,
+    alliance => { role => 'member', permissions => ['invite'] }, removable_count => 2, target_count => 1);
+ok($v->{'alliance-invite-panel'} && $v->{'invite-actions'}, 'delegated member can invite');
+ok(!$v->{'member-management'} && $v->{'alliance-leave'}, 'invite grant does not allow managing other members');
+ok(!has_permission({ role => 'member', permissions => [] }, 'invite'), 'empty grants deny invitations');
+is_deeply([member_rows([
+    { name => 'Founder', role => 'administrator', permissions => ['invite'] },
+    { name => 'Pilot', role => 'member', permissions => ['invite'] },
+    { name => 'New Pilot', role => 'member', permissions => [] },
+])], ['Founder - Administrator', 'Pilot - Member (can invite)', 'New Pilot - Member'],
+    'member roster marks delegated invitation permission');
 
 $v = visibility(%identity, membership_known => 1, alliance => { role => 'administrator' }, removable_count => 2, target_count => 1);
-ok($v->{'alliance-admin-panel'} && $v->{'remove-controls'} && $v->{'invite-actions'}, 'administrator sees management controls');
+ok($v->{'alliance-invite-panel'} && $v->{'member-management'} && $v->{'invite-actions'}, 'administrator sees management and invitation controls');
 ok(!$v->{'alliance-leave'} && !$v->{'alliance-join-panel'}, 'administrator cannot leave or create another alliance');
 
 # Supply a small DOM fixture so tabs and named choices can be checked headlessly.
@@ -98,7 +110,7 @@ open my $rml, '<', "$FindBin::Bin/../share/main.rml" or die $!;
 my $markup_file = do { local $/; <$rml> };
 my %ids;
 $ids{$1}++ while $markup_file =~ /\bid="([^"]+)"/g;
-for my $id (sort keys %$v, map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
+for my $id (sort keys %$v, qw(permission-grant permission-revoke), map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
     is($ids{$id}, 1, "$id is present once in the document");
 }
 done_testing;

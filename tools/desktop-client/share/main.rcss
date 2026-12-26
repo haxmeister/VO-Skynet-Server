@@ -72,8 +72,8 @@ input, select {
 }
 #game-character-name { width: 280px; }
 #game-test-controls, #account-session, #character-panel, #character-locked, #character-switch-controls, #character-roster, #alliance-panel,
-#alliance-join-panel, #alliance-member-panel, #alliance-admin-panel,
-#invitation-actions, #invite-actions, #remove-controls, #alliance-leave, #disconnect { display: none; }
+#alliance-join-panel, #alliance-member-panel, #alliance-invite-panel,
+#invitation-actions, #invite-actions, #member-management, #alliance-leave, #disconnect { display: none; }
 .choice { display: inline-block; }
 .choice select { width: 280px; }
 select selectvalue { color: #f1f6fa; }

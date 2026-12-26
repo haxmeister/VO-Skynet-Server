@@ -27,8 +27,8 @@ standalone database worker accepts asynchronous requests over private pipes.
 It owns all SQLite reads and writes. A development counter tests persistent
 storage. Development accounts support registration, login, logout and
 automatic game character association, listing and desktop selection. Alliance
-creation, invitations and basic membership are now available. Permission
-delegation and asteroid import are not implemented yet.
+creation, invitations, basic membership, and delegation of invitation permission
+are now available. Asteroid import is not implemented yet.
 
 Run it from the repository root:
 
@@ -71,8 +71,11 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 and 2 Skynet databases are migrated to version 3 automatically
-without losing the counter, accounts or characters. The worker restricts database files to the owner.
+database. Version 1, 2, and 3 Skynet databases are migrated to version 4
+automatically, preserving the counter, accounts, characters, alliances, and
+invitations. Version 4 adds named alliance permissions. Existing members do not
+receive extra permissions during migration. The worker restricts database files
+to the owner.
 Keep custom database paths and their WAL files out of Git.
 
 To exercise the worker by itself:
@@ -128,7 +131,7 @@ Skynet imposes no naming rules beyond a nonempty value. For now, the server
 matches names within an account to existing Skynet character IDs. These are
 not verified VO identities. We will investigate stable game IDs and verify
 ownership before production use. The actual VO plugin, character removal,
-permission delegation, and production transport security are future work.
+additional alliance permissions, and production transport security are future work.
 Character management may use a web interface later.
 
 To simulate a game login before the VO plugin is built, register a disposable
@@ -167,25 +170,38 @@ at most 64 characters; names are unique (case-insensitive).
 | `alliance.decline` | `invitation_id` |
 | `alliance.remove` | `target_character_id` |
 | `alliance.leave` | None |
+| `alliance.permission_grant` | `target_character_id`, `permission` |
+| `alliance.permission_revoke` | `target_character_id`, `permission` |
 
 All replies use the action with `_result` appended and an `ok` field.
 Creating an alliance makes the selected character its administrator.
 The administrator may send invitations and remove other members. The
-recipient must accept the invitation to join. Joining clears any other
+administrator can also grant or revoke the `invite` permission for another
+member of that alliance. A member with this permission can send invitations
+but cannot grant permissions or remove members. The recipient must accept
+the invitation to join. Joining clears any other
 invitations for that character. A regular member can leave an alliance.
 Administrators cannot leave or remove themselves until administration
 transfer or alliance disbanding is implemented.
 
 The `status` reply contains the current `alliance` (or null) and its
-`members`. Creating, accepting, leaving, and removing also return this
-status. Character lookup returns matching names and Skynet IDs without
+`members`. The alliance and each member include a `permissions` array of
+effective permission names. The administrator has all implemented permissions.
+Creating, accepting, leaving, removing, granting, and revoking also return
+this status. Character lookup returns matching names and Skynet IDs without
 exposing account usernames. Invitation listing returns only invitations
 for the selected character.
 
-The worker reads current membership for every alliance operation rather
+The worker reads current membership and grants for each operation rather
 than caching permissions. Changes apply across game and desktop connections.
-Administrative permission delegation is a later milestone. All alliance
-RPCs are still restricted to local development.
+The first supported permission name is `invite`. Grants belong to a single
+character in a single alliance. Leaving or being removed deletes all grants
+for that membership. Rejoining does not restore them. Revocation prevents
+new invitations; previously issued invitations remain valid. Granting an
+existing permission or revoking an absent one is harmless. The desktop
+client can refresh membership to display changes made by another connection.
+
+All alliance RPCs are still restricted to local development.
 
 ## Tests
 

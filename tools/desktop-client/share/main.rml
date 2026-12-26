@@ -102,12 +102,16 @@
                 <div id="alliance-member-panel" class="section">
                     <div class="heading">Members</div>
                     <div id="member-list" class="list"></div>
-                    <div id="remove-controls" class="controls">
+                    <div id="member-management" class="controls">
                         <span id="member-choice-container" class="choice"><select id="member-choice"><option value="">Choose member</option></select></span>
-                        <button id="alliance-remove" class="danger">Remove member</button>
+                        <div class="controls">
+                            <button id="permission-grant">Allow invites</button>
+                            <button id="permission-revoke">Revoke invites</button>
+                            <button id="alliance-remove" class="danger">Remove member</button>
+                        </div>
                     </div>
                 </div>
-                <div id="alliance-admin-panel" class="section">
+                <div id="alliance-invite-panel" class="section">
                     <div class="heading">Invite a character</div>
                     <div class="controls">
                         <input id="lookup-name" type="text" placeholder="Exact character name"/>

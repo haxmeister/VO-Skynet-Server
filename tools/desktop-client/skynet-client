@@ -12,7 +12,7 @@ use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
-use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows);
+use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission);
 
 my $host = '127.0.0.1';
 my $port = 6736;
@@ -129,6 +129,8 @@ sub receive_message ($message, $bytes) {
         'alliance.decline_result' => 'Invitation declined.',
         'alliance.leave_result' => 'You left the alliance.',
         'alliance.remove_result' => 'Member removed.',
+        'alliance.permission_grant_result' => 'Invitation permission granted.',
+        'alliance.permission_revoke_result' => 'Invitation permission revoked.',
         'alliance.invitations_result' => 'Invitations refreshed.',
         'alliance.find_character_result' => 'Search complete.',
     );
@@ -312,8 +314,7 @@ sub render_state ($doc) {
     }
     if ($choices_dirty{member}) {
         replace_choices($doc, 'member-choice', 'Choose member', named_choices(@removable));
-        replace_log($doc->get_element_by_id('member-list'),
-            map { $_->{name} . ' — ' . ($_->{role} eq 'administrator' ? 'Administrator' : 'Member') } @members);
+        replace_log($doc->get_element_by_id('member-list'), member_rows(\@members));
     }
     if ($choices_dirty{invitation}) {
         replace_choices($doc, 'invitation-choice', 'Choose invitation',
@@ -338,6 +339,8 @@ sub render_state ($doc) {
     $identity .= ' / ' . $character->{name} if $character;
     my $membership = !$membership_known ? 'Loading membership...'
         : $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')' : 'No alliance';
+    $membership .= ' — Can invite' if $alliance && $alliance->{role} ne 'administrator'
+        && has_permission($alliance, 'invite');
     my $character_count = scalar @characters;
     my $character_summary = $characters_known
         ? $character_count . ($character_count == 1 ? ' linked character' : ' linked characters')
@@ -366,7 +369,7 @@ my $ok = eval {
     for my $name (qw(tab-server tab-account tab-alliance tab-chat connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
-                     alliance-invitations alliance-accept alliance-decline)) {
+                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -453,6 +456,11 @@ my $ok = eval {
                 my $id = selected_id($doc, $action eq 'alliance-invite' ? 'target-choice' : 'member-choice');
                 my $method = $action eq 'alliance-invite' ? 'invite' : 'remove';
                 send_rpc("alliance.$method", target_character_id => $id) if defined $id;
+            }
+            if ($action eq 'permission-grant' || $action eq 'permission-revoke') {
+                my $id = selected_id($doc, 'member-choice');
+                my $method = $action eq 'permission-grant' ? 'permission_grant' : 'permission_revoke';
+                send_rpc("alliance.$method", target_character_id => $id, permission => 'invite') if defined $id;
             }
             send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
             if ($action eq 'alliance-accept' || $action eq 'alliance-decline') {

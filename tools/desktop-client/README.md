@@ -91,7 +91,25 @@ The Alliance tab shows only controls relevant to the selected character's
 current membership and role. You do not need to copy IDs from the protocol log.
 Membership is refreshed when opening the tab; click **Refresh** again to see
 changes from another session while the tab is open.
-Permission delegation and administrator transfer/disband are not implemented yet.
+### Test invitation permission
+
+1. Sign in as the alliance administrator and open **Alliance**.
+2. Select a regular member from the member dropdown. Click **Allow invites**.
+   The member list marks that character as **Member (can invite)**.
+3. In the member's session, open **Alliance** and click **Refresh** under
+   Membership. The **Invite a character** section is now available.
+4. Find and invite another unaffiliated character. The recipient still has
+   to accept the invitation.
+5. Back in the administrator's session, select the member and click
+   **Revoke invites**. The member's next invitation will fail even before
+   they refresh. Refresh the member's Alliance tab to hide the invite controls.
+
+Only the administrator can grant or revoke permissions or remove members.
+Leaving or being removed clears delegated permission. Previously sent
+invitations remain valid after revocation.
+
+Administrator transfer/disband and other delegated permissions are not
+implemented yet.
 
 The character records are for development only; no VO character ownership
 verification has been implemented. Account actions require a loopback

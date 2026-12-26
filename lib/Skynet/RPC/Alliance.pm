@@ -4,14 +4,14 @@ use v5.36;
 use parent 'Skynet::RPC::Handler';
 
 # Run an alliance operation using only the identity selected on this connection.
-sub _perform ($self, $client, $action, $message, $field = undef) {
+sub _perform ($self, $client, $action, $message, @fields) {
     return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
     my $character = $client->character;
     return $self->_reply($client, $action, ok => 0, error => 'Select a character first')
         unless $character;
     my %params = (player_id => $client->player->id, character_id => $character->id);
 
-    if (defined $field) {
+    for my $field (@fields) {
         my $value = $message->{$field};
         if ($field eq 'name') {
             return $self->_reply($client, $action, ok => 0, error => 'Name required')
@@ -20,6 +20,10 @@ sub _perform ($self, $client, $action, $message, $field = undef) {
                 return $self->_reply($client, $action, ok => 0,
                     error => 'Alliance name must be nonblank and at most 64 characters');
             }
+        }
+        elsif ($field eq 'permission') {
+            return $self->_reply($client, $action, ok => 0, error => 'Invalid permission')
+                unless defined($value) && !ref($value) && $value =~ /\A[a-z][a-z0-9_]{0,31}\z/;
         }
         else {
             return $self->_reply($client, $action, ok => 0, error => 'Invalid ' . $field)
@@ -47,7 +51,7 @@ sub rpc_find_character ($self, $client, $message) {
     $self->_perform($client, 'alliance.find_character', $message, 'name');
 }
 
-# Invite another character to the administrator's own alliance.
+# Invite another character to the selected character's alliance if permitted.
 sub rpc_invite ($self, $client, $message) {
     $self->_perform($client, 'alliance.invite', $message, 'target_character_id');
 }
@@ -75,6 +79,17 @@ sub rpc_leave ($self, $client, $message) {
 # Remove another member of the administrator's own alliance.
 sub rpc_remove ($self, $client, $message) {
     $self->_perform($client, 'alliance.remove', $message, 'target_character_id');
+}
+
+
+# Grant a supported named permission to a member of this alliance.
+sub rpc_permission_grant ($self, $client, $message) {
+    $self->_perform($client, 'alliance.permission_grant', $message, 'target_character_id', 'permission');
+}
+
+# Revoke a supported named permission from a member of this alliance.
+sub rpc_permission_revoke ($self, $client, $message) {
+    $self->_perform($client, 'alliance.permission_revoke', $message, 'target_character_id', 'permission');
 }
 
 1;

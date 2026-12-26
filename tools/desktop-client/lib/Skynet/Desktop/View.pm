@@ -3,7 +3,7 @@ package Skynet::Desktop::View;
 use v5.36;
 use Exporter qw(import);
 
-our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows);
+our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission);
 
 # Set an element's text without passing user or protocol data to the RML parser.
 sub replace_text ($element, $text) {
@@ -73,6 +73,21 @@ sub character_rows ($characters, $active = undef) {
     } @$characters;
 }
 
+# Check the effective permission list reported by the server.
+sub has_permission ($member, $permission) {
+    return 0 unless $member;
+    return 1 if $member->{role} eq 'administrator';
+    return scalar grep { $_ eq $permission } @{ $member->{permissions} // [] };
+}
+
+# Display the member's role and delegated invitation permission.
+sub member_rows ($members) {
+    return map {
+        $_->{name} . ($_->{role} eq 'administrator' ? ' - Administrator'
+            : has_permission($_, 'invite') ? ' - Member (can invite)' : ' - Member')
+    } @$members;
+}
+
 # Decide which controls make sense for the current session and membership.
 # A known empty membership differs from one that has not been fetched yet.
 sub visible_controls (%state) {
@@ -84,6 +99,7 @@ sub visible_controls (%state) {
     my $known = $character && $state{membership_known};
     my $alliance = $known && $state{alliance};
     my $admin = $alliance && $alliance->{role} eq 'administrator';
+    my $can_invite = $alliance && has_permission($alliance, 'invite');
     return {
         connect => $closed,
         disconnect => !$closed,
@@ -100,11 +116,11 @@ sub visible_controls (%state) {
         'alliance-panel' => $character,
         'alliance-join-panel' => $known && !$alliance,
         'alliance-member-panel' => $alliance,
-        'alliance-admin-panel' => $admin,
+        'alliance-invite-panel' => $can_invite,
         'alliance-leave' => $alliance && !$admin,
-        'remove-controls' => $admin && $state{removable_count},
+        'member-management' => $admin && $state{removable_count},
         'invitation-actions' => $known && !$alliance && $state{invitation_count},
-        'invite-actions' => $admin && $state{target_count},
+        'invite-actions' => $can_invite && $state{target_count},
     };
 }
 

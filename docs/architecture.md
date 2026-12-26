@@ -33,8 +33,14 @@ Joining clears the recipient's remaining invitations. Check membership
 and administration in the worker for each operation; this avoids stale
 authorization across connections. Add in-memory permission state when
 broadcasts and chat require it, and keep it updated across connections.
-Delegated permissions, including granting a regular member invitation
-permission, remain the next step.
+The first delegated permission is `invite`. Store named grants in
+`alliance_permissions`, scoped to an alliance and a character, rather than
+adding a database column per permission. The administrator has all
+implemented permissions and may grant or revoke `invite` for another
+member of the same alliance. A delegated member cannot grant permissions
+or remove members. The worker checks grants on every invitation. Clear
+grants when membership ends. Invitations already issued remain valid
+after revocation. Add further permissions in later milestones.
 
 The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated characters can contribute to the public data. Design for voluntary publication of alliance data later.
 
@@ -77,8 +83,10 @@ Use SQLite's application ID and schema version to identify a Skynet
 database. Refuse unrelated files instead of modifying them. The first
 schema contained only a development counter. Version 2 adds players and
 characters via an in-place migration that preserves the counter. Version 3 adds alliances, a nullable alliance ID on each character,
-and persistent invitations while preserving existing data. It does not
-yet include asteroid data. Password hashing and
+and persistent invitations while preserving existing data. Version 4 adds
+named permission grants, retaining all previous data and administrator
+authority without granting new powers to regular members. The schema does
+not yet include asteroid data. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 

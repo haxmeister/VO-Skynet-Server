@@ -2,6 +2,10 @@ package Skynet::Database::Alliance;
 
 use v5.36;
 
+# Only named permissions implemented by the server may be granted.
+my @PERMISSIONS = qw(invite);
+my %PERMISSION = map { $_ => 1 } @PERMISSIONS;
+
 # Keep SQLite alliance queries and membership checks in the worker.
 sub new ($class, $dbh) { bless { dbh => $dbh }, $class }
 
@@ -27,6 +31,18 @@ sub create_schema ($class, $dbh) {
         )
     });
     $dbh->do('CREATE INDEX invitations_character_id ON alliance_invitations(character_id)');
+}
+
+# Add named grants in schema version 4 without granting powers to existing members.
+sub create_permissions_schema ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE alliance_permissions (
+            alliance_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+            character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+            permission TEXT NOT NULL,
+            PRIMARY KEY (alliance_id, character_id, permission)
+        )
+    });
 }
 
 # Resolve membership from SQLite using the trusted selected character and owner IDs.
@@ -59,7 +75,25 @@ sub _admin ($self, $member) {
         && $member->{admin_character_id} == $member->{id};
 }
 
-# Read the selected character's current alliance and its member list.
+# Check current authority in SQLite; the administrator has all implemented permissions.
+sub _allowed ($self, $member, $permission) {
+    return 0 unless $member && defined($member->{alliance_id}) && $PERMISSION{$permission};
+    return 1 if $self->_admin($member);
+    my ($granted) = $self->{dbh}->selectrow_array(q{
+        SELECT 1 FROM alliance_permissions
+        WHERE alliance_id = ? AND character_id = ? AND permission = ?
+    }, undef, $member->{alliance_id}, $member->{id}, $permission);
+    return $granted ? 1 : 0;
+}
+
+# Delete membership-specific grants when a character leaves or is removed.
+sub _clear_permissions ($self, $alliance_id, $character_id) {
+    $self->{dbh}->do(q{
+        DELETE FROM alliance_permissions WHERE alliance_id = ? AND character_id = ?
+    }, undef, $alliance_id, $character_id);
+}
+
+# Read the selected character's current alliance, members, and effective permissions.
 sub status ($self, $p) {
     my $member = $self->_member($p) or return $self->_error('Character not found');
     return $self->_ok(alliance => undef, members => []) unless defined $member->{alliance_id};
@@ -67,10 +101,26 @@ sub status ($self, $p) {
         SELECT id, name, CASE WHEN id = ? THEN 'administrator' ELSE 'member' END AS role
         FROM characters WHERE alliance_id = ? ORDER BY name, id
     }, { Slice => {} }, $member->{admin_character_id}, $member->{alliance_id});
+    my $grants = $self->{dbh}->selectall_arrayref(q{
+        SELECT character_id, permission FROM alliance_permissions
+        WHERE alliance_id = ? ORDER BY permission
+    }, { Slice => {} }, $member->{alliance_id});
+    my %permissions;
+    for my $grant (@$grants) {
+        push @{ $permissions{$grant->{character_id}} }, $grant->{permission}
+            if $PERMISSION{$grant->{permission}};
+    }
+    my $effective = [];
+    for my $row (@$members) {
+        $row->{permissions} = $row->{role} eq 'administrator'
+            ? [@PERMISSIONS] : ($permissions{$row->{id}} // []);
+        $effective = $row->{permissions} if $row->{id} == $member->{id};
+    }
     return $self->_ok(alliance => {
         id => $member->{alliance_id}, name => $member->{alliance_name},
         admin_character_id => $member->{admin_character_id},
         role => $self->_admin($member) ? 'administrator' : 'member',
+        permissions => $effective,
     }, members => $members);
 }
 
@@ -102,11 +152,11 @@ sub find_character ($self, $p) {
     return $self->_ok(characters => $characters);
 }
 
-# Invite an unallied character; only the administrator may invite for now.
+# Invite an unallied character when the selected character has invitation permission.
 sub invite ($self, $p) {
     return $self->_transaction(sub {
         my $member = $self->_member($p);
-        return $self->_error('Alliance administrator required') unless $self->_admin($member);
+        return $self->_error('Alliance invitation permission required') unless $self->_allowed($member, 'invite');
         my $dbh = $self->{dbh};
         my $target = $dbh->selectrow_hashref(
             'SELECT id, name, alliance_id FROM characters WHERE id = ?', undef, $p->{target_character_id},
@@ -169,6 +219,7 @@ sub leave ($self, $p) {
         return $self->_error('Character is not in an alliance') unless defined $member->{alliance_id};
         return $self->_error('Administrator cannot leave until administration is transferred')
             if $self->_admin($member);
+        $self->_clear_permissions($member->{alliance_id}, $member->{id});
         $self->{dbh}->do('UPDATE characters SET alliance_id = NULL WHERE id = ?', undef, $member->{id});
         return $self->status($p);
     });
@@ -184,8 +235,46 @@ sub remove ($self, $p) {
             UPDATE characters SET alliance_id = NULL WHERE id = ? AND alliance_id = ?
         }, undef, $p->{target_character_id}, $member->{alliance_id});
         return $self->_error('Target is not a member of this alliance') unless $updated > 0;
+        $self->_clear_permissions($member->{alliance_id}, $p->{target_character_id});
         return $self->status($p);
     });
 }
+
+# Change a supported permission on another member of the administrator's alliance.
+sub _set_permission ($self, $p, $grant) {
+    my $permission = $p->{permission};
+    return $self->_error('Unknown alliance permission')
+        unless defined($permission) && !ref($permission) && $PERMISSION{$permission};
+    return $self->_transaction(sub {
+        my $member = $self->_member($p);
+        return $self->_error('Alliance administrator required') unless $self->_admin($member);
+        my $target_id = $p->{target_character_id};
+        return $self->_error('Administrator permissions are implicit') if $target_id == $member->{id};
+        my $dbh = $self->{dbh};
+        my ($target) = $dbh->selectrow_array(q{
+            SELECT id FROM characters WHERE id = ? AND alliance_id = ?
+        }, undef, $target_id, $member->{alliance_id});
+        return $self->_error('Target is not a member of this alliance') unless defined $target;
+        if ($grant) {
+            $dbh->do(q{
+                INSERT INTO alliance_permissions (alliance_id, character_id, permission)
+                VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+            }, undef, $member->{alliance_id}, $target_id, $permission);
+        }
+        else {
+            $dbh->do(q{
+                DELETE FROM alliance_permissions
+                WHERE alliance_id = ? AND character_id = ? AND permission = ?
+            }, undef, $member->{alliance_id}, $target_id, $permission);
+        }
+        return $self->status($p);
+    });
+}
+
+# Grant a named permission; granting an existing permission is harmless.
+sub permission_grant ($self, $p) { return $self->_set_permission($p, 1) }
+
+# Revoke a named permission; revoking an absent permission is harmless.
+sub permission_revoke ($self, $p) { return $self->_set_permission($p, 0) }
 
 1;

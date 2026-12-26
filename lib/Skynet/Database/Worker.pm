@@ -30,7 +30,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version != 1 && $version != 2 && $version != 3) {
+    elsif ($version < 1 || $version > 4) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -66,6 +66,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 3');
         $dbh->commit;
     }
+    if ($version < 4) {
+        $dbh->begin_work;
+        Skynet::Database::Alliance->create_permissions_schema($dbh);
+        $dbh->do('PRAGMA user_version = 4');
+        $dbh->commit;
+    }
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
         dbh => $dbh, accounts => Skynet::Database::Account->new($dbh),
@@ -76,6 +82,7 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT id, player_id, name, alliance_id FROM characters LIMIT 0');
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
+    $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
     return $self;
 }
 
@@ -143,6 +150,8 @@ sub execute ($self, $request) {
         'alliance.decline' => ['alliances', 'decline'],
         'alliance.leave' => ['alliances', 'leave'],
         'alliance.remove' => ['alliances', 'remove'],
+        'alliance.permission_grant' => ['alliances', 'permission_grant'],
+        'alliance.permission_revoke' => ['alliances', 'permission_revoke'],
     );
     if (my $handler = $methods{$operation}) {
         my ($module, $method) = @$handler;
