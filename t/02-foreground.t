@@ -50,6 +50,8 @@ sub check_shutdown ($signal) {
         BAIL_OUT('Server did not start');
     }
     my ($port) = $output =~ /Listening on 127\.0\.0\.1 port (\d+)/;
+    my ($worker_pid) = $output =~ /Database worker started \(PID (\d+)\)/;
+    ok($worker_pid, 'worker PID reported');
     ok($port > 0, 'foreground server reports its bound port');
 
     my $peer = IO::Socket::INET->new(
@@ -82,6 +84,7 @@ sub check_shutdown ($signal) {
             clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         sleep 0.02;
     }
+    ok(!kill(0, $worker_pid), 'worker exited and was reaped') if $worker_pid;
     close $out;
     close $err;
 }

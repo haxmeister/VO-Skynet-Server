@@ -38,6 +38,10 @@ $client->send_message({ action => 'system.ping' });
 ok(wait_until(sub { @received }), 'desktop client received reply');
 is_deeply($received[0][0], { action => 'system.pong' }, 'pong decoded');
 is($received[0][1], '{"action":"system.pong"}', 'original frame for inspector');
+$client->send_message({ action => 'system.database_ping' });
+ok(wait_until(sub { @received == 2 }), 'desktop client received worker reply');
+is_deeply($received[1][0], { action => 'system.database_pong', ok => 1 },
+    'asynchronous worker RPC responded');
 $client->close;
 ok(wait_until(sub { $closed && !$server->connection_count }), 'both ends closed');
 $server->stop;

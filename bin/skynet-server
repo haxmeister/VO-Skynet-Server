@@ -27,4 +27,4 @@ if ($help) {
     exit 0;
 }
 
-Skynet::Server->new(%option)->run;
+Skynet::Server->new(%option, worker => "$FindBin::Bin/skynet-db-worker")->run;

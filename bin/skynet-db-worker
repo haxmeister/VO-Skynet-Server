@@ -1,0 +1,24 @@
+#!/usr/bin/env perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use IO::Handle;
+use Skynet::Protocol;
+use Skynet::Database::Worker;
+
+# The server owns terminal Ctrl+C handling. EOF is the normal worker shutdown.
+$SIG{INT} = 'IGNORE';
+binmode STDIN, ':raw';
+binmode STDOUT, ':raw';
+STDOUT->autoflush(1);
+
+# Wait for one request, run it synchronously, and send one JSON response.
+while (defined(my $line = <STDIN>)) {
+    die "Invalid worker frame\n" unless chomp($line) && length($line) <= 1_048_576;
+    my $request = Skynet::Protocol::decode($line);
+    my $response = Skynet::Database::Worker->execute($request);
+    my $bytes = Skynet::Protocol::encode($response);
+    die "Worker response too large\n" if length($bytes) > 1_048_576;
+    print $bytes, "\n" or die "Worker output failed: $!\n";
+}
+die "Worker input failed: $!\n" if !eof STDIN;

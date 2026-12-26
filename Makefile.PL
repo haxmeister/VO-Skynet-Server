@@ -14,5 +14,5 @@ WriteMakefile(
     TEST_REQUIRES => {
         'Test::More' => 0,
     },
-    EXE_FILES => ['bin/skynet-server'],
+    EXE_FILES => ['bin/skynet-server', 'bin/skynet-db-worker'],
 );

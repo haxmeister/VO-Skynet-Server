@@ -51,6 +51,13 @@ The main process owns network connections, RPC dispatch, authenticated identitie
 
 The database worker owns all SQLite access, both reads and writes. Use WAL mode. The main process must not open the database or run SQL. Even a read can take long enough to delay network events.
 
+Launch the worker as a separate executable, `bin/skynet-db-worker`, using
+Linux::Event::Kernel::Process. Private anonymous pipes carry JSON through
+STDIN and STDOUT. Keep diagnostics on STDERR. The worker uses a blocking
+request loop, not an event loop, because SQLite work is synchronous and
+requests run one at a time. Closing STDIN is the normal way to stop the worker;
+the main process waits for it to exit.
+
 Use Linux::Event for process lifecycle and asynchronous communication. Do not add an external message broker, an ORM, or a pool of workers at the start. Measure performance before adding more processes.
 
 ## Code layout
@@ -60,6 +67,7 @@ This is the intended layout as features are added. Do not create empty modules j
 ```text
 bin/
     skynet-server
+    skynet-db-worker
 lib/
     Skynet/
         Server.pm

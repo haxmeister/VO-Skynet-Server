@@ -13,6 +13,7 @@ use Linux::Event::Loop;
 use Linux::Event::IO::Sock::Listener;
 use Linux::Event::Kernel::Signal;
 use Skynet::Connection;
+use Skynet::Database;
 use Skynet::RPC;
 use Skynet::RPC::System;
 
@@ -20,25 +21,32 @@ use Skynet::RPC::System;
 sub new ($class, %option) {
     my $host = delete($option{host}) // '127.0.0.1';
     my $port = delete($option{port}) // 6736;
+    my $worker = delete($option{worker}) // "bin/skynet-db-worker";
     croak 'host must be a nonempty string'
         if ref($host) || !length($host);
     croak 'port must be an integer from 0 to 65535'
         if ref($port) || $port !~ /\A[0-9]{1,5}\z/ || $port > 65535;
     croak 'Unknown options: ' . join(', ', sort keys %option) if %option;
 
-    return bless {
+    my $self = bless {
         host        => $host,
         port        => $port,
         loop        => Linux::Event::Loop->new,
         listener    => undef,
         connections => {},
         next_id     => 0,
-        rpc         => Skynet::RPC->new(system => Skynet::RPC::System->new),
+        worker       => $worker,
+        database     => undef,
     }, $class;
+    $self->{rpc} = Skynet::RPC->new(system => Skynet::RPC::System->new(server => $self));
+    return $self;
 }
 
 # Return the event loop.
 sub loop ($self) { $self->{loop} }
+
+# Return the asynchronous database interface while the server is running.
+sub database ($self) { $self->{database} }
 
 # Return the actual listening port, if the listener is active.
 sub port ($self) {
@@ -90,6 +98,19 @@ sub start ($self) {
         },
     );
 
+    my $started = eval {
+        $self->{database} = Skynet::Database->new(
+            loop => $self->loop, command => [$^X, $self->{worker}],
+        );
+        1;
+    };
+    unless ($started) {
+        my $error = $@;
+        $self->stop;
+        die $error;
+    }
+
+    say "Database worker started (PID " . $self->database->pid . ")";
     say "Listening on $self->{host} port " . $self->port;
     return $self->port;
 }
@@ -127,6 +148,9 @@ sub stop ($self) {
         $client->close;
     }
 
+    if (my $database = delete $self->{database}) {
+        $database->shutdown;
+    }
     $self->loop->stop;
     return;
 }
@@ -181,7 +205,7 @@ Skynet::Server - The Skynet TCP server
 
 =head1 DESCRIPTION
 
-The server owns the event loop, listener, and active connections. It runs in
+The server owns the event loop, listener, active connections, and database worker. It runs in
 the foreground. Incoming JSON messages are dispatched to RPC handlers.
 
 =head1 METHODS
@@ -214,7 +238,7 @@ Returns the number of active connections.
 =head2 run
 
 Runs the server in the foreground. SIGINT or SIGTERM stops the loop and closes
-the listener and every accepted connection.
+the listener, every accepted connection, and the database worker.
 
 =head2 stop
 

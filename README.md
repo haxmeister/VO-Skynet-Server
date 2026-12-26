@@ -17,8 +17,8 @@ development plan.
 
 The server currently accepts TCP connections, tracks them, and closes them
 when they disconnect or the server stops. Native newline framing carries UTF-8
-JSON messages. The categorized RPC router supports `system.ping`. Login and
-SQLite are not implemented yet.
+JSON messages. The categorized RPC router supports `system.ping`. The
+standalone database worker accepts asynchronous requests over private pipes. Login and SQLite are not implemented yet.
 
 Run it from the repository root:
 
@@ -43,6 +43,15 @@ Enter `{"action":"system.ping"}` and press Enter. The server should reply
 with `{"action":"system.pong"}`. Unknown actions and malformed JSON are
 ignored. Frames over 65,536 bytes close the connection. Press Ctrl+C in
 the server terminal to stop it.
+
+Send `{"action":"system.database_ping"}` to test IPC; the response is
+`system.database_pong` with `ok: 1`. The worker starts and stops with the server.
+
+To exercise the worker by itself:
+
+```sh
+printf '%s\n' '{"id":1,"operation":"system.ping","params":{}}' | perl bin/skynet-db-worker
+```
 
 For a graphical test tool, see the [desktop client](tools/desktop-client/README.md).
 
