@@ -134,11 +134,11 @@
                     <button id="chat-refresh">Refresh membership</button>
                 </div>
                 <div id="chat-channel-label" class="value">Public chat</div>
-                <div class="controls">
+                <div id="chat-log"></div>
+                <div id="chat-composer">
                     <input id="chat-text" type="text" placeholder="Write a message" maxlength="512"/>
                     <button id="chat-send" class="primary">Send</button>
                 </div>
-                <div id="chat-log"></div>
             </div>
         </div>
     </div>

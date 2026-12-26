@@ -82,7 +82,29 @@ select selectbox { background-color: #0a1520; border: 1px #49748d; }
 select option { display: block; padding: 6px 8px; }
 select option:hover, select option:checked { background-color: #376480; }
 .list { display: block; max-height: 170px; overflow-y: auto; background-color: #0a1520; padding: 8px; margin-bottom: 8px; }
-#chat-text { width: 420px; }
+#chat-composer {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    margin-top: 8px;
+}
+#chat-text {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0px;
+    min-width: 0px;
+    width: 0px;
+    height: 20px;
+    margin: 0px 8px 0px 0px;
+}
+#chat-send {
+    flex-shrink: 0;
+    width: 72px;
+    height: 20px;
+    padding: 8px 14px;
+    margin: 0px;
+    text-align: center;
+}
 #log, #chat-log {
     display: block;
     height: 200px;

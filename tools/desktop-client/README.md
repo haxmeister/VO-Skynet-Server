@@ -114,8 +114,9 @@ implemented yet.
 ## Test chat
 
 Open two or more desktop clients or game simulators and log in with selected
-characters. Open **Chat**, select **Public**, type a message, and click
-**Send**. All connected characters, including the sender, see it.
+characters. Open **Chat**, select **Public**, type a message below the chat
+log, and press Enter or click **Send**. All connected characters, including
+the sender, see it.
 
 Select **Alliance** to send messages only to members of the active
 character's alliance. Use **Refresh membership** if the alliance changed

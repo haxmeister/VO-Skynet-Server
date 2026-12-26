@@ -3,7 +3,7 @@ use utf8;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use Skynet::Desktop::View qw(visible_controls show_page replace_choices character_rows member_rows has_permission);
+use Skynet::Desktop::View qw(visible_controls show_page replace_choices character_rows member_rows has_permission bind_chat_send);
 
 # Supply defaults for rendering without a running server.
 sub visibility (%state) {
@@ -87,6 +87,8 @@ ok(!$v->{'alliance-leave'} && !$v->{'alliance-join-panel'}, 'administrator canno
     sub set_property ($self, $key, $value) { $self->{style}{$key} = $value }
     # Record class changes.
     sub set_attribute ($self, $key, $value) { $self->{attrs}{$key} = $value }
+    # Record native event listeners so button and keyboard behavior can be tested.
+    sub add_event_listener ($self, $event, $callback) { $self->{events}{$event} = $callback }
     # Record the complete dropdown replacement.
     sub set_inner_rml ($self, $markup) { $self->{markup} = $markup }
 }
@@ -109,12 +111,27 @@ like($markup, qr/<option value="13">Other pilot<\/option>/, 'second member uses 
 replace_choices($doc, 'member-choice', 'Choose member', []);
 unlike($doc->{'member-choice-container'}{markup}, qr/Other pilot/, 'changing character clears previous choices');
 
+# Both input methods queue the same action; ordinary text changes do not send.
+my $send_requests = 0;
+bind_chat_send($doc, sub { ++$send_requests });
+my $change = $doc->{'chat-text'}{events}{change};
+$change->({ parameters => { value => 'typing', linebreak => 0 } });
+is($send_requests, 0, 'typing does not send');
+$change->({ parameters => { value => 'message', linebreak => 1 } });
+is($send_requests, 1, 'Enter queues send');
+$doc->{'chat-send'}{events}{click}->({});
+is($send_requests, 2, 'button queues the same send action');
+
 # Check that every visibility ID and tab exists in the actual document.
 open my $rml, '<', "$FindBin::Bin/../share/main.rml" or die $!;
 my $markup_file = do { local $/; <$rml> };
 my %ids;
 $ids{$1}++ while $markup_file =~ /\bid="([^"]+)"/g;
-for my $id (sort keys %$v, qw(permission-grant permission-revoke chat-public chat-refresh chat-send chat-text chat-log chat-channel-label), map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
+for my $id (sort keys %$v, qw(permission-grant permission-revoke chat-public chat-refresh chat-send chat-text chat-log chat-composer chat-channel-label), map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
     is($ids{$id}, 1, "$id is present once in the document");
 }
+ok(index($markup_file, 'id="chat-log"') < index($markup_file, 'id="chat-composer"'),
+    'chat transcript precedes the composer');
+like($markup_file, qr/id="chat-composer"[^>]*>\s*<input id="chat-text"[^>]*>\s*<button id="chat-send"/,
+    'input and send button share the same composer');
 done_testing;

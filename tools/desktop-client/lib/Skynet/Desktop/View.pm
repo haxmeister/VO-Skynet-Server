@@ -3,7 +3,7 @@ package Skynet::Desktop::View;
 use v5.36;
 use Exporter qw(import);
 
-our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission);
+our @EXPORT_OK = qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission bind_chat_send);
 
 # Set an element's text without passing user or protocol data to the RML parser.
 sub replace_text ($element, $text) {
@@ -64,6 +64,15 @@ sub show_page ($doc, $page) {
         set_visible($doc, "page-$name", $active);
         $doc->get_element_by_id("tab-$name")->set_attribute('class', $active ? 'tab active' : 'tab');
     }
+}
+
+# Queue one shared send action for the button or Enter in the chat input.
+sub bind_chat_send ($doc, $queue) {
+    $doc->get_element_by_id('chat-send')->add_event_listener(click => sub { $queue->() });
+    $doc->get_element_by_id('chat-text')->add_event_listener(change => sub ($event) {
+        # RmlUi marks single-line Enter (including keypad Enter) as a linebreak.
+        $queue->() if $event->{parameters}{linebreak};
+    });
 }
 
 # Display all linked characters and mark only the one active on this connection.

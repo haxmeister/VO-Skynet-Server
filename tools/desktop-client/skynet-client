@@ -13,7 +13,7 @@ use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
 use Skynet::Desktop::Chat;
-use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission);
+use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission bind_chat_send);
 
 my $host = '127.0.0.1';
 my $port = 6736;
@@ -416,12 +416,13 @@ my $ok = eval {
     for my $name (qw(tab-server tab-account tab-alliance tab-chat connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
-                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh chat-send)) {
+                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
         });
     }
+    bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
     }
@@ -434,6 +435,7 @@ my $ok = eval {
     my $log = $doc->get_element_by_id('log');
     my $chat_log = $doc->get_element_by_id('chat-log');
     my $chat_input = $doc->get_element_by_id('chat-text');
+    my $chat_composer = $doc->get_element_by_id('chat-composer');
     my $page_area = $doc->get_element_by_id('page-area');
     my ($page_height, $log_height, $chat_height);
     my ($log_y, $log_follow) = (0, 1);
@@ -535,6 +537,7 @@ my $ok = eval {
                 }
                 elsif (send_rpc('chat.send', channel => $chat_channel, text => $text)) {
                     $chat_pending = $text;
+                    $chat_input->focus;
                 }
             }
             send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
@@ -601,9 +604,12 @@ my $ok = eval {
         }
         # Chat history has its own scroll position and follows new messages at the bottom.
         if ($page eq 'chat' && $character) {
-            my (undef, $top) = $chat_log->bounding_box;
+            my (undef, $top, undef, $log_box_height) = $chat_log->bounding_box;
+            my (undef, $composer_top, undef, $composer_height) = $chat_composer->bounding_box;
             my (undef, $page_y) = $page_area->scroll_offset;
-            my $height = int($window_height - $top - $page_y - 42);
+            # Reserve the measured composer height and its gap below the log.
+            my $composer_space = $composer_top + $composer_height - $top - $log_box_height;
+            my $height = int($window_height - $top - $page_y - 42 - $composer_space);
             $height = 80 if $height < 80;
             my $resized = !defined($chat_height) || $chat_height != $height;
             if ($resized) {
