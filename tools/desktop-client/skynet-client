@@ -114,6 +114,8 @@ my $ok = eval {
         });
     }
     $doc->show;
+    my $log = $doc->get_element_by_id('log');
+    my $log_height;
 
     while ($context->process_events(0)) {
         if (defined $requested) {
@@ -126,15 +128,40 @@ my $ok = eval {
 
         # Keep socket handling and SDL work on the same main thread.
         $loop->run_once(20);
+        # Measure the old scroll position after input and before changing layout.
+        $context->update or die "RmlUi update failed\n";
+        my (undef, $old_y) = $log->scroll_offset;
+        my (undef, $old_view) = $log->client_size;
+        my (undef, $old_content) = $log->scroll_size;
+        my $follow = $old_content - $old_view - $old_y <= 2;
+
+        # Use a real pixel height rather than a percentage of an auto-height body.
+        my (undef, $window_height) = $context->dimensions;
+        my (undef, $log_top) = $log->bounding_box;
+        my $height = int($window_height - $log_top - 42);
+        $height = 40 if $height < 40;
+        my $resized = !defined($log_height) || $log_height != $height;
+        if ($resized) {
+            $log->set_property('height', $height . 'px');
+            $log_height = $height;
+        }
+
         if ($dirty) {
             $doc->get_element_by_id('status')->set_inner_rml(escape_rml($status));
-            my $log = $doc->get_element_by_id('log');
             $log->set_inner_rml(join '', map {
                 '<div class="entry">' . escape_rml($_) . '</div>'
             } @messages);
+        }
+        if ($dirty || $resized) {
+            # Follow new messages only if the user was already at the bottom.
+            $context->update or die "RmlUi update failed\n";
+            my (undef, $view) = $log->client_size;
+            my (undef, $content) = $log->scroll_size;
+            my $bottom = $content > $view ? $content - $view : 0;
+            my $target = $follow || $old_y > $bottom ? $bottom : $old_y;
+            $log->set_scroll_offset(0, $target);
             $dirty = 0;
         }
-        $context->update or die "RmlUi update failed\n";
         $context->render or die "RmlUi render failed\n";
     }
     1;
