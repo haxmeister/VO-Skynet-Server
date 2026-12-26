@@ -1,5 +1,6 @@
 #!/usr/bin/env perl
 use v5.36;
+use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "$FindBin::Bin/../../lib";
 
@@ -11,7 +12,7 @@ use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
-use Skynet::Desktop::View qw(replace_text replace_log);
+use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls);
 
 my $host = '127.0.0.1';
 my $port = 6736;
@@ -30,77 +31,151 @@ my $app = RmlUi::Application->new(
 );
 my ($client, $requested);
 my $status = 'Disconnected';
+my $page = 'server';
 my ($player, $character, $alliance);
-my @characters;
-my $characters_dirty = 1;
-my $refresh_characters = 0;
-my $refresh_alliance = 0;
+my $game_session = 0;
+my (@characters, @members, @invitations, @targets);
+my ($characters_known, $membership_known, $invitations_known, $lookup_known) = (0, 0, 0, 0);
+my %choices_dirty = map { $_ => 1 } qw(character member invitation target);
+my ($refresh_characters, $refresh_alliance, $refresh_invitations) = (0, 0, 0);
+my ($pending, $pending_quiet);
+my ($feedback, $feedback_error) = ('', 0);
 my @messages;
-my $dirty = 1;
-
-# Escape text only for the character dropdown markup, including data expressions.
-sub escape_rml ($text) {
-    $text =~ s/&/&amp;/g;
-    $text =~ s/</&lt;/g;
-    $text =~ s/>/&gt;/g;
-    $text =~ s/"/&quot;/g;
-    $text =~ s/\{/&#123;/g;
-    $text =~ s/\}/&#125;/g;
-    return $text;
-}
+my ($dirty, $log_dirty) = (1, 1);
 
 # Record a bounded set of protocol messages for the inspector.
 sub log_message ($text) {
     push @messages, substr($text, 0, 1000);
     shift @messages while @messages > 60;
+    $log_dirty = 1;
+}
+
+# Show a short human-readable result without requiring the protocol inspector.
+sub set_feedback ($text, $error = 0) {
+    ($feedback, $feedback_error) = ($text, $error);
     $dirty = 1;
 }
 
-# Update the status, leaving native DOM changes to the outer loop.
+# Update the connection status, leaving DOM changes to the outer loop.
 sub set_status ($value) {
     $status = $value;
     $dirty = 1;
 }
 
-# Update the displayed identity using successful account responses.
-sub receive_message ($message, $bytes) {
-    log_message('IN  ' . decode('UTF-8', $bytes));
-    return unless $message->{ok};
-    my $action = $message->{action} // '';
-    if ($action eq 'account.login_result' || $action eq 'account.register_result') {
-        $player = $message->{player};
-        $character = $message->{character};
-        $alliance = undef;
-        $refresh_alliance = 0;
-        @characters = ();
-        $characters_dirty = 1;
-        $refresh_characters = 1;
-    }
-    elsif ($action eq 'account.character_list_result') {
-        @characters = @{ $message->{characters} };
-        $characters_dirty = 1;
-        $refresh_alliance = 1 if $character;
-    }
-    elsif ($action eq 'account.character_select_result') {
-        $character = $message->{character};
-        $alliance = undef;
-        $refresh_alliance = 1;
-    }
-    elsif ($action =~ /\Aalliance\./ && exists $message->{alliance}) {
-        $alliance = $message->{alliance};
-    }
-    elsif ($action eq 'account.logout_result') {
-        clear_identity();
-    }
+# Discard every character-scoped result when the selected identity changes.
+sub clear_membership () {
+    $alliance = undef;
+    @members = @invitations = @targets = ();
+    ($membership_known, $invitations_known, $lookup_known) = (0, 0, 0);
+    ($refresh_alliance, $refresh_invitations) = (0, 0);
+    $choices_dirty{$_} = 1 for qw(member invitation target);
 }
 
 # Reset the local account and character list on logout or disconnect.
 sub clear_identity () {
-    ($player, $character, $alliance) = (undef, undef, undef);
+    ($player, $character) = (undef, undef);
+    $game_session = 0;
     @characters = ();
-    $characters_dirty = 1;
+    $characters_known = 0;
+    $choices_dirty{character} = 1;
     $refresh_characters = 0;
-    $refresh_alliance = 0;
+    ($pending, $pending_quiet) = (undef, 0);
+    clear_membership();
+    $dirty = 1;
+}
+
+# Apply status and member data returned by alliance membership operations.
+sub apply_membership ($message) {
+    my $old_id = $alliance ? $alliance->{id} : '';
+    my $new_id = $message->{alliance} ? $message->{alliance}{id} : '';
+    if ($old_id ne $new_id) {
+        @targets = ();
+        @invitations = ();
+        $lookup_known = $invitations_known = 0;
+        $choices_dirty{$_} = 1 for qw(target invitation);
+    }
+    $alliance = $message->{alliance};
+    @members = @{ $message->{members} // [] };
+    $membership_known = 1;
+    $choices_dirty{member} = 1;
+    $refresh_invitations = $alliance ? 0 : 1;
+}
+
+# Update the displayed identity and named choices from successful RPC replies.
+sub receive_message ($message, $bytes) {
+    log_message('IN  ' . decode('UTF-8', $bytes));
+    my $action = $message->{action} // '';
+    my $quiet = 0;
+    if (defined($pending) && $action eq $pending . '_result') {
+        $quiet = $pending_quiet;
+        ($pending, $pending_quiet) = (undef, 0);
+    }
+    if (exists($message->{ok}) && !$message->{ok}) {
+        set_feedback($message->{error} // 'Request failed', 1);
+        return;
+    }
+    my %result_text = (
+        'system.pong' => 'Server is responding.',
+        'system.database_pong' => 'Database worker is responding.',
+        'account.login_result' => 'Logged in.',
+        'account.register_result' => 'Account created and logged in.',
+        'account.logout_result' => 'Logged out.',
+        'account.character_list_result' => 'Characters refreshed.',
+        'account.character_select_result' => 'Character selected.',
+        'alliance.status_result' => 'Membership refreshed.',
+        'alliance.create_result' => 'Alliance created.',
+        'alliance.invite_result' => 'Invitation sent.',
+        'alliance.accept_result' => 'Invitation accepted.',
+        'alliance.decline_result' => 'Invitation declined.',
+        'alliance.leave_result' => 'You left the alliance.',
+        'alliance.remove_result' => 'Member removed.',
+        'alliance.invitations_result' => 'Invitations refreshed.',
+        'alliance.find_character_result' => 'Search complete.',
+    );
+
+    if ($action eq 'account.login_result' || $action eq 'account.register_result') {
+        clear_identity();
+        $player = $message->{player};
+        $character = $message->{character};
+        $game_session = $action eq 'account.login_result' && defined($character);
+        $refresh_characters = 1;
+    }
+    elsif ($action eq 'account.character_list_result') {
+        @characters = @{ $message->{characters} };
+        $characters_known = 1;
+        $choices_dirty{character} = 1;
+        $refresh_alliance = 1 if $character && !$membership_known;
+    }
+    elsif ($action eq 'account.character_select_result') {
+        $character = $message->{character};
+        clear_membership();
+        $refresh_alliance = 1;
+    }
+    elsif ($action =~ /\Aalliance\./ && exists $message->{alliance}) {
+        apply_membership($message);
+    }
+    elsif ($action eq 'alliance.find_character_result') {
+        @targets = @{ $message->{characters} };
+        $lookup_known = 1;
+        $choices_dirty{target} = 1;
+    }
+    elsif ($action eq 'alliance.invitations_result') {
+        @invitations = @{ $message->{invitations} };
+        $invitations_known = 1;
+        $choices_dirty{invitation} = 1;
+    }
+    elsif ($action eq 'alliance.decline_result') {
+        $refresh_invitations = 1;
+    }
+    elsif ($action eq 'account.logout_result') {
+        clear_identity();
+    }
+    if ($action =~ /\Asystem\.counter_(?:read|increment)_result\z/) {
+        set_feedback('Development counter: ' . $message->{value});
+    }
+    elsif (!$quiet && exists $result_text{$action}) {
+        set_feedback($result_text{$action});
+    }
     $dirty = 1;
 }
 
@@ -108,6 +183,7 @@ sub clear_identity () {
 sub connect_server () {
     return if $client && !$client->is_closed;
     set_status('Connecting');
+    set_feedback('Connecting...');
     my $stream = eval {
         Skynet::Desktop::Connection->connect(
             loop => $loop,
@@ -123,20 +199,24 @@ sub connect_server () {
             on_ready => sub ($connection) {
                 # Enable ping requests once the transport is ready.
                 set_status('Connected');
+                set_feedback('Connected. Open Account to log in, or use the server diagnostics.');
             },
             on_error => sub ($connection, $error) {
                 # Keep connection failures visible in the inspector.
                 log_message("Error: $error");
+                set_feedback("Connection error: $error", 1);
             },
             on_close => sub ($connection) {
                 # Reflect a local or remote disconnect.
                 clear_identity();
                 set_status('Disconnected');
+                set_feedback('Disconnected.') unless $feedback_error;
             },
         );
     };
     if (!$stream) {
         log_message('Connection could not be opened');
+        set_feedback('Connection could not be opened', 1);
         set_status('Disconnected');
         return;
     }
@@ -151,25 +231,132 @@ sub disconnect_server () {
     set_status('Disconnected');
 }
 
-# Send a test RPC and redact credentials in the protocol inspector.
+# Send a test RPC, serialize account/alliance operations, and redact credentials in the log.
 sub send_rpc ($action = "system.ping", %fields) {
-    return unless $client && $status eq 'Connected';
-    if ($action =~ /\A(?:account|alliance)\./ && $host ne '127.0.0.1' && $host ne '::1') {
-        log_message('Development account and alliance actions require a loopback address');
+    unless ($client && $status eq 'Connected') {
+        set_feedback('Connect to the server first', 1);
         return;
+    }
+    if ($action =~ /\A(?:account|alliance)\./) {
+        if ($host ne '127.0.0.1' && $host ne '::1') {
+            set_feedback('Development account and alliance actions require a loopback address', 1);
+            return;
+        }
+        if ($pending) {
+            set_feedback('Please wait for the current request to finish');
+            return;
+        }
+        $pending = $action;
+        $pending_quiet = 0;
+        set_feedback('Working...');
     }
     my $message = { action => $action, %fields };
     $client->send_message($message);
     my %display = %$message;
     $display{password} = '[redacted]' if exists $display{password};
     log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
+    return 1;
+}
+
+# Send automatic refreshes in order without replacing the displayed operation result.
+sub refresh_data () {
+    return if $pending || $status ne 'Connected';
+    my $action;
+    if ($refresh_characters) {
+        $refresh_characters = 0;
+        $action = 'account.character_list';
+    }
+    elsif ($refresh_alliance) {
+        $refresh_alliance = 0;
+        $action = 'alliance.status';
+    }
+    elsif ($refresh_invitations) {
+        $refresh_invitations = 0;
+        $action = 'alliance.invitations';
+    }
+    if ($action) {
+        my ($text, $error) = ($feedback, $feedback_error);
+        if (send_rpc($action)) {
+            $pending_quiet = 1;
+            set_feedback($text, $error);
+        }
+    }
+}
+
+# Read the named selection, instead of asking the user to copy a database ID.
+sub selected_id ($doc, $id) {
+    my $value = $doc->get_element_by_id($id)->get_attribute('value') // '';
+    return $value if length $value;
+    set_feedback('Choose an item first', 1);
+    return;
+}
+
+# Include the ID in a label only if the name is ambiguous.
+sub named_choices (@items) {
+    my %count;
+    $count{$_->{name}}++ for @items;
+    return [map {
+        { id => $_->{id}, name => $_->{name} . ($count{$_->{name}} > 1 ? " (ID $_->{id})" : '') }
+    } @items];
+}
+
+# Update the account and alliance controls only when new data or state arrives.
+sub render_state ($doc) {
+    my @removable = grep { $_->{role} ne 'administrator' && $_->{id} != ($character ? $character->{id} : 0) } @members;
+    if ($choices_dirty{character}) {
+        replace_choices($doc, 'character-choice', 'Choose character', named_choices(@characters),
+            $character ? $character->{id} : '');
+    }
+    if ($choices_dirty{member}) {
+        replace_choices($doc, 'member-choice', 'Choose member', named_choices(@removable));
+        replace_log($doc->get_element_by_id('member-list'),
+            map { $_->{name} . ' — ' . ($_->{role} eq 'administrator' ? 'Administrator' : 'Member') } @members);
+    }
+    if ($choices_dirty{invitation}) {
+        replace_choices($doc, 'invitation-choice', 'Choose invitation',
+            [map { { id => $_->{id}, name => $_->{alliance_name} . ' — invited by ' . $_->{invited_by} } } @invitations]);
+    }
+    if ($choices_dirty{target}) {
+        replace_choices($doc, 'target-choice', 'Choose character', named_choices(@targets));
+    }
+    %choices_dirty = ();
+
+    my $visible = visible_controls(status => $status, player => $player, character => $character,
+        simulate => $simulate_game, game_session => $game_session, alliance => $alliance,
+        membership_known => $membership_known, characters_known => $characters_known,
+        character_count => scalar @characters, removable_count => scalar @removable,
+        invitation_count => scalar @invitations, target_count => scalar @targets);
+    for my $id (keys %$visible) {
+        my $display = $id =~ /\A(?:connect|disconnect|alliance-leave)\z/ ? 'inline-block' : 'block';
+        set_visible($doc, $id, $visible->{$id}, $display);
+    }
+
+    my $identity = $player ? $player->{username} : 'Not logged in';
+    $identity .= ' / ' . $character->{name} if $character;
+    my $membership = !$membership_known ? 'Loading membership...'
+        : $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')' : 'No alliance';
+    my %labels = (
+        status => $status,
+        identity => $identity,
+        'account-name' => $player ? $player->{username} : '',
+        'character-summary' => $character ? 'Active: ' . $character->{name} : 'No character selected',
+        'game-selected' => $character ? $character->{name} : '',
+        'alliance-status-text' => $membership,
+        'invitation-summary' => !$invitations_known ? 'Refresh to check for invitations.'
+            : @invitations ? scalar(@invitations) . ' pending' : 'No pending invitations.',
+        'lookup-summary' => !$lookup_known ? 'Search for a linked character by exact name.'
+            : @targets ? scalar(@targets) . ' matching character(s)' : 'No matching characters.',
+        feedback => $feedback,
+    );
+    replace_text($doc->get_element_by_id($_), $labels{$_}) for keys %labels;
+    $doc->get_element_by_id('feedback')->set_attribute('class', $feedback_error ? 'error' : '');
 }
 
 my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     replace_text($doc->get_element_by_id('address'), "$host:$port");
-    for my $name (qw(connect disconnect ping database-ping counter-read counter-increment
+    for my $name (qw(tab-server tab-account tab-alliance tab-chat connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
                      alliance-invitations alliance-accept alliance-decline)) {
@@ -179,134 +366,139 @@ my $ok = eval {
         });
     }
     if ($simulate_game) {
-        $doc->get_element_by_id('game-test-controls')->set_property('display', 'block');
-        $doc->get_element_by_id('login')->set_inner_rml('Game Login');
+        replace_text($doc->get_element_by_id('login'), 'Game Login');
     }
     $doc->show;
     my $username_input = $doc->get_element_by_id('username');
     my $password_input = $doc->get_element_by_id('password');
     my $game_character_input = $doc->get_element_by_id('game-character-name');
-    my $choice_container = $doc->get_element_by_id('character-choice-container');
-    my $character_select = $doc->get_element_by_id('character-choice');
     my $alliance_name = $doc->get_element_by_id('alliance-name');
     my $lookup_name = $doc->get_element_by_id('lookup-name');
-    my $target_id = $doc->get_element_by_id('target-id');
-    my $invitation_id = $doc->get_element_by_id('invitation-id');
     my $log = $doc->get_element_by_id('log');
-    my $log_height;
+    my $page_area = $doc->get_element_by_id('page-area');
+    my ($page_height, $log_height);
+    my ($log_y, $log_follow) = (0, 1);
+    show_page($doc, $page);
+    render_state($doc);
 
     while ($context->process_events(0)) {
+        # Remember the reader's position before changing pages or refreshing.
+        if ($page eq 'server') {
+            my (undef, $y) = $log->scroll_offset;
+            my (undef, $view) = $log->client_size;
+            my (undef, $content) = $log->scroll_size;
+            ($log_y, $log_follow) = ($y, $content - $view - $y <= 2);
+        }
+        my $page_changed = 0;
         if (defined $requested) {
             my $action = $requested;
             undef $requested;
-            connect_server()    if $action eq 'connect';
+            if ($action =~ /\Atab-(server|account|alliance|chat)\z/) {
+                my $next = $1;
+                if ($next ne $page) {
+                    $page = $next;
+                    show_page($doc, $page);
+                    $page_changed = 1;
+                    $refresh_alliance = 1 if $page eq 'alliance' && $character;
+                }
+            }
+            connect_server() if $action eq 'connect';
             if ($action eq 'disconnect') {
                 disconnect_server();
                 $password_input->set_attribute('value', '');
+                set_feedback('Disconnected.');
             }
-            send_rpc()       if $action eq 'ping';
+            send_rpc() if $action eq 'ping';
             send_rpc('system.database_ping') if $action eq 'database-ping';
             send_rpc('system.counter_read') if $action eq 'counter-read';
             send_rpc('system.counter_increment') if $action eq 'counter-increment';
             if ($action eq 'register' || $action eq 'login') {
-                if ($status eq 'Connected') {
-                    my %fields = (
-                        username => $username_input->get_attribute('value') // '',
-                        password => $password_input->get_attribute('value') // '',
-                    );
-                    # Only the explicit game simulator supplies the current character.
-                    if ($simulate_game && $action eq 'login') {
-                        $fields{character_name} = $game_character_input->get_attribute('value') // '';
-                    }
-                    send_rpc("account.$action", %fields);
+                my %fields = (
+                    username => $username_input->get_attribute('value') // '',
+                    password => $password_input->get_attribute('value') // '',
+                );
+                # Only the explicit game simulator supplies the current character.
+                if ($simulate_game && $action eq 'login') {
+                    $fields{character_name} = $game_character_input->get_attribute('value') // '';
+                }
+                if (send_rpc("account.$action", %fields)) {
                     $password_input->set_attribute('value', '');
                 }
             }
             send_rpc('account.logout') if $action eq 'logout';
             send_rpc('account.character_list') if $action eq 'character-list';
-            send_rpc('account.character_select',
-                character_id => $character_select->get_attribute('value') // '',
-            ) if $action eq 'character-select';
+            if ($action eq 'character-select') {
+                my $id = selected_id($doc, 'character-choice');
+                send_rpc('account.character_select', character_id => $id) if defined $id;
+            }
             send_rpc('alliance.create', name => $alliance_name->get_attribute('value') // '')
                 if $action eq 'alliance-create';
             send_rpc('alliance.status') if $action eq 'alliance-status';
             send_rpc('alliance.leave') if $action eq 'alliance-leave';
-            send_rpc('alliance.find_character', name => $lookup_name->get_attribute('value') // '')
-                if $action eq 'alliance-find';
-            send_rpc('alliance.invite', target_character_id => $target_id->get_attribute('value') // '')
-                if $action eq 'alliance-invite';
-            send_rpc('alliance.remove', target_character_id => $target_id->get_attribute('value') // '')
-                if $action eq 'alliance-remove';
-            send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
-            send_rpc('alliance.accept', invitation_id => $invitation_id->get_attribute('value') // '')
-                if $action eq 'alliance-accept';
-            send_rpc('alliance.decline', invitation_id => $invitation_id->get_attribute('value') // '')
-                if $action eq 'alliance-decline';
-        }
-
-        # Keep socket handling and SDL work on the same main thread.
-        $loop->run_once(20);
-        if ($refresh_characters) {
-            $refresh_characters = 0;
-            send_rpc('account.character_list');
-        }
-        if ($refresh_alliance) {
-            $refresh_alliance = 0;
-            send_rpc('alliance.status');
-        }
-        if ($characters_dirty) {
-            # RmlUi moves options into its internal widget. Replace the whole
-            # select element so that refreshes do not append duplicate options.
-            my $selected = $character ? $character->{id} : '';
-            my $options = '<option value=""' . ($selected eq '' ? ' selected="selected"' : '')
-                . '>Choose character</option>';
-            for my $item (@characters) {
-                my $active = $selected eq $item->{id} ? ' selected="selected"' : '';
-                $options .= '<option value="' . escape_rml($item->{id}) . '"' . $active . '>'
-                    . escape_rml($item->{name}) . '</option>';
+            if ($action eq 'alliance-find') {
+                if (send_rpc('alliance.find_character', name => $lookup_name->get_attribute('value') // '')) {
+                    @targets = ();
+                    $lookup_known = 0;
+                    $choices_dirty{target} = $dirty = 1;
+                }
             }
-            $choice_container->set_inner_rml('<select id="character-choice">' . $options . '</select>');
-            $character_select = $doc->get_element_by_id('character-choice');
-            $characters_dirty = 0;
-        }
-        # Measure the old scroll position after input and before changing layout.
-        $context->update or die "RmlUi update failed\n";
-        my (undef, $old_y) = $log->scroll_offset;
-        my (undef, $old_view) = $log->client_size;
-        my (undef, $old_content) = $log->scroll_size;
-        my $follow = $old_content - $old_view - $old_y <= 2;
-
-        # Use a real pixel height rather than a percentage of an auto-height body.
-        my (undef, $window_height) = $context->dimensions;
-        my (undef, $log_top) = $log->bounding_box;
-        my $height = int($window_height - $log_top - 42);
-        $height = 40 if $height < 40;
-        my $resized = !defined($log_height) || $log_height != $height;
-        if ($resized) {
-            $log->set_property('height', $height . 'px');
-            $log_height = $height;
+            if ($action eq 'alliance-invite' || $action eq 'alliance-remove') {
+                my $id = selected_id($doc, $action eq 'alliance-invite' ? 'target-choice' : 'member-choice');
+                my $method = $action eq 'alliance-invite' ? 'invite' : 'remove';
+                send_rpc("alliance.$method", target_character_id => $id) if defined $id;
+            }
+            send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
+            if ($action eq 'alliance-accept' || $action eq 'alliance-decline') {
+                my $id = selected_id($doc, 'invitation-choice');
+                my $method = $action eq 'alliance-accept' ? 'accept' : 'decline';
+                send_rpc("alliance.$method", invitation_id => $id) if defined $id;
+            }
         }
 
+        # Keep network callbacks and SDL work on the same main thread.
+        $loop->run_once(20);
+        refresh_data();
         if ($dirty) {
-            replace_text($doc->get_element_by_id('status'), $status);
-            my $identity = $player ? $player->{username} : 'Not logged in';
-            $identity .= ' / ' . $character->{name} if $character;
-            replace_text($doc->get_element_by_id('identity'), $identity);
-            my $membership = $alliance ? $alliance->{name} . ' (' . $alliance->{role} . ')'
-                : ($character ? 'No alliance' : 'Select a character');
-            replace_text($doc->get_element_by_id('alliance-status-text'), $membership);
-            # Native text nodes preserve nested JSON braces without interpreting data binding.
-            replace_log($log, @messages);
-        }
-        if ($dirty || $resized) {
-            # Follow new messages only if the user was already at the bottom.
-            $context->update or die "RmlUi update failed\n";
-            my (undef, $view) = $log->client_size;
-            my (undef, $content) = $log->scroll_size;
-            my $bottom = $content > $view ? $content - $view : 0;
-            my $target = $follow || $old_y > $bottom ? $bottom : $old_y;
-            $log->set_scroll_offset(0, $target);
+            render_state($doc);
             $dirty = 0;
+        }
+
+        $context->update or die "RmlUi update failed\n";
+        # Give every tab a scrollable viewport, including on smaller windows.
+        my (undef, $window_height) = $context->dimensions;
+        my (undef, $page_top) = $page_area->bounding_box;
+        my $height = int($window_height - $page_top - 18);
+        $height = 80 if $height < 80;
+        if (!defined($page_height) || $page_height != $height) {
+            $page_area->set_property('height', $height . 'px');
+            $page_height = $height;
+            $context->update or die "RmlUi update failed\n";
+        }
+        $page_area->set_scroll_offset(0, 0) if $page_changed;
+
+        # Keep the protocol inspector independent of the Account and Alliance pages.
+        if ($page eq 'server') {
+            my (undef, $log_top) = $log->bounding_box;
+            my (undef, $page_y) = $page_area->scroll_offset;
+            my $height = int($window_height - $log_top - $page_y - 42);
+            $height = 80 if $height < 80;
+            my $resized = !defined($log_height) || $log_height != $height;
+            if ($resized) {
+                $log->set_property('height', $height . 'px');
+                $log_height = $height;
+            }
+            if ($log_dirty) {
+                replace_log($log, @messages);
+            }
+            if ($log_dirty || $resized || $page_changed) {
+                $context->update or die "RmlUi update failed\n";
+                my (undef, $view) = $log->client_size;
+                my (undef, $content) = $log->scroll_size;
+                my $bottom = $content > $view ? $content - $view : 0;
+                my $target = $log_follow || $log_y > $bottom ? $bottom : $log_y;
+                $log->set_scroll_offset(0, $target);
+                $log_dirty = 0;
+            }
         }
         $context->render or die "RmlUi render failed\n";
     }

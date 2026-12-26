@@ -3,35 +3,66 @@ body {
     overflow: hidden;
     background-color: #101e2c;
     color: #d6e3ee;
-    font-size: 17px;
-    padding: 20px;
+    font-size: 16px;
+    padding: 18px;
 }
 #header {
     display: block;
     color: #efac63;
     font-size: 26px;
     font-weight: bold;
-    margin-bottom: 6px;
+    margin-bottom: 10px;
 }
-#status {
-    color: #8ec7db;
-    font-size: 16px;
-    margin-left: 16px;
-}
-#address { display: block; color: #a1b3c3; margin-bottom: 18px; }
-#controls, #counter-controls, #account-controls, #character-controls,
-#alliance-controls, #invite-controls, #invitation-controls { display: block; margin-bottom: 10px; }
+#status { color: #8ec7db; font-size: 16px; margin-left: 16px; }
+#address { color: #a1b3c3; font-size: 15px; margin-left: 12px; }
+#session-bar { display: block; margin-bottom: 14px; }
+#identity { color: #efac63; margin-left: 12px; }
 button {
     display: inline-block;
     background-color: #23465a;
     color: #f1f6fa;
     border: 1px #49748d;
-    padding: 8px 16px;
-    margin-right: 10px;
+    padding: 7px 14px;
+    margin-right: 8px;
+    margin-bottom: 4px;
 }
+button:hover { background-color: #376480; }
+button.primary { background-color: #2d657e; border-color: #71b5d6; }
+button.danger { color: #ffd3c4; border-color: #aa7268; background-color: #493239; }
+button.danger:hover { background-color: #68454b; }
+#tabs { display: block; border-bottom: 2px #355268; margin-bottom: 12px; }
+button.tab {
+    color: #a1b3c3;
+    background-color: #172c3c;
+    border-color: #355268;
+    min-width: 86px;
+    padding: 10px 20px;
+    margin-right: 4px;
+    margin-bottom: 0px;
+}
+button.tab:hover { background-color: #23465a; }
+button.tab.active { color: #efac63; background-color: #23465a; border-color: #efac63; }
+#feedback { display: block; color: #8ec7db; margin-bottom: 8px; min-height: 20px; }
+#feedback.error { color: #ffbba6; }
+#page-area { display: block; height: 400px; overflow-y: auto; overflow-x: hidden; }
+.page { display: none; }
+#page-server { display: block; }
+.section {
+    display: block;
+    background-color: #142636;
+    border: 1px #355268;
+    padding: 12px;
+    margin-bottom: 12px;
+}
+.heading { display: block; color: #8ec7db; font-size: 17px; font-weight: bold; margin-bottom: 10px; }
+.controls { display: block; margin-top: 6px; margin-bottom: 6px; }
+.field { display: inline-block; margin-right: 8px; vertical-align: top; }
+label { display: block; color: #a1b3c3; margin-bottom: 4px; font-size: 14px; }
+.value { display: block; color: #efac63; font-size: 18px; margin-bottom: 10px; }
+.notice { display: block; color: #a1b3c3; margin: 6px 0px 10px 0px; }
 input, select {
     display: inline-block;
-    width: 150px;
+    width: 210px;
     height: 20px;
     padding: 8px;
     margin-right: 8px;
@@ -39,20 +70,18 @@ input, select {
     background-color: #0a1520;
     border: 1px #49748d;
 }
-#password { width: 190px; }
-#game-test-controls { display: none; margin-bottom: 10px; color: #8ec7db; }
-#game-character-name { width: 220px; }
-#character-choice-container { display: inline-block; }
-#character-choice { width: 250px; }
+#game-character-name { width: 280px; }
+#game-test-controls, #account-session, #character-panel, #character-locked, #alliance-panel,
+#alliance-join-panel, #alliance-member-panel, #alliance-admin-panel,
+#invitation-actions, #invite-actions, #remove-controls, #alliance-leave, #disconnect { display: none; }
+.choice { display: inline-block; }
+.choice select { width: 280px; }
 select selectvalue { color: #f1f6fa; }
 select selectarrow { width: 18px; height: 20px; background-color: #49748d; }
 select selectbox { background-color: #0a1520; border: 1px #49748d; }
 select option { display: block; padding: 6px 8px; }
 select option:hover, select option:checked { background-color: #376480; }
-#identity, #alliance-status-text { display: block; color: #efac63; margin-bottom: 8px; }
-#target-id, #invitation-id { width: 110px; }
-button:hover { background-color: #376480; }
-#label { display: block; color: #8ec7db; margin-bottom: 8px; }
+.list { display: block; max-height: 170px; overflow-y: auto; background-color: #0a1520; padding: 8px; margin-bottom: 8px; }
 #log {
     display: block;
     height: 200px;
@@ -62,30 +91,11 @@ button:hover { background-color: #376480; }
     border: 1px #355268;
     padding: 10px;
 }
-.entry {
-    display: block;
-    margin-bottom: 6px;
-}
+.entry { display: block; margin-bottom: 6px; }
 
-/* RmlUi creates the scrollbar elements but needs explicit styling. */
-#log scrollbarvertical {
-    width: 14px;
-    background-color: #122d40;
-}
-#log scrollbarvertical slidertrack {
-    width: 14px;
-    background-color: #1c455d;
-}
-#log scrollbarvertical sliderbar {
-    width: 12px;
-    min-height: 18px;
-    background-color: #71b5d6;
-}
-#log scrollbarvertical sliderbar:hover {
-    background-color: #a1d9f0;
-}
-#log scrollbarvertical sliderarrowdec,
-#log scrollbarvertical sliderarrowinc {
-    width: 0px;
-    height: 0px;
-}
+/* RmlUi creates scrollbars but needs explicit styling. */
+scrollbarvertical { width: 14px; background-color: #122d40; }
+scrollbarvertical slidertrack { width: 14px; background-color: #1c455d; }
+scrollbarvertical sliderbar { width: 12px; min-height: 18px; background-color: #71b5d6; }
+scrollbarvertical sliderbar:hover { background-color: #a1d9f0; }
+scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px; height: 0px; }

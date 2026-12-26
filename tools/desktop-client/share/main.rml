@@ -4,60 +4,127 @@
 <link type="text/rcss" href="main.rcss"/>
 </head>
 <body>
-    <div id="header">SKYNET <span id="status">Disconnected</span></div>
-    <div id="address"></div>
-    <div id="controls">
+    <div id="header">SKYNET <span id="status">Disconnected</span> <span id="address"></span></div>
+    <div id="session-bar">
         <button id="connect">Connect</button>
         <button id="disconnect">Disconnect</button>
-        <button id="ping">Ping</button>
-        <button id="database-ping">Database Ping</button>
+        <span id="identity">Not logged in</span>
     </div>
-    <div id="counter-controls">
-        <button id="counter-read">Read Counter</button>
-        <button id="counter-increment">Increment Counter</button>
+    <div id="tabs">
+        <button id="tab-server" class="tab active">Server</button>
+        <button id="tab-account" class="tab">Account</button>
+        <button id="tab-alliance" class="tab">Alliance</button>
+        <button id="tab-chat" class="tab">Chat</button>
     </div>
-    <div id="game-test-controls">
-        <input id="game-character-name" type="text" placeholder="Current game character"/>
-        <span>Simulated game login (local testing)</span>
+    <div id="feedback"></div>
+    <div id="page-area">
+        <div id="page-server" class="page">
+            <div class="section">
+                <div class="heading">Server diagnostics</div>
+                <div class="controls">
+                    <button id="ping">Ping</button>
+                    <button id="database-ping">Database Ping</button>
+                    <button id="counter-read">Read Counter</button>
+                    <button id="counter-increment">Increment Counter</button>
+                </div>
+            </div>
+            <div class="heading">Protocol messages</div>
+            <div id="log"></div>
+        </div>
+        <div id="page-account" class="page">
+            <div id="account-offline" class="notice">Connect to the server to use your account.</div>
+            <div id="account-login-panel" class="section">
+                <div class="heading">Skynet account</div>
+                <div class="controls">
+                    <div class="field"><label for="username">Username</label><input id="username" type="text" maxlength="32"/></div>
+                    <div class="field"><label for="password">Password</label><input id="password" type="password"/></div>
+                </div>
+                <div id="game-test-controls" class="controls">
+                    <div class="field"><label for="game-character-name">Current game character (simulator)</label><input id="game-character-name" type="text"/></div>
+                </div>
+                <div class="controls">
+                    <button id="login" class="primary">Login</button>
+                    <button id="register">Register</button>
+                </div>
+            </div>
+            <div id="account-session" class="section">
+                <div class="heading">Signed in</div>
+                <div id="account-name" class="value"></div>
+                <button id="logout">Logout</button>
+            </div>
+            <div id="character-panel" class="section">
+                <div class="heading">Your characters</div>
+                <div id="character-summary" class="value"></div>
+                <div class="controls">
+                    <span id="character-choice-container" class="choice">
+                        <select id="character-choice"><option value="">Choose character</option></select>
+                    </span>
+                    <button id="character-select" class="primary">Select</button>
+                    <button id="character-list">Refresh</button>
+                </div>
+                <div id="character-empty" class="notice">No linked characters. Log in through the game simulator to add one for testing, then refresh.</div>
+            </div>
+            <div id="character-locked" class="section">
+                <div class="heading">Current game character</div>
+                <div id="game-selected" class="value"></div>
+                <div class="notice">Game login selects the character for this session. Log out to change it.</div>
+            </div>
+        </div>
+        <div id="page-alliance" class="page">
+            <div id="alliance-unavailable" class="notice">Log in and select a character in the Account tab first.</div>
+            <div id="alliance-panel">
+                <div class="section">
+                    <div class="heading">Membership</div>
+                    <div id="alliance-status-text" class="value">Loading membership...</div>
+                    <button id="alliance-status">Refresh</button>
+                    <button id="alliance-leave" class="danger">Leave alliance</button>
+                </div>
+                <div id="alliance-join-panel">
+                    <div class="section">
+                        <div class="heading">Create an alliance</div>
+                        <div class="controls">
+                            <input id="alliance-name" type="text" placeholder="Alliance name" maxlength="64"/>
+                            <button id="alliance-create" class="primary">Create</button>
+                        </div>
+                    </div>
+                    <div class="section">
+                        <div class="heading">Received invitations</div>
+                        <div id="invitation-summary" class="notice">Refresh to check for invitations.</div>
+                        <div class="controls">
+                            <button id="alliance-invitations">Refresh invitations</button>
+                        </div>
+                        <div id="invitation-actions" class="controls">
+                            <span id="invitation-choice-container" class="choice"><select id="invitation-choice"><option value="">Choose invitation</option></select></span>
+                            <button id="alliance-accept" class="primary">Accept</button>
+                            <button id="alliance-decline">Decline</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="alliance-member-panel" class="section">
+                    <div class="heading">Members</div>
+                    <div id="member-list" class="list"></div>
+                    <div id="remove-controls" class="controls">
+                        <span id="member-choice-container" class="choice"><select id="member-choice"><option value="">Choose member</option></select></span>
+                        <button id="alliance-remove" class="danger">Remove member</button>
+                    </div>
+                </div>
+                <div id="alliance-admin-panel" class="section">
+                    <div class="heading">Invite a character</div>
+                    <div class="controls">
+                        <input id="lookup-name" type="text" placeholder="Exact character name"/>
+                        <button id="alliance-find">Find</button>
+                    </div>
+                    <div id="lookup-summary" class="notice"></div>
+                    <div id="invite-actions" class="controls">
+                        <span id="target-choice-container" class="choice"><select id="target-choice"><option value="">Choose character</option></select></span>
+                        <button id="alliance-invite" class="primary">Invite</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="page-chat" class="page">
+            <div class="notice">Chat is not implemented yet.</div>
+        </div>
     </div>
-    <div id="account-controls">
-        <input id="username" type="text" placeholder="Username" maxlength="32"/>
-        <input id="password" type="password" placeholder="Test password"/>
-        <button id="register">Register</button>
-        <button id="login">Login</button>
-        <button id="logout">Logout</button>
-    </div>
-    <div id="character-controls">
-        <span id="character-choice-container">
-            <select id="character-choice">
-                <option value="">Choose character</option>
-            </select>
-        </span>
-        <button id="character-select">Select</button>
-        <button id="character-list">Refresh</button>
-    </div>
-    <div id="identity">Not logged in</div>
-    <div id="alliance-status-text">Select a character</div>
-    <div id="alliance-controls">
-        <input id="alliance-name" type="text" placeholder="Alliance name" maxlength="64"/>
-        <button id="alliance-create">Create Alliance</button>
-        <button id="alliance-status">Status / Members</button>
-        <button id="alliance-leave">Leave</button>
-    </div>
-    <div id="invite-controls">
-        <input id="lookup-name" type="text" placeholder="Character name"/>
-        <button id="alliance-find">Find</button>
-        <input id="target-id" type="text" placeholder="Character ID"/>
-        <button id="alliance-invite">Invite</button>
-        <button id="alliance-remove">Remove</button>
-    </div>
-    <div id="invitation-controls">
-        <button id="alliance-invitations">Invitations</button>
-        <input id="invitation-id" type="text" placeholder="Invitation ID"/>
-        <button id="alliance-accept">Accept</button>
-        <button id="alliance-decline">Decline</button>
-    </div>
-    <div id="label">Protocol messages</div>
-    <div id="log"></div>
 </body>
 </rml>

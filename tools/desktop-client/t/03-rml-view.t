@@ -3,7 +3,7 @@ use utf8;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use Skynet::Desktop::View qw(replace_text replace_log);
+use Skynet::Desktop::View qw(replace_text replace_log show_page replace_choices);
 
 # This test uses the real native library in headless mode when available.
 plan skip_all => 'RmlUi 0.06 or later is not installed'
@@ -53,6 +53,21 @@ is($identity->get_inner_rml, serialized('Pilot {{literal}} & <x>'), 'identity te
 replace_log($log, $messages[1]);
 is($log->child_count, 1, 'refresh replaces log without duplicates');
 is($log->child(0)->get_inner_rml, serialized($messages[1]), 'refreshed nested JSON preserved');
+my $main = $ctx->load_document("$FindBin::Bin/../share/main.rml");
+ok($main, 'desktop RML and stylesheet loaded') or BAIL_OUT('Desktop document could not be loaded');
+$main->show;
+for my $page (qw(server account alliance chat server)) {
+    show_page($main, $page);
+    ok($ctx->update, "$page layout updated");
+    for my $name (qw(server account alliance chat)) {
+        is($main->get_element_by_id("page-$name")->get_property('display'),
+            $name eq $page ? 'block' : 'none', "$page: $name display property");
+    }
+}
+replace_choices($main, 'member-choice', 'Choose member',
+    [{ id => 12, name => 'Test {{pilot}} <&>' }, { id => 13, name => 'Other pilot' }], 12);
+ok($main->get_element_by_id('member-choice'), 'native member dropdown rebuilt');
+$ctx->update;
 my @errors = grep { /Failed to instance text element|double curly brackets|data expression/i } @{ $system->{messages} };
 is_deeply(\@errors, [], 'no data binding or instancing warnings');
 $ctx->close;

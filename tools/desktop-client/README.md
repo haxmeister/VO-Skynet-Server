@@ -18,7 +18,17 @@ In another terminal:
 perl tools/desktop-client/skynet-client
 ```
 
-Select **Connect**, then **Ping**. The inspector should show
+The client has four tabs:
+- **Server**: server and database tests, development counter, and the raw protocol log.
+- **Account**: registration, login, logout, and selecting a character.
+- **Alliance**: current membership, member list, invitations, and alliance management.
+- **Chat**: reserved for future game and desktop chat.
+
+The server connection and current account/character stay visible in every tab.
+The feedback line reports success or errors without having to read JSON.
+The client remembers the protocol log when switching tabs.
+
+Select **Connect**, then **Ping** in the **Server** tab. The inspector should show
 `system.ping` and `system.pong`. Select **Disconnect** to close the link.
 Select **Database Ping** to test the worker process. The inspector should show
 `system.database_ping` and `system.database_pong` with `ok: 1`.
@@ -29,7 +39,7 @@ automatically.
 
 ## Test account login
 
-1. Connect to the local server.
+1. Connect to the local server and open the **Account** tab.
 2. Enter a username and any nonempty disposable test password.
 3. Click **Register** to create the account and log in automatically.
    For an existing account, click **Login** instead. The password field
@@ -41,11 +51,11 @@ automatically.
    perl tools/desktop-client/skynet-client --simulate-game
    ```
 
-5. In the simulator, click **Connect**, enter the same account credentials
+5. In the simulator, click **Connect**, open **Account**, enter the same account credentials
    and a test name in **Current game character**, then click **Game Login**.
    The server attaches and selects that character automatically. You can
    exercise alliance functions directly from the simulator.
-6. In your original desktop client, click **Refresh**, choose the character
+6. In your original desktop client, open **Account**, click **Refresh**, choose the character
    by name, then click **Select**. The game and desktop connections remain
    independent.
 7. To make another test character, log out of the simulator, change the
@@ -60,22 +70,25 @@ on a newly registered account.
 
 ## Test alliances
 
-1. Select a character from your account.
-2. Enter a name and click **Create Alliance**. Click **Status / Members** to
-   inspect its members and your role.
+1. Select a character in **Account**, then open **Alliance**.
+2. If the character has no alliance, enter an alliance name and click
+   **Create**. The membership and member list are displayed directly.
 3. In another desktop or simulated game client, register another account,
    attach a different character, and log in.
-4. On the alliance administrator's desktop, enter the other character's name
-   and click **Find**. Copy its Skynet ID from the inspector into
-   **Character ID**, then click **Invite**.
-5. On the invited character's desktop, click **Invitations**. Enter the
-   invitation ID shown in the inspector and click **Accept** or **Decline**.
-6. Use **Status / Members** to check membership on both connections.
-   An administrator may use **Remove** with a member's ID. A regular
-   member may use **Leave**.
+4. On the administrator's Alliance tab, enter the other character's exact name
+   under **Invite a character** and click **Find**. Choose the matching
+   character from the dropdown, then click **Invite**.
+5. On the invited character's Alliance tab, click **Refresh invitations**.
+   Select the invitation by alliance name and inviter, then click **Accept**
+   or **Decline**.
+6. Click **Refresh** under Membership to check changes on both connections.
+   An administrator can select a member by name and click **Remove member**.
+   A regular member can click **Leave alliance**.
 
-The membership label updates after a successful operation on this client.
-Use **Status / Members** to refresh changes made by another session.
+The Alliance tab shows only controls relevant to the selected character's
+current membership and role. You do not need to copy IDs from the protocol log.
+Membership is refreshed when opening the tab; click **Refresh** again to see
+changes from another session while the tab is open.
 Permission delegation and administrator transfer/disband are not implemented yet.
 
 The character records are for development only; no VO character ownership
@@ -85,7 +98,7 @@ server. Do not use real or reused passwords.
 The default server is localhost, port 6736. Use `--host` and `--port`
 to change it. Do not use plain TCP for credentials or private data.
 
-The network tests do not require RmlUi or a display:
+The network and layout tests do not require RmlUi or a display. The native RmlUi regression test runs in headless mode if RmlUi is installed:
 
 ```sh
 prove -lvr tools/desktop-client/t

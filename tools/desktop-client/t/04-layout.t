@@ -1,0 +1,95 @@
+use v5.36;
+use utf8;
+use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Skynet::Desktop::View qw(visible_controls show_page replace_choices);
+
+# Supply defaults for rendering without a running server.
+sub visibility (%state) {
+    return visible_controls(
+        status => 'Connected', player => undef, character => undef,
+        membership_known => 0, alliance => undef, simulate => 0, game_session => 0,
+        characters_known => 0, character_count => 0,
+        removable_count => 0, invitation_count => 0, target_count => 0, %state);
+}
+
+my $player = { id => 1, username => 'pilot' };
+my $character = { id => 2, name => 'Pilot' };
+my %identity = (player => $player, character => $character);
+my $v = visibility(status => 'Disconnected', %identity);
+ok($v->{connect} && !$v->{disconnect}, 'disconnected client shows Connect');
+ok($v->{'account-offline'} && !$v->{'account-session'}, 'offline account actions hidden');
+ok(!$v->{'alliance-panel'}, 'offline alliance actions hidden');
+
+$v = visibility();
+ok($v->{disconnect} && !$v->{connect}, 'connected client shows Disconnect');
+ok($v->{'account-login-panel'} && !$v->{'game-test-controls'}, 'normal login has no simulated character field');
+ok(visibility(simulate => 1)->{'game-test-controls'}, 'simulator offers game character field');
+
+$v = visibility(player => $player, characters_known => 1);
+ok($v->{'account-session'} && !$v->{'account-login-panel'}, 'logged-in account shows logout, not login');
+ok($v->{'character-panel'} && $v->{'character-empty'}, 'account without characters explains next step');
+ok(!$v->{'alliance-panel'} && $v->{'alliance-unavailable'}, 'alliance requires selected character');
+
+$v = visibility(%identity, simulate => 1, game_session => 1);
+ok($v->{'character-locked'} && !$v->{'character-panel'}, 'game session cannot change selected character');
+ok(visibility(%identity, simulate => 1)->{'character-panel'}, 'simulator desktop session may select character');
+ok($v->{'alliance-panel'} && !$v->{'alliance-join-panel'}, 'unknown membership not treated as unallied');
+
+$v = visibility(%identity, membership_known => 1, invitation_count => 1);
+ok($v->{'alliance-join-panel'} && $v->{'invitation-actions'}, 'unallied character can create or accept invitations');
+ok(!$v->{'alliance-member-panel'} && !$v->{'alliance-admin-panel'}, 'unallied character cannot manage members');
+
+$v = visibility(%identity, membership_known => 1, alliance => { role => 'member' }, removable_count => 2, target_count => 1);
+ok($v->{'alliance-member-panel'} && $v->{'alliance-leave'}, 'ordinary member sees roster and leave');
+ok(!$v->{'alliance-join-panel'} && !$v->{'alliance-admin-panel'}, 'ordinary member sees no admin actions');
+ok(!$v->{'remove-controls'} && !$v->{'invite-actions'}, 'member cannot invite or remove yet');
+
+$v = visibility(%identity, membership_known => 1, alliance => { role => 'administrator' }, removable_count => 2, target_count => 1);
+ok($v->{'alliance-admin-panel'} && $v->{'remove-controls'} && $v->{'invite-actions'}, 'administrator sees management controls');
+ok(!$v->{'alliance-leave'} && !$v->{'alliance-join-panel'}, 'administrator cannot leave or create another alliance');
+
+# Supply a small DOM fixture so tabs and named choices can be checked headlessly.
+{
+    package Local::Document;
+    # Create a recording document.
+    sub new ($class) { bless {}, $class }
+    # Create each element on first access.
+    sub get_element_by_id ($self, $id) { $self->{$id} //= bless {}, 'Local::Node' }
+    package Local::Node;
+    # Record style changes.
+    sub set_property ($self, $key, $value) { $self->{style}{$key} = $value }
+    # Record class changes.
+    sub set_attribute ($self, $key, $value) { $self->{attrs}{$key} = $value }
+    # Record the complete dropdown replacement.
+    sub set_inner_rml ($self, $markup) { $self->{markup} = $markup }
+}
+my $doc = Local::Document->new;
+for my $page (qw(server account alliance chat server)) {
+    show_page($doc, $page);
+    for my $name (qw(server account alliance chat)) {
+        is($doc->{"page-$name"}{style}{display}, $name eq $page ? 'block' : 'none', "$page: $name visibility");
+        is($doc->{"tab-$name"}{attrs}{class}, $name eq $page ? 'tab active' : 'tab', "$page: $name highlight");
+    }
+}
+
+replace_choices($doc, 'member-choice', 'Choose member', [
+    { id => 12, name => 'Pilot <&> {{x}}' }, { id => 13, name => 'Other pilot' },
+], 12);
+my $markup = $doc->{'member-choice-container'}{markup};
+like($markup, qr/<option value="12" selected="selected">Pilot &lt;&amp;&gt; &#123;\x{2060}&#123;x&#125;\x{2060}&#125;<\/option>/,
+    'named choice escapes markup and binding characters and retains internal ID');
+like($markup, qr/<option value="13">Other pilot<\/option>/, 'second member uses own ID');
+replace_choices($doc, 'member-choice', 'Choose member', []);
+unlike($doc->{'member-choice-container'}{markup}, qr/Other pilot/, 'changing character clears previous choices');
+
+# Check that every visibility ID and tab exists in the actual document.
+open my $rml, '<', "$FindBin::Bin/../share/main.rml" or die $!;
+my $markup_file = do { local $/; <$rml> };
+my %ids;
+$ids{$1}++ while $markup_file =~ /\bid="([^"]+)"/g;
+for my $id (sort keys %$v, map { ("tab-$_", "page-$_") } qw(server account alliance chat)) {
+    is($ids{$id}, 1, "$id is present once in the document");
+}
+done_testing;
