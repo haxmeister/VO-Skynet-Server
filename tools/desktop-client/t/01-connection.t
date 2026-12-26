@@ -75,11 +75,18 @@ ok($simulated_game->{ok}, 'simulated game logged in');
 my $character = $simulated_game->{character};
 ok($character->{id}, 'game login created and selected a character');
 ok(account_request('logout')->{ok}, 'simulated game logged out');
+my $second_login = account_request('login', %credentials, character_name => 'Test Pilot Two');
+ok($second_login->{ok}, 'simulator can change current game character on a new login');
+my $second_character = $second_login->{character};
+isnt($second_character->{id}, $character->{id}, 'second game login adds separate character');
+ok(account_request('logout')->{ok}, 'second simulated game logged out');
 my $logged_in = account_request('login', %credentials);
 ok($logged_in->{ok}, 'desktop logged in without selecting or creating a character');
 ok(!defined $logged_in->{character}, 'desktop starts with no character');
 unlike($received[-1][1], qr/password/, 'login reply contains no password field');
-is_deeply(account_request('character_list')->{characters}, [$character], 'desktop lists characters');
+my $listed = account_request('character_list')->{characters};
+is_deeply([sort { $a->{id} <=> $b->{id} } @$listed], [$character, $second_character],
+    'desktop lists both simulated game characters');
 is_deeply(account_request('character_select', character_id => $character->{id})->{character},
     $character, 'desktop selects a character');
 $client->send_message({ action => 'alliance.create', name => 'Desktop Alliance' });

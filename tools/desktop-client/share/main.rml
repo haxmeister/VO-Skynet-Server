@@ -16,6 +16,10 @@
         <button id="counter-read">Read Counter</button>
         <button id="counter-increment">Increment Counter</button>
     </div>
+    <div id="game-test-controls">
+        <input id="game-character-name" type="text" placeholder="Current game character"/>
+        <span>Simulated game login (local testing)</span>
+    </div>
     <div id="account-controls">
         <input id="username" type="text" placeholder="Username" maxlength="32"/>
         <input id="password" type="password" placeholder="Test password"/>

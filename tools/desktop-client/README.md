@@ -34,22 +34,29 @@ automatically.
 3. Click **Register** to create the account and log in automatically.
    For an existing account, click **Login** instead. The password field
    is cleared after each request; the inspector redacts it.
-4. If you have no characters yet, simulate a game login in another terminal
-   using `nc 127.0.0.1 6736` and the following JSON line with your own
-   disposable account details:
+4. If you have no characters yet, open a game login simulator in another
+   terminal (leave your desktop client connected):
 
-   ```json
-   {"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
+   ```sh
+   perl tools/desktop-client/skynet-client --simulate-game
    ```
 
-5. Click **Refresh**. Choose the character by name from the dropdown and
-   click **Select**. The current account and character appear above the
-   inspector. The list also loads automatically at desktop login.
-6. Open another desktop client, log in using the same account, and select a
-   character. Both connections remain independent. Try **Logout** on one.
+5. In the simulator, click **Connect**, enter the same account credentials
+   and a test name in **Current game character**, then click **Game Login**.
+   The server attaches and selects that character automatically. You can
+   exercise alliance functions directly from the simulator.
+6. In your original desktop client, click **Refresh**, choose the character
+   by name, then click **Select**. The game and desktop connections remain
+   independent.
+7. To make another test character, log out of the simulator, change the
+   name in **Current game character**, reenter the test password, and
+   click **Game Login** again.
 
-There is no manual character creation in the desktop client. The actual
-VO plugin is not implemented in this milestone.
+The simulator is a local development tool, not a VO plugin. The normal
+desktop client does not supply or create character names. It only chooses
+from characters attached by game login. Registration in either mode logs
+in without selecting a character; log out first before using **Game Login**
+on a newly registered account.
 
 ## Test alliances
 

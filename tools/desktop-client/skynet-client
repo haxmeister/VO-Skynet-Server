@@ -14,14 +14,18 @@ use Skynet::Desktop::Connection;
 
 my $host = '127.0.0.1';
 my $port = 6736;
-GetOptions('host=s' => \$host, 'port=i' => \$port)
-    or die "Usage: $0 [--host ADDRESS] [--port PORT]\n";
+my $simulate_game = 0;
+GetOptions('host=s' => \$host, 'port=i' => \$port, 'simulate-game' => \$simulate_game)
+    or die "Usage: $0 [--host ADDRESS] [--port PORT] [--simulate-game]\n";
 die "Invalid server address or port\n"
     if @ARGV || !length($host) || $port < 1 || $port > 65535;
+die "Game simulation requires a loopback address\n"
+    if $simulate_game && $host ne '127.0.0.1' && $host ne '::1';
 
 my $loop = Linux::Event::Loop->new;
 my $app = RmlUi::Application->new(
-    title => 'Skynet Desktop Client', width => 900, height => 760,
+    title => ($simulate_game ? 'Skynet Game Login Simulator' : 'Skynet Desktop Client'),
+    width => 900, height => 760,
 );
 my ($client, $requested);
 my $status = 'Disconnected';
@@ -64,7 +68,7 @@ sub receive_message ($message, $bytes) {
         $player = $message->{player};
         $character = $message->{character};
         $alliance = undef;
-        $refresh_alliance = $character ? 1 : 0;
+        $refresh_alliance = 0;
         @characters = ();
         $characters_dirty = 1;
         $refresh_characters = 1;
@@ -72,6 +76,7 @@ sub receive_message ($message, $bytes) {
     elsif ($action eq 'account.character_list_result') {
         @characters = @{ $message->{characters} };
         $characters_dirty = 1;
+        $refresh_alliance = 1 if $character;
     }
     elsif ($action eq 'account.character_select_result') {
         $character = $message->{character};
@@ -170,9 +175,14 @@ my $ok = eval {
             $requested = $name;
         });
     }
+    if ($simulate_game) {
+        $doc->get_element_by_id('game-test-controls')->set_property('display', 'block');
+        $doc->get_element_by_id('login')->set_inner_rml('Game Login');
+    }
     $doc->show;
     my $username_input = $doc->get_element_by_id('username');
     my $password_input = $doc->get_element_by_id('password');
+    my $game_character_input = $doc->get_element_by_id('game-character-name');
     my $choice_container = $doc->get_element_by_id('character-choice-container');
     my $character_select = $doc->get_element_by_id('character-choice');
     my $alliance_name = $doc->get_element_by_id('alliance-name');
@@ -197,10 +207,15 @@ my $ok = eval {
             send_rpc('system.counter_increment') if $action eq 'counter-increment';
             if ($action eq 'register' || $action eq 'login') {
                 if ($status eq 'Connected') {
-                    send_rpc("account.$action",
+                    my %fields = (
                         username => $username_input->get_attribute('value') // '',
                         password => $password_input->get_attribute('value') // '',
                     );
+                    # Only the explicit game simulator supplies the current character.
+                    if ($simulate_game && $action eq 'login') {
+                        $fields{character_name} = $game_character_input->get_attribute('value') // '';
+                    }
+                    send_rpc("account.$action", %fields);
                     $password_input->set_attribute('value', '');
                 }
             }

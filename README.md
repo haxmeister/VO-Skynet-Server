@@ -132,8 +132,16 @@ permission delegation, and production transport security are future work.
 Character management may use a web interface later.
 
 To simulate a game login before the VO plugin is built, register a disposable
-local account in the desktop client, then run `nc 127.0.0.1 6736` in another
-terminal. Enter a JSON line using the username and test password you registered:
+local account in the desktop client, then open a separate simulator:
+
+```sh
+perl tools/desktop-client/skynet-client --simulate-game
+```
+
+Connect, enter the account credentials and a name in **Current game
+character**, then click **Game Login**. The simulator sends the same
+account login RPC as the future VO plugin. You can also use
+`nc 127.0.0.1 6736` and enter a JSON line using your test account:
 
 ```json
 {"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
