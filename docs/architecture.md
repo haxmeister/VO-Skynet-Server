@@ -1,0 +1,209 @@
+# Skynet Server Architecture
+
+This document records the agreed design for the new Skynet server. It is a guide for development, not a description of features that have already been built. Update it when we agree to change the design.
+
+## Goals
+
+- Rebuild Skynet using Perl and Linux::Event.
+- Bring the old Flyboy services into Skynet.
+- Offer one service that the Vendetta Online community can use.
+- Keep the code small, clear, and easy to test.
+- Build for an expected load of fewer than 100 simultaneous users. Add complexity only when testing shows a need.
+- Use the `Skynet::` module namespace.
+- Keep documentation readable and use small, reviewable development steps.
+
+The initial target is Linux. The proposed minimum versions are Perl 5.36 and Linux::Event 0.122; confirm the actual requirements against the features we use.
+
+## Alliances and asteroid data
+
+An **alliance** is a Skynet group. It is independent of an in-game guild.
+
+Anyone can use Skynet and create an alliance. The creator becomes its administrator. An administrator can manage members, roles, and permissions, and can delegate those powers to others. Invitations require acceptance by the invited user. Guild affiliation in the game does not grant permissions in Skynet.
+
+Regular alliance members can submit asteroid scans, search their alliance's asteroid data, use alliance chat, and report and receive sightings by default. Alliance administrators can change these permissions.
+
+Keep invitation, removal, role assignment, and role management permissions separate. Prevent users from granting themselves unauthorized powers. Server administration is separate from alliance administration.
+
+The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated players can contribute to the public data. Design for voluntary publication of alliance data later.
+
+Collect scans automatically when the game API permits it. Validate scans, avoid duplicate asteroid records, track contributions, and protect valid records from bad updates. Preserve the original Flyboy backup during migration. Verify the imported data before using it. Do not put the raw database backup, credentials, or private alliance data in this public repository.
+
+## Processes
+
+Start with exactly two server processes:
+
+```text
+VO Lua client / RmlUi desktop client
+                 |
+             TCP / JSON
+                 |
+           Main process
+          (Linux::Event)
+                 |
+          Asynchronous IPC
+                 |
+          Database worker
+                 |
+              SQLite
+```
+
+The main process owns network connections, RPC dispatch, authenticated identities, chat, live sightings, and message delivery. Keep temporary state in memory.
+
+The database worker owns all SQLite access, both reads and writes. Use WAL mode. The main process must not open the database or run SQL. Even a read can take long enough to delay network events.
+
+Use Linux::Event for process lifecycle and asynchronous communication. Do not add an external message broker, an ORM, or a pool of workers at the start. Measure performance before adding more processes.
+
+## Code layout
+
+This is the intended layout as features are added. Do not create empty modules just to fill it out.
+
+```text
+bin/
+    skynet-server
+lib/
+    Skynet/
+        Server.pm
+        Connection.pm
+        Player.pm
+        Protocol.pm
+        RPC.pm
+        RPC/
+            Account.pm
+            Alliance.pm
+            Chat.pm
+            Asteroid.pm
+            Sighting.pm
+            Admin.pm
+        Database.pm
+        Database/
+            Worker.pm
+t/
+tools/
+    desktop-client/
+docs/
+    architecture.md
+Makefile.PL
+README.md
+LICENSE
+```
+
+| Module | Responsibility |
+| --- | --- |
+| Skynet::Server | Event loop, listener, active connection registry, and message delivery. |
+| Skynet::Connection | A thin subclass of Linux::Event::IO::Sock::Stream. Handles transport, connection settings, state, and lifecycle. |
+| Skynet::Player | Authenticated player identity, alliance membership, and permissions. |
+| Skynet::Protocol | Shared JSON encoding, decoding, and basic message validation. No socket, player, or database logic. |
+| Skynet::RPC | Routes requests to the proper RPC category and method. |
+| Skynet::RPC::* | Application operations grouped by subject. |
+| Skynet::Database | Main-process database request API, pending callbacks, IPC, and worker lifecycle. No SQL. |
+| Skynet::Database::Worker | SQLite connection, queries, and transactions, in the database process. |
+
+Prefer composition and clear responsibilities. Use Stream subclassing where it helps reuse Linux::Event framing and tuning; do not wrap a Stream in another connection object. Keep executable scripts thin.
+
+## Connections and players
+
+The server tracks active connections. A connection references a player after successful login. A player does not own a connection.
+
+Store connection-specific state using Linux::Event's `data` accessor. Create a fresh state hash for every accepted Stream; do not share a mutable hash across clients.
+
+```perl
+$stream->data({ player => undef });
+# After a successful login:
+$stream->data->{player} = $player;
+```
+
+Provide short accessors such as `$client->player` and `$client->authenticated` on the Connection subclass.
+
+A new connection has no player. Login loads a trusted player identity and permissions. When a connection closes, remove it from the registry and release its player reference. Do not change the player's persistent identity. Ignore login results that arrive for a closed connection or an outdated login attempt.
+
+The server must use the authenticated identity instead of trusting names, alliance IDs, or permissions claimed in incoming messages. Update active authorization state when permissions change. Avoid circular references; use weak references when an owned object needs a reference back to its owner.
+
+## Protocol and RPC
+
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The starting wire format is newline-delimited UTF-8 JSON. Confirm framing behavior in tests. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open.
+
+Actions use a category and method name, such as:
+
+```json
+{"action":"asteroid.search","ore":"Xithricite","minimum":80}
+```
+
+Register trusted RPC category objects once during startup. Validate the action name and resolve its category through this registry. Use Perl's `can()` to look up the method with an `rpc_` prefix within that category. Invoke the returned code reference. Unknown or malformed actions must not invoke code.
+
+For example, `asteroid.search` invokes `rpc_search` in `Skynet::RPC::Asteroid`. Adding another handler to an existing category requires only the new method. Reserve the prefix for remote handlers; never load a package from a client-supplied name or dispatch directly to an unrestricted method name. Do not expose internal helpers through inherited or imported RPC-prefixed names.
+
+The RPC layer checks permissions and validates operation arguments. Finding a method does not grant permission to use it.
+
+## Message delivery
+
+The server owns recipient selection. RPC methods do not iterate through connections themselves. Provide a permission-aware broadcast API:
+
+```perl
+$server->broadcast(
+    $message,
+    alliance   => $player->alliance_id,
+    permission => 'sighting.receive',
+);
+```
+
+With no filters, broadcast only to authenticated connections. All supplied filters must match. For alliance-private data, include the alliance filter. Where needed, include the permission required to receive the message. Provide targeted delivery by player ID as well. Convenience methods may be added when they simplify real code.
+
+Sending/reporting and receiving can have separate permissions, such as `chat.send`, `chat.receive`, `sighting.report`, and `sighting.receive`. Apply authorization to direct RPC queries as well as broadcasts. The exact permission names and full role definitions can be refined during implementation.
+
+RPC category objects may use a weak reference to their owning server. Keep the messaging code in the server rather than adding a separate message bus.
+
+## Asynchronous database access
+
+The database interface accepts a named operation, parameters, and a callback:
+
+```perl
+$database->request(
+    'asteroid.search',
+    { ore => 'Xithricite', minimum => 80 },
+    sub ($result) {
+        # Use the result.
+    },
+);
+```
+
+The main process assigns a request ID and stores the callback in a pending-request hash. Only the ID, operation, and parameters travel to the worker. The worker executes the named operation, then returns the ID and a result or error. The main process removes the pending entry and invokes the callback.
+
+Use Perl code references and closures. Do not send callbacks or live Perl objects across the process boundary. Keep SQL in the database worker; do not accept SQL from network clients.
+
+Handle errors, timeouts, worker exit, and pending-request cleanup in the database interface. A late response must not send private data to a disconnected or no-longer-authorized client. Keep the request and response logic together in RPC handlers where it aids readability. Do not split out separate callback or request-tracking modules initially.
+
+## Desktop client
+
+Develop a desktop client alongside the server in `tools/desktop-client/`. Use Perl, Linux::Event, and the existing RmlUi bindings with SDL3/OpenGL. Keep client GUI dependencies separate from server dependencies, so the VPS does not need graphics libraries.
+
+Reuse Skynet::Protocol and the same network protocol as the in-game Lua client. The desktop client starts as a tool for testing each new feature and inspecting incoming and outgoing messages. It grows into a real chat client, and later a remote administration interface. Administration uses the same authenticated protocol with server-side permissions.
+
+Keep desktop client code, RmlUi assets, and its tests in its own tools directory.
+
+## Development and testing
+
+Build in small steps. Review and test each step before adding the next. Do not implement features simply to complete the planned directory layout.
+
+1. Start a minimal foreground TCP server, accept and close connections, and shut down cleanly.
+2. Add the Connection subclass, native framing, Protocol, and a small RPC round trip. Add the initial desktop client as soon as there is something to exercise.
+3. Test multiple connections, bad messages, and unknown actions.
+4. Start and stop a database worker and demonstrate asynchronous request/response callbacks.
+5. Add SQLite in the worker, test reads and writes, and verify the network loop remains responsive.
+6. Add account login, player association, and permission checks.
+7. Add alliance membership and administration, chat, sightings, and asteroid operations in small, tested steps.
+8. Import and validate a copy of the Flyboy data before deploying it.
+9. Add production deployment and remote administration when needed.
+
+Run the server in a terminal during development. Use STDOUT for useful diagnostics and STDERR for errors. Never log credentials. Ctrl+C must shut down the server and worker cleanly. No daemonization or systemd unit is needed during development.
+
+Use temporary databases and isolated network ports for automated tests. Test disconnects, permission changes, unknown RPCs, stale responses, and worker failures as their features are added. Every new server feature should have automated tests and, where appropriate, a way to exercise it in the desktop client.
+
+## Decisions still open
+
+- Exact relationship between accounts and in-game characters, and how to verify character identity.
+- Whether a character can join multiple alliances or hold multiple concurrent connections.
+- Production transport security and authentication method, based on VO networking and frame-time testing.
+- Final database schema, indexes, migration details, and data attribution.
+- Detailed wire response and error formats, permission catalog, and defaults beyond the agreed baseline.
+
+Do not let these open questions delay the minimal network foundation. Resolve each before implementing the feature it affects.
