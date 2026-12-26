@@ -16,6 +16,7 @@ use Skynet::Connection;
 use Skynet::Database;
 use Skynet::RPC;
 use Skynet::RPC::System;
+use Skynet::RPC::Account;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -42,7 +43,10 @@ sub new ($class, %option) {
         database_path => $database_path,
         database     => undef,
     }, $class;
-    $self->{rpc} = Skynet::RPC->new(system => Skynet::RPC::System->new(server => $self));
+    $self->{rpc} = Skynet::RPC->new(
+        system => Skynet::RPC::System->new(server => $self),
+        account => Skynet::RPC::Account->new(server => $self),
+    );
     return $self;
 }
 
@@ -51,6 +55,11 @@ sub loop ($self) { $self->{loop} }
 
 # Return the asynchronous database interface while the server is running.
 sub database ($self) { $self->{database} }
+
+# Permit development account RPCs only on an explicitly loopback listener.
+sub development_accounts ($self) {
+    return $self->{host} eq '127.0.0.1' || $self->{host} eq '::1';
+}
 
 # Return the actual listening port, if the listener is active.
 sub port ($self) {
@@ -134,6 +143,8 @@ sub _connected ($self, $client) {
     $client->data({
         id     => $id,
         player => undef,
+        character => undef,
+        identity_sequence => 0,
         rpc    => $self->{rpc},
     });
 
@@ -147,6 +158,9 @@ sub _disconnected ($self, $client) {
     return unless defined($id);
     return unless delete $self->{connections}{$id};
     delete $client->data->{rpc};
+    delete $client->data->{identity_pending};
+    $client->data->{player} = undef;
+    $client->data->{character} = undef;
     say "Connection $id closed";
 }
 

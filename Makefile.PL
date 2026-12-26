@@ -12,6 +12,7 @@ WriteMakefile(
         'JSON::PP'     => 0,
         'DBI'          => 0,
         'DBD::SQLite'  => 0,
+        'Crypt::Argon2' => '0.010',
     },
     TEST_REQUIRES => {
         'Test::More' => 0,

@@ -17,6 +17,15 @@ sub id ($self) {
     return $state ? $state->{id} : undef;
 }
 
+# Return the player associated with this connection, if logged in.
+sub player ($self) { $self->data->{player} }
+
+# Return the currently selected character, if any.
+sub character ($self) { $self->data->{character} }
+
+# Report whether this connection has an authenticated account.
+sub authenticated ($self) { defined $self->player }
+
 # Encode a message and let the native framer append its line delimiter.
 sub send_message ($self, $message) {
     return $self->send(Skynet::Protocol::encode($message));

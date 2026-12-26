@@ -13,8 +13,9 @@ development plan.
 - Linux::Event 0.122 or later
 - JSON::PP (included with Perl)
 - DBI and DBD::SQLite (used only by the worker)
+- Crypt::Argon2 0.010 or later (used only by the worker)
 
-Install the server dependencies with `cpanm Linux::Event DBI DBD::SQLite`
+Install the server dependencies with `cpanm Linux::Event DBI DBD::SQLite Crypt::Argon2`
 if they are not already installed.
 
 ## Current milestone
@@ -24,7 +25,9 @@ when they disconnect or the server stops. Native newline framing carries UTF-8
 JSON messages. The categorized RPC router supports `system.ping`. The
 standalone database worker accepts asynchronous requests over private pipes.
 It owns all SQLite reads and writes. A development counter tests persistent
-storage. Login, alliances, and asteroid import are not implemented yet.
+storage. Development accounts support registration, login, logout and
+character creation, listing and selection. Alliance membership and asteroid
+import are not implemented yet.
 
 Run it from the repository root:
 
@@ -67,7 +70,9 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Keep custom database paths and their WAL files out of Git.
+database. Version 1 Skynet databases are migrated to version 2 automatically
+without losing the counter. The worker restricts database files to the owner.
+Keep custom database paths and their WAL files out of Git.
 
 To exercise the worker by itself:
 
@@ -78,6 +83,45 @@ printf '%s\n' '{"id":1,"operation":"system.ping","params":{}}' | perl bin/skynet
 For a graphical test tool, see the [desktop client](tools/desktop-client/README.md).
 
 Do not expose this development listener to the public internet.
+
+## Development accounts
+
+**Local testing only.** Account actions are enabled only with a listener on
+`127.0.0.1` or `::1`. The desktop client also refuses to send account actions
+to other addresses. The transport is still plain TCP. Use a disposable test
+password, not a VO password or a password used anywhere else. Character names
+are unverified development records, not proof of in-game ownership.
+
+Register an account with a case-insensitive username (3–32 letters, numbers
+or underscores) and a test password (15–128 characters). The worker stores an
+Argon2id password hash with a random salt, not the plaintext password. The
+desktop inspector hides outgoing passwords.
+
+| Action | Fields |
+| --- | --- |
+| `account.register` | `username`, `password` |
+| `account.login` | `username`, `password` |
+| `account.logout` | None |
+| `account.status` | None |
+| `account.character_create` | `name` |
+| `account.character_list` | None |
+| `account.character_select` | `character_id` |
+
+Each reply has the action name with `_result` appended and an `ok` field.
+Registration does not log in. Login returns a `player` identity; character
+creation and selection return a `character` identity. Listing returns
+`characters`, and status reports both the current player and selected
+character (or null).
+
+Multiple connections can log in to the same account and independently
+select their characters, including selecting the same character. Logout
+affects only the requesting connection. Character actions use the
+authenticated account; a client cannot select another account's character.
+
+Character IDs here are Skynet database IDs. Names are unique within an
+account, not reserved across accounts. Real VO character verification,
+private alliance permissions, and production authentication and transport
+security are future work.
 
 ## Tests
 

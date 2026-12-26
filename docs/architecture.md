@@ -63,8 +63,11 @@ first successful ping before accepting clients. The development database
 defaults to `skynet.sqlite3`; change its location with `--database PATH`.
 Use SQLite's application ID and schema version to identify a Skynet
 database. Refuse unrelated files instead of modifying them. The first
-schema contains only a development counter for testing reads, writes, and
-restarts; it is not the final account or asteroid schema.
+schema contained only a development counter. Version 2 adds players and
+characters via an in-place migration that preserves the counter. The schema
+does not yet include alliances or asteroid data. Password hashing and
+verification run in the database worker, using Argon2id with a random salt.
+Restrict the production database and its sidecar files to the server user.
 
 Use Linux::Event for process lifecycle and asynchronous communication. Do not add an external message broker, an ORM, or a pool of workers at the start. Measure performance before adding more processes.
 
@@ -94,6 +97,7 @@ lib/
         Database.pm
         Database/
             Worker.pm
+            Account.pm
 t/
 tools/
     desktop-client/
@@ -114,7 +118,8 @@ LICENSE
 | Skynet::RPC | Routes requests to the proper RPC category and method. |
 | Skynet::RPC::* | Application operations grouped by subject. |
 | Skynet::Database | Main-process database request API, pending callbacks, IPC, and worker lifecycle. No SQL. |
-| Skynet::Database::Worker | SQLite connection, queries, and transactions, in the database process. |
+| Skynet::Database::Worker | SQLite connection, schema setup, and operation dispatch, in the database process. |
+| Skynet::Database::Account | Account and character SQL and password verification, in the database process. |
 
 Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
 
@@ -144,7 +149,7 @@ The server must use the authenticated player and selected character instead of t
 
 ## Protocol and RPC
 
-Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The starting wire format is newline-delimited UTF-8 JSON. Confirm framing behavior in tests. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open.
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The starting wire format is newline-delimited UTF-8 JSON. Confirm framing behavior in tests. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. Character creation is unverified and does not claim a real VO character; character names are unique only within each account until verification is designed.
 
 Actions use a category and method name, such as:
 

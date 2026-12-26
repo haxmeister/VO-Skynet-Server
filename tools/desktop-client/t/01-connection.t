@@ -55,6 +55,29 @@ is_deeply($received[3][0], { action => 'system.counter_increment_result', ok => 
 $client->send_message({ action => 'system.counter_read' });
 ok(wait_until(sub { @received == 5 }), 'desktop client received new value');
 is($received[4][0]{value}, 1, 'read returns incremented value');
+# Exercise account RPCs through the same desktop transport as the GUI.
+sub account_request ($action, %fields) {
+    my $expected = @received + 1;
+    $client->send_message({ action => "account.$action", %fields });
+    ok(wait_until(sub { @received == $expected }), "$action desktop reply")
+        or BAIL_OUT('Desktop account request timed out');
+    my $reply = $received[-1][0];
+    is($reply->{action}, "account.${action}_result", "$action response decoded");
+    return $reply;
+}
+
+my %credentials = (username => 'TestDesktop', password => 'desktop test password');
+ok(account_request('register', %credentials)->{ok}, 'desktop account registered');
+my $logged_in = account_request('login', %credentials);
+ok($logged_in->{ok}, 'desktop logged in');
+unlike($received[-1][1], qr/password/, 'login reply contains no password field');
+my $character = account_request('character_create', name => 'Test Pilot')->{character};
+ok($character->{id}, 'desktop created a character');
+is_deeply(account_request('character_list')->{characters}, [$character], 'desktop lists characters');
+is_deeply(account_request('character_select', character_id => $character->{id})->{character},
+    $character, 'desktop selects a character');
+ok(account_request('logout')->{ok}, 'desktop logged out');
+
 $client->close;
 ok(wait_until(sub { $closed && !$server->connection_count }), 'both ends closed');
 $server->stop;

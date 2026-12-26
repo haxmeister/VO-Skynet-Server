@@ -14,6 +14,7 @@ my $port = $server->start;
 ok(-f $path, 'SQLite file exists when server starts listening');
 ok(!exists $INC{'DBI.pm'}, 'server did not load DBI');
 ok(!exists $INC{'DBD/SQLite.pm'}, 'server did not load SQLite');
+ok(!exists $INC{'Crypt/Argon2.pm'}, 'server did not load password hashing library');
 
 # Pump asynchronous requests until a condition is met or the deadline expires.
 sub wait_until ($condition) {
@@ -52,7 +53,7 @@ my $inspect = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
     RaiseError => 1, PrintError => 0, AutoCommit => 1,
 });
 is(lc($inspect->selectrow_array('PRAGMA journal_mode')), 'wal', 'database uses WAL');
-is($inspect->selectrow_array('PRAGMA user_version'), 1, 'schema version recorded');
+is($inspect->selectrow_array('PRAGMA user_version'), 2, 'schema version recorded');
 is($inspect->selectrow_array('PRAGMA application_id'), 0x534B594E, 'Skynet database marker recorded');
 
 # Hold a real write lock while the server receives a database RPC and a ping.

@@ -2,9 +2,12 @@ package Skynet::Database::Worker;
 
 use v5.36;
 use DBI;
+use Skynet::Database::Account;
 
 # Open the SQLite database and initialize its small development schema.
 sub new ($class, $path) {
+    die "Database must be a filesystem path\n"
+        if !length($path) || $path =~ /[;\0]/ || $path eq ':memory:' || $path =~ /\Afile:/;
     my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
         RaiseError => 1, PrintError => 0, AutoCommit => 1,
     });
@@ -23,8 +26,13 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version != 1) {
+    elsif ($version != 1 && $version != 2) {
         die "Unsupported Skynet database version: $version\n";
+    }
+    # Account hashes are private, including in a migrated development database.
+    for my $file ($path, "$path-wal", "$path-shm") {
+        next unless -e $file;
+        chmod(0600, $file) or die "Cannot protect SQLite file permissions: $!\n";
     }
     my ($mode) = $dbh->selectrow_array('PRAGMA journal_mode = WAL');
     die "Could not enable SQLite WAL mode\n" unless lc($mode // '') eq 'wal';
@@ -42,9 +50,19 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 1');
         $dbh->commit;
     }
+    if ($version < 2) {
+        $dbh->begin_work;
+        Skynet::Database::Account->create_schema($dbh);
+        $dbh->do('PRAGMA user_version = 2');
+        $dbh->commit;
+    }
     # Check that the expected row exists before reporting readiness.
-    my $self = bless { dbh => $dbh }, $class;
+    my $self = bless {
+        dbh => $dbh, accounts => Skynet::Database::Account->new($dbh),
+    }, $class;
     $self->_counter;
+    $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
+    $dbh->selectrow_array('SELECT id, player_id, name FROM characters LIMIT 0');
     return $self;
 }
 
@@ -95,6 +113,24 @@ sub execute ($self, $request) {
             return { id => $id, ok => 0, error => 'Database operation failed' };
         }
         return { id => $id, ok => 1, result => { value => $value } };
+    }
+
+    # Resolve only the account operations explicitly supported by the worker.
+    my %account_methods = (
+        'account.register' => 'register',
+        'account.login' => 'login',
+        'account.character_create' => 'character_create',
+        'account.character_list' => 'character_list',
+        'account.character_select' => 'character_select',
+    );
+    if (my $method = $account_methods{$operation}) {
+        my $reply = eval { $self->{accounts}->$method($params) };
+        unless ($reply) {
+            # Do not log credentials or query parameters.
+            warn "Database account operation failed\n";
+            return { id => $id, ok => 0, error => 'Database operation failed' };
+        }
+        return { id => $id, %$reply };
     }
 
     return { id => $id, ok => 0, error => 'Unknown operation' };
