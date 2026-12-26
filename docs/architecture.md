@@ -18,13 +18,13 @@ The initial target is Linux. The proposed minimum versions are Perl 5.36 and Lin
 
 An **alliance** is a Skynet group. It is independent of an in-game guild.
 
-Anyone can use Skynet and create an alliance. The creator becomes its administrator. An administrator can manage members, roles, and permissions, and can delegate those powers to others. Invitations require acceptance by the invited user. Guild affiliation in the game does not grant permissions in Skynet.
+Anyone can use Skynet. A character can create an alliance and becomes its administrator. Each character may belong to one alliance at a time, or none. Characters owned by the same player may belong to different alliances. Alliance membership and permissions belong to the character, not the player's account. An administrator can manage members, roles, and permissions, and can delegate those powers to others. Invitations require acceptance by the invited user. Guild affiliation in the game does not grant permissions in Skynet.
 
 Regular alliance members can submit asteroid scans, search their alliance's asteroid data, use alliance chat, and report and receive sightings by default. Alliance administrators can change these permissions.
 
 Keep invitation, removal, role assignment, and role management permissions separate. Prevent users from granting themselves unauthorized powers. Server administration is separate from alliance administration.
 
-The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated players can contribute to the public data. Design for voluntary publication of alliance data later.
+The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated characters can contribute to the public data. Design for voluntary publication of alliance data later.
 
 Collect scans automatically when the game API permits it. Validate scans, avoid duplicate asteroid records, track contributions, and protect valid records from bad updates. Preserve the original Flyboy backup during migration. Verify the imported data before using it. Do not put the raw database backup, credentials, or private alliance data in this public repository.
 
@@ -81,6 +81,7 @@ lib/
         Server.pm
         Connection.pm
         Player.pm
+        Character.pm
         Protocol.pm
         RPC.pm
         RPC/
@@ -107,7 +108,8 @@ LICENSE
 | --- | --- |
 | Skynet::Server | Event loop, listener, active connection registry, and message delivery. |
 | Skynet::Connection | A thin subclass of Linux::Event::IO::Sock::Stream. Handles transport, connection settings, state, and lifecycle. |
-| Skynet::Player | Authenticated player identity, alliance membership, and permissions. |
+| Skynet::Player | Authenticated Skynet account identity and account-level permissions. |
+| Skynet::Character | In-game character identity, alliance membership, alliance permissions, and in-game state. |
 | Skynet::Protocol | Shared JSON encoding, decoding, and basic message validation. No socket, player, or database logic. |
 | Skynet::RPC | Routes requests to the proper RPC category and method. |
 | Skynet::RPC::* | Application operations grouped by subject. |
@@ -118,23 +120,27 @@ Begin each named function with a short comment that explains its purpose. Keep c
 
 Prefer composition and clear responsibilities. Use Stream subclassing where it helps reuse Linux::Event framing and tuning; do not wrap a Stream in another connection object. Keep executable scripts thin.
 
-## Connections and players
+## Connections, players, and characters
 
-The server tracks active connections. A connection references a player after successful login. A player does not own a connection.
+A Skynet player account is independent of a Vendetta Online character. A player can own multiple characters. Each character has its own alliance membership and alliance permissions. A player can use the desktop client without having an active game character.
+
+The server tracks active connections. A connection references a player after successful login and a character after selection. Neither the player nor the character owns a connection. A selected character must belong to the authenticated player. The desktop client can switch characters without logging out.
 
 Store connection-specific state using Linux::Event's `data` accessor. Create a fresh state hash for every accepted Stream; do not share a mutable hash across clients.
 
 ```perl
-$stream->data({ player => undef });
+$stream->data({ player => undef, character => undef });
 # After a successful login:
 $stream->data->{player} = $player;
+# After a successful character selection:
+$stream->data->{character} = $character;
 ```
 
-Provide short accessors such as `$client->player` and `$client->authenticated` on the Connection subclass.
+Provide short accessors such as `$client->player`, `$client->character`, and `$client->authenticated` on the Connection subclass.
 
-A new connection has no player. Login loads a trusted player identity and permissions. When a connection closes, remove it from the registry and release its player reference. Do not change the player's persistent identity. Ignore login results that arrive for a closed connection or an outdated login attempt.
+A new connection has no player or character. Login loads a trusted player identity and account permissions. Character selection loads the character's membership and permissions. When a connection closes, remove it from the registry and release both references. Do not change persistent identities. Ignore login and character selection results that arrive for a closed connection or an outdated request.
 
-The server must use the authenticated identity instead of trusting names, alliance IDs, or permissions claimed in incoming messages. Update active authorization state when permissions change. Avoid circular references; use weak references when an owned object needs a reference back to its owner.
+The server must use the authenticated player and selected character instead of trusting names, alliance IDs, or permissions claimed in incoming messages. Account-level actions use player permissions. Alliance actions use only the selected character's membership and permissions; do not combine permissions from multiple characters on the same account. Update active authorization state when permissions or the selected character change. Avoid circular references; use weak references when an owned object needs a reference back to its owner.
 
 ## Protocol and RPC
 
@@ -159,12 +165,12 @@ The server owns recipient selection. RPC methods do not iterate through connecti
 ```perl
 $server->broadcast(
     $message,
-    alliance   => $player->alliance_id,
+    alliance   => $character->alliance_id,
     permission => 'sighting.receive',
 );
 ```
 
-With no filters, broadcast only to authenticated connections. All supplied filters must match. For alliance-private data, include the alliance filter. Where needed, include the permission required to receive the message. Provide targeted delivery by player ID as well. Convenience methods may be added when they simplify real code.
+With no filters, broadcast only to authenticated connections. All supplied filters must match. Alliance filters and alliance permissions are evaluated against the selected character on each connection. For alliance-private data, include the alliance filter. Where needed, include the permission required to receive the message. Provide targeted delivery by player ID for account-level messages and by character ID for character-specific messages. Convenience methods may be added when they simplify real code.
 
 Sending/reporting and receiving can have separate permissions, such as `chat.send`, `chat.receive`, `sighting.report`, and `sighting.receive`. Apply authorization to direct RPC queries as well as broadcasts. The exact permission names and full role definitions can be refined during implementation.
 
@@ -188,7 +194,7 @@ The main process assigns a request ID and stores the callback in a pending-reque
 
 Use Perl code references and closures. Do not send callbacks or live Perl objects across the process boundary. Keep SQL in the database worker; do not accept SQL from network clients.
 
-Handle errors, timeouts, worker exit, and pending-request cleanup in the database interface. A late response must not send private data to a disconnected or no-longer-authorized client. Keep the request and response logic together in RPC handlers where it aids readability. Do not split out separate callback or request-tracking modules initially.
+Handle errors, timeouts, worker exit, and pending-request cleanup in the database interface. A late response must not send private data to a disconnected or no-longer-authorized client, including one that has switched characters. Keep the request and response logic together in RPC handlers where it aids readability. Do not split out separate callback or request-tracking modules initially.
 
 ## Desktop client
 
@@ -207,7 +213,7 @@ Build in small steps. Review and test each step before adding the next. Do not i
 3. Test multiple connections, bad messages, and unknown actions.
 4. Start and stop a database worker and demonstrate asynchronous request/response callbacks.
 5. Add SQLite in the worker, test reads and writes, and verify the network loop remains responsive.
-6. Add account login, player association, and permission checks.
+6. Add account login, player and character association, and permission checks.
 7. Add alliance membership and administration, chat, sightings, and asteroid operations in small, tested steps.
 8. Import and validate a copy of the Flyboy data before deploying it.
 9. Add production deployment and remote administration when needed.
@@ -218,8 +224,8 @@ Use temporary databases and isolated network ports for automated tests. Test dis
 
 ## Decisions still open
 
-- Exact relationship between accounts and in-game characters, and how to verify character identity.
-- Whether a character can join multiple alliances or hold multiple concurrent connections.
+- How to verify in-game character identity.
+- Whether a character can hold multiple concurrent connections.
 - Production transport security and authentication method, based on VO networking and frame-time testing.
 - Final database schema, indexes, migration details, and data attribution.
 - Detailed wire response and error formats, permission catalog, and defaults beyond the agreed baseline.
