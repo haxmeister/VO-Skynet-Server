@@ -98,6 +98,8 @@ LICENSE
 | Skynet::Database | Main-process database request API, pending callbacks, IPC, and worker lifecycle. No SQL. |
 | Skynet::Database::Worker | SQLite connection, queries, and transactions, in the database process. |
 
+Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
+
 Prefer composition and clear responsibilities. Use Stream subclassing where it helps reuse Linux::Event framing and tuning; do not wrap a Stream in another connection object. Keep executable scripts thin.
 
 ## Connections and players

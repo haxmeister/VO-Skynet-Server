@@ -1,0 +1,145 @@
+#!/usr/bin/env perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/lib", "$FindBin::Bin/../../lib";
+
+use Getopt::Long qw(GetOptions);
+use Encode qw(decode);
+use Linux::Event 0.122;
+use Linux::Event::Loop;
+use RmlUi 0.06;
+use RmlUi::Application;
+use Skynet::Protocol;
+use Skynet::Desktop::Connection;
+
+my $host = '127.0.0.1';
+my $port = 6736;
+GetOptions('host=s' => \$host, 'port=i' => \$port)
+    or die "Usage: $0 [--host ADDRESS] [--port PORT]\n";
+die "Invalid server address or port\n"
+    if @ARGV || !length($host) || $port < 1 || $port > 65535;
+
+my $loop = Linux::Event::Loop->new;
+my $app = RmlUi::Application->new(
+    title => 'Skynet Desktop Client', width => 680, height => 440,
+);
+my ($client, $requested);
+my $status = 'Disconnected';
+my @messages;
+my $dirty = 1;
+
+# Escape text before writing it into an RmlUi markup element.
+sub escape_rml ($text) {
+    $text =~ s/&/&amp;/g;
+    $text =~ s/</&lt;/g;
+    $text =~ s/>/&gt;/g;
+    $text =~ s/"/&quot;/g;
+    return $text;
+}
+
+# Record a bounded set of protocol messages for the inspector.
+sub log_message ($text) {
+    push @messages, substr($text, 0, 1000);
+    shift @messages while @messages > 60;
+    $dirty = 1;
+}
+
+# Update the status, leaving native DOM changes to the outer loop.
+sub set_status ($value) {
+    $status = $value;
+    $dirty = 1;
+}
+
+# Open an asynchronous TCP connection and install lifecycle callbacks.
+sub connect_server () {
+    return if $client && !$client->is_closed;
+    set_status('Connecting');
+    my $stream = eval {
+        Skynet::Desktop::Connection->connect(
+            loop => $loop,
+            host => $host,
+            port => $port,
+            timeout => 5,
+            data => {
+                receive => sub ($message, $bytes) {
+                    # Show the exact JSON payload received.
+                    log_message('IN  ' . decode('UTF-8', $bytes));
+                },
+            },
+            on_ready => sub ($connection) {
+                # Enable ping requests once the transport is ready.
+                set_status('Connected');
+            },
+            on_error => sub ($connection, $error) {
+                # Keep connection failures visible in the inspector.
+                log_message("Error: $error");
+            },
+            on_close => sub ($connection) {
+                # Reflect a local or remote disconnect.
+                set_status('Disconnected');
+            },
+        );
+    };
+    if (!$stream) {
+        log_message('Connection could not be opened');
+        set_status('Disconnected');
+        return;
+    }
+    $client = $stream;
+}
+
+# Close the active Stream without stopping the desktop interface.
+sub disconnect_server () {
+    $client->close if $client && !$client->is_closed;
+    $client = undef;
+    set_status('Disconnected');
+}
+
+# Send the initial system RPC and show its JSON in the inspector.
+sub ping_server () {
+    return unless $client && $status eq 'Connected';
+    my $message = { action => 'system.ping' };
+    $client->send_message($message);
+    log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode($message)));
+}
+
+my $ok = eval {
+    my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
+    my $context = $app->context;
+    $doc->get_element_by_id('address')->set_inner_rml(escape_rml("$host:$port"));
+    for my $name (qw(connect disconnect ping)) {
+        $doc->get_element_by_id($name)->add_event_listener(click => sub {
+            # Queue the action until RmlUi finishes dispatching this event.
+            $requested = $name;
+        });
+    }
+    $doc->show;
+
+    while ($context->process_events(0)) {
+        if (defined $requested) {
+            my $action = $requested;
+            undef $requested;
+            connect_server()    if $action eq 'connect';
+            disconnect_server() if $action eq 'disconnect';
+            ping_server()       if $action eq 'ping';
+        }
+
+        # Keep socket handling and SDL work on the same main thread.
+        $loop->run_once(20);
+        if ($dirty) {
+            $doc->get_element_by_id('status')->set_inner_rml(escape_rml($status));
+            my $log = $doc->get_element_by_id('log');
+            $log->set_inner_rml(join '', map {
+                '<div class="entry">' . escape_rml($_) . '</div>'
+            } @messages);
+            $dirty = 0;
+        }
+        $context->update or die "RmlUi update failed\n";
+        $context->render or die "RmlUi render failed\n";
+    }
+    1;
+};
+my $error = $@;
+disconnect_server();
+$app->close;
+die $error unless $ok;

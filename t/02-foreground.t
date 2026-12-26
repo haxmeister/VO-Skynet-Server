@@ -36,6 +36,7 @@ END {
     }
 }
 
+# Start the foreground executable and verify signal-driven shutdown.
 sub check_shutdown ($signal) {
     my $err = gensym;
     $child = open3(my $in, my $out, $err,

@@ -11,12 +11,14 @@ development plan.
 - Linux
 - Perl 5.36 or later
 - Linux::Event 0.122 or later
+- JSON::PP (included with Perl)
 
-## First milestone
+## Current milestone
 
 The server currently accepts TCP connections, tracks them, and closes them
-when they disconnect or the server stops. It discards incoming bytes. Login,
-the JSON protocol, SQLite, and the desktop client are not implemented yet.
+when they disconnect or the server stops. Native newline framing carries UTF-8
+JSON messages. The categorized RPC router supports `system.ping`. Login and
+SQLite are not implemented yet.
 
 Run it from the repository root:
 
@@ -37,8 +39,12 @@ In another terminal, connect with a TCP client such as `nc` (if installed):
 nc 127.0.0.1 6767
 ```
 
-The server prints when the connection opens and closes; no application reply
-is expected yet. Press Ctrl+C in the server terminal to stop it.
+Enter `{"action":"system.ping"}` and press Enter. The server should reply
+with `{"action":"system.pong"}`. Unknown actions and malformed JSON are
+ignored. Frames over 65,536 bytes close the connection. Press Ctrl+C in
+the server terminal to stop it.
+
+For a graphical test tool, see the [desktop client](tools/desktop-client/README.md).
 
 Do not expose this development listener to the public internet.
 

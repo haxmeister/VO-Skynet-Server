@@ -13,7 +13,10 @@ use Linux::Event::Loop;
 use Linux::Event::IO::Sock::Listener;
 use Linux::Event::Kernel::Signal;
 use Skynet::Connection;
+use Skynet::RPC;
+use Skynet::RPC::System;
 
+# Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
     my $host = delete($option{host}) // '127.0.0.1';
     my $port = delete($option{port}) // 6736;
@@ -30,23 +33,29 @@ sub new ($class, %option) {
         listener    => undef,
         connections => {},
         next_id     => 0,
+        rpc         => Skynet::RPC->new(system => Skynet::RPC::System->new),
     }, $class;
 }
 
+# Return the event loop.
 sub loop ($self) { $self->{loop} }
 
+# Return the actual listening port, if the listener is active.
 sub port ($self) {
     return $self->{listener} ? $self->{listener}->port : undef;
 }
 
+# Find an active connection by its assigned ID.
 sub connection ($self, $id) {
     return $self->{connections}{$id};
 }
 
+# Count the connections currently registered.
 sub connection_count ($self) {
     return scalar keys %{ $self->{connections} };
 }
 
+# Start the listener and arrange for connection lifecycle callbacks.
 sub start ($self) {
     return $self->port if $self->{listener};
 
@@ -62,10 +71,12 @@ sub start ($self) {
         stream => {
             class => 'Skynet::Connection',
             on_close => sub ($client) {
+                # Remove the Stream from the active registry.
                 $server->_disconnected($client) if $server;
             },
         },
         on_accept => sub ($listener, $client) {
+            # Register a new Stream, or close it if the server is gone.
             if ($server) {
                 $server->_connected($client);
             }
@@ -74,6 +85,7 @@ sub start ($self) {
             }
         },
         on_error => sub ($listener, $error) {
+            # Report listener failures without printing message payloads.
             warn "Listener error: $error\n";
         },
     );
@@ -82,25 +94,30 @@ sub start ($self) {
     return $self->port;
 }
 
+# Assign a new ID and fresh application state to an accepted connection.
 sub _connected ($self, $client) {
     my $id = ++$self->{next_id};
 
     $client->data({
         id     => $id,
         player => undef,
+        rpc    => $self->{rpc},
     });
 
     $self->{connections}{$id} = $client;
     say "Connection $id opened";
 }
 
+# Remove a closed connection and release its RPC reference.
 sub _disconnected ($self, $client) {
     my $id = $client->id;
     return unless defined($id);
     return unless delete $self->{connections}{$id};
+    delete $client->data->{rpc};
     say "Connection $id closed";
 }
 
+# Close the listener and all active connections, then stop the event loop.
 sub stop ($self) {
     my $listener = delete $self->{listener};
     $listener->close if $listener;
@@ -114,6 +131,7 @@ sub stop ($self) {
     return;
 }
 
+# Run in the foreground and handle SIGINT and SIGTERM cleanly.
 sub run ($self) {
     my $server = $self;
     weaken($server);
@@ -122,6 +140,7 @@ sub run ($self) {
         loop    => $self->loop,
         signals => [SIGINT, SIGTERM],
         on_signal => sub ($signal, $number, $count) {
+            # Leave socket cleanup to run() after the event loop stops.
             $server->loop->stop if $server;
         },
     );
@@ -163,8 +182,7 @@ Skynet::Server - The Skynet TCP server
 =head1 DESCRIPTION
 
 The server owns the event loop, listener, and active connections. It runs in
-the foreground. This first milestone accepts connections but does not process
-application messages.
+the foreground. Incoming JSON messages are dispatched to RPC handlers.
 
 =head1 METHODS
 

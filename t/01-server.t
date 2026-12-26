@@ -6,6 +6,7 @@ use Scalar::Util qw(refaddr);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Skynet::Server;
 
+# Pump the loop until a condition holds or the test times out.
 sub wait_until ($loop, $condition) {
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 3;
     while (!$condition->()) {
@@ -15,6 +16,7 @@ sub wait_until ($loop, $condition) {
     return 1;
 }
 
+# Open a real TCP client socket on the test port.
 sub connect_to ($port) {
     my $socket = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1',
@@ -49,7 +51,7 @@ $one->data->{test} = 123;
 ok(!exists $two->data->{test}, 'state changes do not cross connections');
 ok(!defined $one->data->{player}, 'connections start unauthenticated');
 
-# This milestone discards input. It must not stop the server or other clients.
+# Malformed input must not stop the server or other clients.
 is(syswrite($first, "hello\n"), 6, 'raw input sent');
 $server->loop->run_once(50);
 is($server->connection_count, 2, 'both clients remain active after input');
