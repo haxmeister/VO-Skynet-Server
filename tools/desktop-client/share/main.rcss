@@ -124,7 +124,7 @@ scrollbarvertical sliderbar:hover { background-color: #a1d9f0; }
 scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px; height: 0px; }
 
 #asteroid-panel, #asteroid-previous, #asteroid-next { display: none; }
-#asteroid-sector { width: 130px; }
+#asteroid-sector { width: 200px; }
 #asteroid-ore { width: 170px; }
 #asteroid-minimum { width: 95px; }
 #asteroid-results {

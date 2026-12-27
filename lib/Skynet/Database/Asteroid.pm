@@ -4,6 +4,7 @@ use v5.36;
 use DBI;
 use DBD::SQLite::Constants qw(SQLITE_OPEN_READONLY);
 use Skynet::Protocol;
+use Skynet::Sector;
 
 use constant PAGE_SIZE => 50;
 my @ores = Skynet::Protocol::ore_types();
@@ -145,8 +146,11 @@ sub import_flyboy ($self, $path) {
 # Validate a public search and return one bounded page with recorded ore composition.
 sub search ($self, $params) {
     my ($sector, $name, $minimum, $offset) = @{$params}{qw(sector ore minimum offset)};
-    return { ok => 0, error => 'Sector must be a positive integer' }
-        if exists($params->{sector}) && !_valid_id($sector);
+    if (exists $params->{sector}) {
+        $sector = Skynet::Sector::id($sector);
+        return { ok => 0, error => 'Enter a sector ID or a location such as Odia M-14' }
+            unless defined $sector;
+    }
     return { ok => 0, error => 'Choose a known ore type' }
         if exists($params->{ore}) && (!defined($name) || ref($name) || !$ore{$name});
     return { ok => 0, error => 'Enter a sector or choose an ore type' }

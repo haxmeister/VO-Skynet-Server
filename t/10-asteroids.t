@@ -117,6 +117,10 @@ is_deeply(rpc('asteroid.search', sector => 6)->{asteroids}, [
     { sector => 6, object_id => 2, ores => { Aquean => 67.1, Sammic => 0.5 } },
     { sector => 6, object_id => 3, ores => {} },
 ], 'sector search keeps empty records and converts Sammic to numeric percentage');
+is_deeply(rpc('asteroid.search', sector => 'Sol II F-1')->{asteroids},
+    rpc('asteroid.search', sector => 6)->{asteroids}, 'named location searches the same numeric sector');
+is_deeply(rpc('asteroid.search', sector => 'solii-f1', ore => 'Xithricite', minimum => 99)->{asteroids},
+    [$page->{asteroids}[0]], 'old-style name, ore and minimum can be combined');
 is_deeply(rpc('asteroid.search', sector => 6, ore => 'Xithricite', minimum => 99)->{asteroids},
     [$page->{asteroids}[0]], 'combined filters work');
 is_deeply(rpc('asteroid.search', sector => 6, ore => 'Xithricite', minimum => 100)->{asteroids}, [],
@@ -126,7 +130,7 @@ is_deeply(rpc('asteroid.search', ore => 'Sammic', minimum => 0.5)->{asteroids}, 
 ], 'Sammic searchable as a number');
 is_deeply(rpc('asteroid.search', sector => 999)->{asteroids}, [], 'unknown sector returns empty results');
 is_deeply(rpc('asteroid.search', ore => 'Xithricite', offset => 100)->{asteroids}, [], 'out-of-range page is empty');
-for my $query ({}, {sector=>0}, {sector=>'1 OR 1=1'}, {ore=>'bad'}, {sector=>5, minimum=>10},
+for my $query ({}, {sector=>0}, {sector=>'1 OR 1=1'}, {sector=>'Odia Q-1'}, {ore=>'bad'}, {sector=>5, minimum=>10},
                {ore=>'Xithricite', minimum=>101}, {ore=>'Xithricite', minimum=>-1},
                {ore=>'Xithricite', minimum=>[]}, {sector=>5, offset=>-1}, {sector=>undef}) {
     my $reply = rpc('asteroid.search', %$query);

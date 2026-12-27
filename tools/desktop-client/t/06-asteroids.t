@@ -1,7 +1,7 @@
 use v5.36;
 use Test::More;
 use FindBin;
-use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/../lib", "$FindBin::Bin/../../../lib";
 use Skynet::Desktop::Asteroids;
 use Skynet::Desktop::View qw(visible_controls);
 
@@ -22,8 +22,8 @@ ok($search->finish({
     ],
 }), 'reply stored');
 is_deeply([$search->rows], [
-    'Sector 5 | Object 2 | Xithricite 90%, Aquean 10%',
-    'Sector 6 | Object 3 | No recorded ore data',
+    'Sol II E-1 | Object 2 | Xithricite 90%, Aquean 10%',
+    'Sol II F-1 | Object 3 | No recorded ore data',
 ], 'results render composition and missing data');
 like($search->summary, qr/Public data.*Xithricite >= 80%.*Showing 1-2/,
     'summary uses original filters, public scope and page range');
@@ -41,8 +41,20 @@ $search->finish({ ok => 0, error => 'Invalid search' });
 like($search->summary, qr/Xithricite/, 'failed search does not mislabel previous results');
 $search->begin({ sector => 999 });
 $search->finish({ ok => 1, scope => 'public', offset => 0, asteroids => [] });
-like($search->summary, qr/Sector 999.*No matches/, 'empty results labelled clearly');
+like($search->summary, qr/Deneb G-15.*No matches/, 'empty results labelled clearly');
 is_deeply([$search->rows], [], 'empty result has no stale rows');
+$search->begin({ sector => 'Odia M-14' });
+$search->finish({ ok => 1, scope => 'public', offset => 0, asteroids => [
+    { sector => 5597, object_id => 11, ores => {} },
+    { sector => 8232, object_id => 12, ores => {} },
+    { sector => 9999, object_id => 13, ores => {} },
+] });
+is_deeply([$search->rows], [
+    'Odia M-14 | Object 11 | No recorded ore data',
+    'Unknown H-3 | Object 12 | No recorded ore data',
+    'Sector 9999 | Object 13 | No recorded ore data',
+], 'known, Unknown and unmapped sector displays');
+like($search->summary, qr/Odia M-14/, 'named sector displayed in search summary');
 $search->begin({ sector => 6 });
 $search->clear;
 ok(!$search->finish({ ok => 1 }), 'disconnected search ignores late reply');

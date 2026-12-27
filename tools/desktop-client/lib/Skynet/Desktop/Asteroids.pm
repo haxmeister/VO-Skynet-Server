@@ -1,6 +1,7 @@
 package Skynet::Desktop::Asteroids;
 
 use v5.36;
+use Skynet::Sector;
 
 # Keep public search results and the exact filters that produced them.
 sub new ($class) {
@@ -46,7 +47,10 @@ sub summary ($self) {
     return 'Enter a sector or choose an ore to search.' unless $self->{result};
     my ($result, $query) = @{$self}{qw(result query)};
     my @filters;
-    push @filters, "Sector $query->{sector}" if defined $query->{sector};
+    if (defined $query->{sector}) {
+        my $sector = Skynet::Sector::id($query->{sector});
+        push @filters, defined($sector) ? Skynet::Sector::label($sector) : $query->{sector};
+    }
     push @filters, "$query->{ore} >= " . ($query->{minimum} // 0) . '%'
         if defined $query->{ore};
     my $count = @{ $result->{asteroids} };
@@ -63,7 +67,7 @@ sub rows ($self) {
         my $ores = $asteroid->{ores};
         my @composition = map { "$_ $ores->{$_}%" }
             sort { $ores->{$b} <=> $ores->{$a} || $a cmp $b } keys %$ores;
-        'Sector ' . $asteroid->{sector} . ' | Object ' . $asteroid->{object_id}
+        Skynet::Sector::label($asteroid->{sector}) . ' | Object ' . $asteroid->{object_id}
             . ' | ' . (@composition ? join(', ', @composition) : 'No recorded ore data');
     } @{ $self->{result}{asteroids} };
 }

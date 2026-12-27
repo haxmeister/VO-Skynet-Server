@@ -88,7 +88,9 @@ recorded ore percentage gets its own row; missing percentages have no
 ore row. Asteroids with no recorded ore are retained. The ore search index
 supports sorting by percentage. Version 5 imports are automatically moved
 into the public scope, preserving all data. Public searches need no login
-and return up to 50 results per page. Scan submission and alliance-private
+and return up to 50 results per page. Sector searches accept names such as
+`Odia M-14` or numeric IDs. The database and wire results still use numeric
+IDs; the desktop client displays game map locations. Scan submission and alliance-private
 search RPCs have not been implemented yet.
 
 ## Processes
@@ -153,6 +155,7 @@ lib/
         Player.pm
         Character.pm
         Protocol.pm
+        Sector.pm
         RPC.pm
         RPC/
             Handler.pm
@@ -185,6 +188,7 @@ LICENSE
 | Skynet::Player | Authenticated Skynet account identity and account-level permissions. |
 | Skynet::Character | In-game character identity, alliance membership, alliance permissions, and in-game state. |
 | Skynet::Protocol | Shared JSON encoding, decoding, and basic message validation. No socket, player, or database logic. |
+| Skynet::Sector | Convert numeric game sector IDs to map locations and back, using the original universe mapping. |
 | Skynet::RPC | Routes requests to the proper RPC category and method. |
 | Skynet::RPC::* | Application operations grouped by subject. |
 | Skynet::RPC::Handler | Shared identity-scoped request callbacks; no remotely callable RPC methods. |

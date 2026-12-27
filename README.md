@@ -262,18 +262,20 @@ Use the **Asteroids** tab in the desktop client, or send a search RPC:
 {"action":"asteroid.search","ore":"Xithricite","minimum":80}
 ```
 
-The optional fields are `sector` (numeric sector ID), `ore` (exact ore name),
+The optional fields are `sector` (a game location such as `Odia M-14` or
+its numeric ID, such as `5597`), `ore` (exact ore name),
 `minimum` (0-100, defaults to 0 when an ore is chosen), and `offset` (defaults
 to 0). Supply a sector, an ore, or both. A minimum requires an ore type.
 
 The reply is `asteroid.search_result` with `ok`, `scope: "public"`, an
 `asteroids` array, the `offset` and `next_offset` (null on the last page).
-Each asteroid contains `sector`, `object_id`, and an `ores` object with only
+Each asteroid contains the numeric `sector`, `object_id`, and an `ores` object with only
 its recorded percentages. An empty object means no ore data was recorded.
 Searches by ore list the richest matching asteroids first. Sector-only
 searches list them in object ID order. Each page contains at most 50 asteroids;
 use `next_offset` with the same filters to fetch the next page. The desktop
-client handles paging for you.
+client handles paging and displays sector names and grid coordinates for you.
+Unmapped sector IDs remain numeric rather than being given invented names.
 
 The search treats all public records the same, regardless of their origin.
 The future scan RPC will update existing public records for everyone and
