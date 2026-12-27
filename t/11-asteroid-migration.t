@@ -64,7 +64,7 @@ is_deeply(search(ore => 'Sammic')->{result}{asteroids}, [
 # Inspect the migrated database, then simulate a later update and independent private discoveries.
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
 $db->do('PRAGMA foreign_keys = ON');
-is($db->selectrow_array('PRAGMA user_version'), 10, 'version 5 upgraded to version 10');
+is($db->selectrow_array('PRAGMA user_version'), 11, 'version 5 upgraded to version 11');
 is($db->selectrow_array("SELECT count(*) FROM sqlite_master WHERE name IN ('flyboy_asteroids', 'flyboy_ores')"), 0,
     'legacy tables removed');
 is($db->selectrow_array('SELECT count(*) FROM asteroids WHERE alliance_id IS NULL'), 3, 'all old asteroids public');

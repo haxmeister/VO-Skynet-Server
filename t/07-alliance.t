@@ -94,8 +94,8 @@ ok(!alliance($a, 'create', name => ' ')->{ok}, 'blank alliance name rejected');
 my $ito = alliance($a, 'create', name => 'ITO');
 ok($ito->{ok}, 'alliance created');
 is($ito->{alliance}{role}, 'administrator', 'founder becomes administrator');
-is_deeply($ito->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read', 'standing_write'], 'administrator has all implemented permissions');
-is_deeply($ito->{members}, [{ id => $aid, name => 'Founder Pilot!', role => 'administrator', permissions => ['asteroid_read', 'asteroid_write', 'invite', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read', 'standing_write'] }],
+is_deeply($ito->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read', 'standing_write', 'warranty_write'], 'administrator has all implemented permissions');
+is_deeply($ito->{members}, [{ id => $aid, name => 'Founder Pilot!', role => 'administrator', permissions => ['asteroid_read', 'asteroid_write', 'invite', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read', 'standing_write', 'warranty_write'] }],
     'founder is the initial member');
 ok(!alliance($a, 'create', name => 'Other')->{ok}, 'character cannot create a second alliance');
 ok(!alliance($a, 'leave')->{ok}, 'administrator cannot orphan alliance');
@@ -233,7 +233,7 @@ $server->stop;
 
 # Verify migration and persistence without changing the application database.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 10, 'version 2 migrated to version 10');
+is($dbh->selectrow_array('PRAGMA user_version'), 11, 'version 2 migrated to version 11');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 42, 'old counter unchanged');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM alliance_permissions'), 0, 'departed and removed grants deleted from database');
 $dbh->disconnect;

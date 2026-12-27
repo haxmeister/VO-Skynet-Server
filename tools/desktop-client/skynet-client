@@ -60,10 +60,11 @@ my $sim_sector;
 my $standings = Skynet::Desktop::Standings->new;
 my $intel_tab = 'live';
 my ($standing_dirty, $standing_clear_fields, $standing_filter) = (1, 1, '');
+my ($standing_rendered, $next_warranty_refresh) = (undef, 0);
 
 # Drop standing records and editor fields when character or permission scope changes.
 sub clear_standings () {
-    $standings->set_access(undef, 0, 0);
+    $standings->set_access(undef, 0, 0, 0);
     ($standing_dirty, $standing_clear_fields, $standing_filter) = (1, 1, '');
 }
 
@@ -145,7 +146,8 @@ sub apply_membership ($message) {
         has_permission($alliance, 'presence_read'), has_permission($alliance, 'sighting_receive'));
     $intel_dirty = 1;
     if ($standings->set_access($alliance ? $alliance->{id} : undef,
-        has_permission($alliance, 'standing_read'), has_permission($alliance, 'standing_write'))) {
+        has_permission($alliance, 'standing_read'), has_permission($alliance, 'standing_write'),
+        has_permission($alliance, 'warranty_write'))) {
         ($standing_clear_fields, $standing_filter, $standing_dirty) = (1, '', 1);
     }
     $refresh_presence = 1 if $page eq 'intelligence' && $intel_tab eq 'live' && $alliance;
@@ -155,10 +157,22 @@ sub apply_membership ($message) {
     $refresh_invitations = $alliance ? 0 : 1;
 }
 
+# Update the standing list only when its displayed text changes, keeping its scroll position.
+sub render_standing_rows ($doc) {
+    my @rows = $standings->rows($standing_filter);
+    my $text = join("\n", @rows);
+    return if defined($standing_rendered) && $standing_rendered eq $text;
+    my $element = $doc->get_element_by_id('standing-results');
+    my ($x, $y) = $element->scroll_offset;
+    replace_log($element, @rows);
+    $element->set_scroll_offset($x // 0, $y // 0);
+    $standing_rendered = $text;
+}
+
 # Update the displayed identity and named choices from successful RPC replies.
 sub receive_message ($message, $bytes) {
     my $action = $message->{action} // '';
-    if ($action =~ /\Astanding\./) {
+    if ($action =~ /\A(?:standing|warranty)\./) {
         log_message('IN  ' . decode('UTF-8', Skynet::Protocol::encode({ action => $action,
             (exists($message->{ok}) ? (ok => $message->{ok}) : ()) })));
         if ($action eq 'standing.invalidated') {
@@ -175,10 +189,18 @@ sub receive_message ($message, $bytes) {
             $standing_dirty = 1 if $standings->finish($message);
             return;
         }
-        if ($action eq 'standing.set_result' || $action eq 'standing.remove_result') {
+        if ($action =~ /\A(?:standing\.(?:set|remove)|warranty\.(?:grant|revoke))_result\z/) {
             ($pending, $pending_quiet) = (undef, 0);
-            set_feedback($message->{ok} ? ($action eq 'standing.remove_result' ? 'Standing removed.' : 'Standing saved.')
-                : ($message->{error} // 'Standing change failed'), !$message->{ok});
+            my %feedback_text = (
+                'standing.set_result' => 'Standing saved.', 'standing.remove_result' => 'Standing removed.',
+                'warranty.grant_result' => 'Warranty granted or extended.', 'warranty.revoke_result' => 'Warranty revoked.',
+            );
+            my $error = $message->{error} // 'Standing or warranty change failed';
+            if ($action eq 'warranty.grant_result' && !$message->{ok}
+                && $error =~ /Database (?:request timed out|worker exited|IPC failed|request could not be sent)/) {
+                $error .= '; check warranty before retrying';
+            }
+            set_feedback($message->{ok} ? $feedback_text{$action} : $error, !$message->{ok});
             return;
         }
     }
@@ -381,7 +403,7 @@ sub send_rpc ($action = "system.ping", %fields) {
         set_feedback('Connect to the server first', 1);
         return;
     }
-    if ($action =~ /\A(?:account|alliance|standing)\./) {
+    if ($action =~ /\A(?:account|alliance|standing|warranty)\./) {
         if ($host ne '127.0.0.1' && $host ne '::1') {
             set_feedback('Development identity and alliance actions require a loopback address', 1);
             return;
@@ -399,7 +421,7 @@ sub send_rpc ($action = "system.ping", %fields) {
     my %display = %$message;
     $display{password} = '[redacted]' if exists $display{password};
     $display{text} = '[chat text]' if $action eq 'chat.send';
-    %display = (action => $action, details => '[alliance data]') if $action =~ /\Astanding\./;
+    %display = (action => $action, details => '[alliance data]') if $action =~ /\A(?:standing|warranty)\./;
     log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
     return 1;
 }
@@ -549,7 +571,7 @@ my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     replace_text($doc->get_element_by_id('address'), "$host:$port");
-    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids tab-intelligence intel-live-tab intel-standings-tab standing-search-button standing-reload standing-set standing-remove intel-refresh intel-update intel-clear-sector intel-report connect disconnect ping database-ping counter-read counter-increment
+    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids tab-intelligence intel-live-tab intel-standings-tab standing-search-button standing-reload standing-set standing-remove warranty-grant warranty-revoke intel-refresh intel-update intel-clear-sector intel-report connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
                      alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-ore-summary asteroid-previous asteroid-next)) {
@@ -574,7 +596,8 @@ my $ok = eval {
          { id => 'sighting_receive', name => 'Receive sightings' },
          { id => 'sighting_report', name => 'Report sightings' },
          { id => 'standing_read', name => 'Read standings' },
-         { id => 'standing_write', name => 'Edit standings' }], 'invite');
+         { id => 'standing_write', name => 'Edit standings' },
+         { id => 'warranty_write', name => 'Edit warranties' }], 'invite');
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -721,6 +744,17 @@ my $ok = eval {
                         if defined $standing;
                 }
             }
+            if (($action eq 'warranty-grant' || $action eq 'warranty-revoke') && $standings->can_warranty_write) {
+                my $name = $doc->get_element_by_id('warranty-name')->get_attribute('value') // '';
+                if ($name !~ /\S/) { set_feedback('Enter a character name', 1) }
+                elsif ($action eq 'warranty-revoke') { send_rpc('warranty.revoke', name => $name) }
+                else {
+                    my $value = $doc->get_element_by_id('warranty-duration')->get_attribute('value') // '';
+                    my $seconds = Skynet::Desktop::Standings::duration_seconds($value);
+                    defined($seconds) ? send_rpc('warranty.grant', name => $name, duration_seconds => $seconds)
+                        : set_feedback('Enter a positive warranty duration, such as 24d or 2h', 1);
+                }
+            }
             $next_intel_refresh = 0 if $action eq 'intel-refresh';
             if ($simulate_game && $game_session && $action eq 'intel-update') {
                 my $value = $doc->get_element_by_id('intel-sector')->get_attribute('value') // '';
@@ -798,7 +832,7 @@ my $ok = eval {
 
         if ($standing_dirty) {
             if ($standing_clear_fields) {
-                $doc->get_element_by_id($_)->set_attribute('value', '') for qw(standing-name standing-note standing-search);
+                $doc->get_element_by_id($_)->set_attribute('value', '') for qw(standing-name standing-note standing-search warranty-name warranty-duration);
                 $standing_clear_fields = 0;
             }
             set_visible($doc, 'intel-live-view', $intel_tab eq 'live');
@@ -807,9 +841,17 @@ my $ok = eval {
                 $intel_tab eq $_ ? 'tab active' : 'tab') for qw(live standings);
             set_visible($doc, 'standing-reader', $standings->can_read);
             set_visible($doc, 'standing-editor', $standings->can_write);
+            set_visible($doc, 'warranty-editor', $standings->can_warranty_write);
             replace_text($doc->get_element_by_id('standing-summary'), $standings->summary($standing_filter));
-            replace_log($doc->get_element_by_id('standing-results'), $standings->rows($standing_filter));
+            $standing_rendered = undef;
+            render_standing_rows($doc);
             $standing_dirty = 0;
+        }
+        # Recalculate warranty time locally at most once per second while the subtab is open.
+        if ($page eq 'intelligence' && $intel_tab eq 'standings'
+            && clock_gettime(CLOCK_MONOTONIC) >= $next_warranty_refresh) {
+            $next_warranty_refresh = clock_gettime(CLOCK_MONOTONIC) + 1;
+            render_standing_rows($doc);
         }
         if ($intel_dirty) {
             replace_text($doc->get_element_by_id('intel-presence-summary'), $intel->presence_summary);

@@ -90,6 +90,9 @@ sub login ($user, $name = undef, $id = undef) {
 sub event ($peer, $label) {
     my $message = shift(@{ $peer->{events} }) // receive($peer);
     is($message->{action}, $label, 'expected push');
+    if ($label eq 'standing.changed') {
+        ok(defined(delete $message->{server_time}), 'server time included');
+    }
     return $message;
 }
 
@@ -219,7 +222,7 @@ is(call($founder, 'standing.list')->{revision}, $revision, 'revision persisted')
 is(call($other, 'standing.get', name => 'No Account Pilot')->{record}{standing}, 'ally', 'independent standing persisted');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 10, 'v9 migrated to v10');
+is($db->selectrow_array('PRAGMA user_version'), 11, 'v9 migrated to v11');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

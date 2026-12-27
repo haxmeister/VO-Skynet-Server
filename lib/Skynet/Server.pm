@@ -23,6 +23,7 @@ use Skynet::RPC::Asteroid;
 use Skynet::RPC::Presence;
 use Skynet::RPC::Sighting;
 use Skynet::RPC::Standing;
+use Skynet::RPC::Warranty;
 use Skynet::Sector;
 
 # Create a server with its own loop, connection registry, and RPC router.
@@ -61,6 +62,7 @@ sub new ($class, %option) {
         presence => Skynet::RPC::Presence->new(server => $self),
         sighting => Skynet::RPC::Sighting->new(server => $self),
         standing => Skynet::RPC::Standing->new(server => $self),
+        warranty => Skynet::RPC::Warranty->new(server => $self),
     );
     return $self;
 }

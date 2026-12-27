@@ -189,14 +189,38 @@ the displayed rows by character name; the search uses the local cache.
 An administrator or a member with **Edit standings** can enter a character
 name (even one not registered with Skynet), choose Ally, Neutral or KOS,
 optionally enter a note, and click **Save**. **Remove** deletes that name's
-standing. There is no simulated game session requirement for editing.
-Unknown names have no record.
+base standing without revoking any warranty. There is no simulated game
+session requirement for editing. Characters with neither a standing nor
+a warranty have no record.
 
 Open a second client using a member of the same alliance and leave the
 Standings subtab open. Edits appear without a manual refresh. Change the
-member's **Read standings** or **Edit standings** grant in the Alliance tab
+member's **Read standings**, **Edit standings**, or **Edit warranties** grant in the Alliance tab
 to test access changes. Use a different alliance to verify that lists are
 independent. Standings survive server restarts.
+
+## Test warranties
+
+Use the **Warranty protection** section of **Intelligence → Standings**.
+It is visible to an administrator or a character granted **Edit warranties**.
+Enter any character name and a duration, such as `24d`, `2h`, `30m` or
+`60s`; bare numbers mean seconds. Click **Grant / extend** to start or
+extend the warranty. **Revoke warranty** removes protection without
+changing the base standing.
+
+To test expiration quickly, grant KOS to a test character, then grant a
+short warranty, such as `10s`. The list displays PROTECTED, the live
+remaining time and the base KOS standing. When the time reaches zero,
+the row displays KOS and Warranty expired without a request to the server.
+Renew it before expiration to see the extra time added. If you remove
+its base standing while protected, the protection remains active. An
+expired warranty-only target displays UNKNOWN and Warranty expired.
+
+A second authorized reader receives changes in real time. Revoke the
+member's warranty editing grant to ensure they can no longer grant or
+revoke protection. Skynet does not take in-game payments; these controls
+test the warranty records only. The clock is estimated from the server's
+timestamp and local monotonic time.
 
 ## Asteroids
 

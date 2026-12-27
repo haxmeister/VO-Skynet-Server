@@ -64,7 +64,7 @@ sub _perform ($self, $client, $action, $message, @fields) {
         };
     }
     if ($action =~ /\Aalliance\.permission_(?:grant|revoke)\z/
-        && $params{permission} =~ /\Astanding_(?:read|write)\z/) {
+        && $params{permission} =~ /\A(?:standing_(?:read|write)|warranty_write)\z/) {
         my $server = $self->{server};
         weaken($server);
         my $id = $params{target_character_id};

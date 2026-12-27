@@ -180,7 +180,7 @@ $server->stop;
 
 # Inspect the temporary database and inject a storage failure to exercise rollback.
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 10, 'version 7 upgraded to 10');
+is($db->selectrow_array('PRAGMA user_version'), 11, 'version 7 upgraded to 11');
 is($db->selectrow_array('SELECT count(*) FROM asteroids WHERE sector=5 AND object_id=2'), 3,
     'private records retained alongside the public one');
 is_deeply($db->selectall_arrayref(q{

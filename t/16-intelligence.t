@@ -202,6 +202,6 @@ is(online($founder)->{1}{sector}, undef, 'presence locations are not persisted')
 ok(!call($member, 'presence.list')->{ok}, 'revoked presence permission survives restart');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 10, 'version 8 migrated to 10');
+is($db->selectrow_array('PRAGMA user_version'), 11, 'version 8 migrated to 11');
 $db->disconnect;
 done_testing;

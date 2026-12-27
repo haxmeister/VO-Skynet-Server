@@ -100,7 +100,8 @@ sub member_rows ($members) {
                 . (has_permission($_, 'sighting_report') ? ' (report sightings)' : '')
                 . (has_permission($_, 'sighting_receive') ? ' (receive sightings)' : '')
                 . (has_permission($_, 'standing_read') ? ' (read standings)' : '')
-                . (has_permission($_, 'standing_write') ? ' (edit standings)' : ''))
+                . (has_permission($_, 'standing_write') ? ' (edit standings)' : '')
+                . (has_permission($_, 'warranty_write') ? ' (edit warranties)' : ''))
     } @$members;
 }
 

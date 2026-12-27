@@ -211,6 +211,17 @@
                             <button id="standing-remove">Remove</button>
                         </div>
                     </div>
+                    <div id="warranty-editor" class="section">
+                        <div class="heading">Warranty protection</div>
+                        <div class="controls">
+                            <input id="warranty-name" type="text" placeholder="Character name" maxlength="256"/>
+                            <input id="warranty-duration" type="text" placeholder="24d, 2h, 30m, 60s"/>
+                        </div>
+                        <div class="controls">
+                            <button id="warranty-grant">Grant / extend</button>
+                            <button id="warranty-revoke">Revoke warranty</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

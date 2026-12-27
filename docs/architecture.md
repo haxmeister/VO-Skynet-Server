@@ -37,7 +37,7 @@ the worker confirms the outcome. Additional live permission state can be
 added when a feature needs it.
 The implemented named permissions are `invite`, `asteroid_read`,
 `asteroid_write`, `presence_read`, `sighting_report`,
-`sighting_receive`, `standing_read` and `standing_write`. Store grants in
+`sighting_receive`, `standing_read`, `standing_write` and `warranty_write`. Store grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
 implemented permissions and may grant or revoke supported permissions for another
@@ -173,6 +173,9 @@ the new asteroid writing grant once, without restoring revoked read grants.
 Version 9 seeds the three new intelligence grants for current members once,
 without restoring revoked asteroid grants. Version 10 adds a per-alliance
 standing revision and standing records, and grants standing reading once.
+Version 11 adds warranty expiration timestamps without changing the base
+standing, revision or previous permission grants. Warranty editing is not
+a default member grant.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
@@ -419,9 +422,36 @@ The worker returns a small bounded page of records and an alliance revision.
 Every committed edit increments that revision and selects the authorized
 readers in the same transaction. The main server sends the resulting event
 to those readers in the confirmed alliance, even if the editing session
-disconnects before the worker reply. When a member's standing grants or
+disconnects before the worker reply. When a member's standing or warranty grants or
 membership change, sessions that have used the standings API are notified
 to discard the cache. The client also clears standings when selecting a
 different identity or disconnecting. A revision gap or an invalidated
 snapshot causes a new list load. Thus the game can look up a target locally
 without a network request. No global or inter-alliance standing is implied.
+
+## Warranty protection
+
+An alliance may grant a character time during which the alliance agrees not
+to attack that character in the game. Skynet records protection, not the
+in-game payment. The character need not have a Skynet account.
+
+A standing record can have a base standing, a warranty expiry, or both.
+They are independent: permanent standing edits do not alter the warranty,
+and warranty edits do not alter the base standing or its note. A warranty
+overrides the base standing while the server's current Unix time is earlier
+than its stored expiration. At expiration the base standing becomes effective
+again, or unknown if none exists. Keep the expired timestamp for display and
+renewal; expire by comparing timestamps, not by writing SQLite or allocating
+a timer for every character.
+
+Only administrators and members with `warranty_write` can grant, extend
+or revoke a warranty. `standing_read` controls viewing the combined cache
+and receiving updates. The worker starts a new or expired warranty at the
+current server time; extend an active warranty from its existing expiry.
+A grant accepts positive whole seconds, up to 315,360,000 seconds per grant.
+Each successful edit increments the existing standing revision and uses
+the same permission-filtered change event. No separate cache or event
+stream is needed. The server sends its current Unix time with snapshots and
+changes; the client can use monotonic elapsed time to estimate remaining
+protection without further network traffic. Payment processing and automatic
+enforcement are outside the server's current scope.

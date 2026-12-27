@@ -299,8 +299,9 @@ members of the same alliance.
 | `presence_read` | View online game characters and locations in the character's alliance | Yes |
 | `sighting_report` | Report game sightings to the character's alliance | Yes |
 | `sighting_receive` | Receive game sightings from the character's alliance | Yes |
-| `standing_read` | Read and receive alliance character standings | Yes |
+| `standing_read` | Read and receive alliance character standings and warranties | Yes |
 | `standing_write` | Assign and remove alliance character standings | No |
+| `warranty_write` | Grant, extend and revoke alliance warranties | No |
 
 Administrators have all supported permissions without explicit grants. All
 members can use alliance chat. A grant belongs to the character's
@@ -334,7 +335,7 @@ No additional parameters.
 ```
 
 ```json
-{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write","presence_read","sighting_receive","sighting_report","standing_read"]}]}
+{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write","warranty_write"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write","warranty_write"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write","presence_read","sighting_receive","sighting_report","standing_read"]}]}
 ```
 
 ### alliance.create
@@ -979,22 +980,36 @@ for ASCII letters (like the current account database). Control characters
 and line separators are not allowed. Notes are optional, at most 512
 characters, and must also be plain single-line text.
 
-The standing values are `ally`, `neutral` and `kos`. Missing or removed
-records are **unknown**, not neutral. Each record contains `name`,
-`standing` and `note`. Standings and their revision survive a restart.
-Permissions to read and write are independent.
+The base standing values are `ally`, `neutral` and `kos`. Each record
+contains `name`, `standing` and `note`, plus an optional
+`warranty_expires_at` server Unix timestamp in whole seconds. A
+warranty-only record has `standing: null` and an empty note. A missing
+base standing is **unknown**, not neutral. The record itself is null only
+when neither field exists. Standings, warranties and their revision survive
+a restart. Reading, base standing editing and warranty editing permissions
+are independent.
+
+When `warranty_expires_at` is present and greater than the current server
+time, the effective standing is protected, regardless of the base standing.
+At or after expiration, the base standing applies (or unknown if absent).
+Retain the expired timestamp for display and future renewal. An expiry
+does not create a database write or a new revision or event. Snapshots and
+change events include `server_time` (server Unix seconds). The client can
+anchor that timestamp to its local monotonic clock and estimate the remaining
+time locally, subject to network delay. No request per target or per second
+is needed.
 
 ### standing.get
 
-Look up a single character by name. Requires `standing_read`. An unknown
-character returns a successful response with `record: null`.
+Look up a single character by name. Requires `standing_read`. A character
+with neither a standing nor a warranty returns success with `record: null`.
 
 ```json
 {"action":"standing.get","name":"Visiting Pilot"}
 ```
 
 ```json
-{"action":"standing.get_result","ok":1,"alliance_id":5,"revision":2,"record":{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}}
+{"action":"standing.get_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"record":{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}}
 ```
 
 ### standing.list
@@ -1008,7 +1023,7 @@ and a continuation name (`next_after`, or null on the final page).
 ```
 
 ```json
-{"action":"standing.list_result","ok":1,"alliance_id":5,"revision":2,"records":[{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}],"next_after":null}
+{"action":"standing.list_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"records":[{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}],"next_after":null}
 ```
 
 If `next_after` is not null, pass it as `after` with the returned revision
@@ -1025,7 +1040,8 @@ identity-scoped requests and wait for a reply before requesting another page.
 
 ### standing.set
 
-Assign or replace a standing. Requires `standing_write`. Omit the note for
+Assign or replace a base standing without changing its warranty. Requires
+`standing_write`. Omit the note for
 an empty note. Names with different ASCII letter case update the same record.
 Editors do not need reading permission, but they receive no private data
 unless they can read.
@@ -1043,8 +1059,10 @@ unchanged. A live event may arrive before the result.
 
 ### standing.remove
 
-Remove a standing, leaving the pilot unknown. Requires `standing_write`.
-Removing an absent record succeeds, also advancing the revision.
+Remove the base standing and its note without changing any warranty.
+Requires `standing_write`. If no warranty exists, the record is removed
+and the pilot is unknown. Removing an absent standing succeeds, also
+advancing the revision.
 
 ```json
 {"action":"standing.remove","name":"Visiting Pilot"}
@@ -1058,14 +1076,16 @@ Removing an absent record succeeds, also advancing the revision.
 
 The server sends this event after a committed edit to connected,
 authenticated characters in the same confirmed alliance that currently
-have `standing_read`. The `record` is null for a removal; use `name` as
-the case-insensitive cache key.
+have `standing_read`. Standing and warranty modifications use this same
+event. The `record` is null only when the record has neither a base standing
+nor a warranty. Use `name` as the case-insensitive cache key.
 
 ```json
-{"action":"standing.changed","alliance_id":5,"revision":3,"name":"Visiting Pilot","record":null}
+{"action":"standing.changed","alliance_id":5,"revision":3,"server_time":1760000010,"name":"Visiting Pilot","record":null}
 ```
 
-For a set, `record` contains the complete new record. The client may apply
+Otherwise, `record` contains the complete new record with any remaining base
+standing and warranty. The client may apply
 a change to a complete cache only when the revision is exactly one higher
 than its current revision. Ignore duplicate/older revisions. For a gap or
 a change during paging, drop the incomplete cache and request a fresh list.
@@ -1074,7 +1094,8 @@ Keep caches separate for each active connection and identity.
 ### standing.invalidated
 
 The server sends this data-free event to sessions that have used the
-standing API when their selected character's standing permissions or
+standing or warranty API when their selected character's standing or warranty
+permissions or
 membership change (including membership changes on another connection).
 An uncertain database write can also trigger invalidation for the alliance.
 Clients must clear all cached standing data and recheck membership and
@@ -1089,3 +1110,54 @@ The future game plugin should load the cache after login, and use a local
 case-insensitive lookup on target selection. If the list is not ready,
 do not present a cached standing as current. No per-target server call
 is needed once the complete cache is loaded.
+
+### warranty.grant
+
+Grant or extend protection for a named character in the selected character's
+alliance. Requires `warranty_write`; reading is not required. Use
+`duration_seconds`, a positive integer number of seconds up to 315360000
+(ten 365-day years) per grant. The server determines the timestamp, not the
+client. An active warranty is extended from its existing expiration; a
+new or expired warranty starts from the current server time. The base
+standing and note are unchanged. Skynet does not verify or collect in-game
+payments; an authorized editor grants protection after arranging payment.
+
+```json
+{"action":"warranty.grant","name":"Visiting Pilot","duration_seconds":86400}
+```
+
+```json
+{"action":"warranty.grant_result","ok":1,"alliance_id":5,"revision":4}
+```
+
+Authorized readers receive the complete record as a `standing.changed`
+event, which may arrive before the result:
+
+```json
+{"action":"standing.changed","alliance_id":5,"revision":4,"server_time":1760000020,"name":"Visiting Pilot","record":{"name":"Visiting Pilot","standing":null,"note":"","warranty_expires_at":1760086420}}
+```
+
+The example grants 24 hours of protection to a character whose base standing
+has been removed. An editor without `standing_read` receives the result
+but not the private record or expiration time.
+
+A grant adds time on every successful request. If a request times out or
+the connection drops before the result, check the current warranty (or ask
+an authorized reader to check) before retrying. A lost result does not
+prove that the worker failed to commit the grant.
+
+### warranty.revoke
+
+Remove the warranty timestamp, including an expired warranty. Requires
+`warranty_write`. The underlying standing and note are unchanged. If there
+is no base standing, the record disappears. Revoking an absent warranty
+succeeds and advances the revision. Readers receive the same
+`standing.changed` event as for other edits.
+
+```json
+{"action":"warranty.revoke","name":"Visiting Pilot"}
+```
+
+```json
+{"action":"warranty.revoke_result","ok":1,"alliance_id":5,"revision":5}
+```

@@ -1,76 +1,7 @@
 package Skynet::RPC::Standing;
 
 use v5.36;
-use parent 'Skynet::RPC::Handler';
-use Scalar::Util qw(weaken);
-use Skynet::Protocol;
-
-# Validate a game character name without requiring a linked Skynet account.
-sub _valid_name ($name) {
-    return defined($name) && !ref($name) && $name =~ /\S/ && length($name) <= 256
-        && $name !~ /[\p{Cc}\p{Zl}\p{Zp}]/;
-}
-
-# Use the selected identity for worker checks; never trust caller-supplied alliance or editor IDs.
-sub _perform ($self, $client, $action, $message) {
-    return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
-    my $server = $self->{server};
-    my $character = $client->character;
-    my $alliance = $server->alliance_id($client);
-    $client->data->{standing_watch} = 1 if $character;
-    return $self->_reply($client, $action, ok => 0, error => 'Confirmed alliance membership required')
-        unless $character && defined $alliance;
-    my %params = (player_id => $client->player->id, character_id => $character->id, alliance_id => $alliance);
-    if ($action eq 'standing.list') {
-        if (exists $message->{after} || exists $message->{revision}) {
-            return $self->_reply($client, $action, ok => 0, error => 'Invalid standing continuation')
-                unless _valid_name($message->{after}) && defined($message->{revision})
-                    && !ref($message->{revision}) && $message->{revision} =~ /\A[0-9]{1,15}\z/;
-            @params{qw(after revision)} = @$message{qw(after revision)};
-        }
-    }
-    else {
-        return $self->_reply($client, $action, ok => 0, error => 'Character name required (up to 256 characters)')
-            unless _valid_name($message->{name});
-        $params{name} = $message->{name};
-    }
-    if ($action eq 'standing.set') {
-        my $standing = $message->{standing};
-        my $note = exists($message->{note}) ? $message->{note} : '';
-        return $self->_reply($client, $action, ok => 0, error => 'Standing must be ally, neutral or kos')
-            unless defined($standing) && !ref($standing) && $standing =~ /\A(?:ally|neutral|kos)\z/;
-        return $self->_reply($client, $action, ok => 0, error => 'Note must be plain text up to 512 characters')
-            unless defined($note) && !ref($note) && length($note) <= 512 && $note !~ /[\p{Cc}\p{Zl}\p{Zp}]/;
-        @params{qw(standing note)} = ($standing, $note);
-    }
-    my $write = $action eq 'standing.set' || $action eq 'standing.remove';
-    my $settled;
-    if ($write) {
-        weaken($server);
-        $settled = sub ($reply, $confirmed) {
-            return unless $server;
-            unless ($confirmed) {
-                $server->broadcast({ action => 'standing.invalidated' }, alliance => $alliance);
-                return;
-            }
-            return unless $reply->{ok};
-            my %event = %{ $reply->{result} };
-            my $ids = delete $event{character_ids};
-            $server->broadcast({ action => 'standing.changed', %event },
-                alliance => $event{alliance_id}, character_ids => $ids);
-        };
-    }
-    $self->_request($client, $action, \%params, sub ($target, $result) {
-        # The worker checked the old identity; a membership change may now be in flight.
-        my $current = $self->{server}->alliance_id($target);
-        return { ok => 0, error => 'Alliance changed; retry' }
-            unless defined($current) && $current == $alliance;
-        return { alliance_id => $alliance, revision => $result->{revision} } if $write;
-        return { ok => 0, error => 'Standing response too large' }
-            if length(Skynet::Protocol::encode({ action => $action . '_result', ok => 1, %$result })) > Skynet::Protocol::MAX_FRAME;
-        return $result;
-    }, $settled);
-}
+use parent 'Skynet::RPC::StandingHandler';
 
 # Look up a target's standing.
 sub rpc_get ($self, $client, $message) { $self->_perform($client, 'standing.get', $message) }
@@ -81,7 +12,7 @@ sub rpc_list ($self, $client, $message) { $self->_perform($client, 'standing.lis
 # Assign or update a standing.
 sub rpc_set ($self, $client, $message) { $self->_perform($client, 'standing.set', $message) }
 
-# Remove a standing.
+# Remove a standing without canceling a warranty.
 sub rpc_remove ($self, $client, $message) { $self->_perform($client, 'standing.remove', $message) }
 
 1;

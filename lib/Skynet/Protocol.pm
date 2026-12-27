@@ -4,6 +4,8 @@ use v5.36;
 use JSON::PP;
 
 use constant MAX_FRAME => 65_536;
+# Maximum length of a single warranty grant (ten 365-day years).
+use constant MAX_WARRANTY_SECONDS => 315_360_000;
 
 # List the ore names accepted by the asteroid search protocol.
 sub ore_types () {
