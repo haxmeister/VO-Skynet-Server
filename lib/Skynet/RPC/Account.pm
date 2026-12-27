@@ -58,6 +58,7 @@ sub _set_identity ($self, $target, $result) {
     $state->{character} = $result->{character}
         ? Skynet::Character->new(%{ $result->{character} }) : undef;
     $state->{game_session} = defined($state->{character}) ? 1 : 0;
+    delete $state->{location};
     return {
         player => $target->player->as_hash,
         character => $target->character ? $target->character->as_hash : undef,
@@ -72,6 +73,7 @@ sub rpc_logout ($self, $client, $message) {
     $client->data->{player} = undef;
     $client->data->{character} = undef;
     delete $client->data->{game_session};
+    delete $client->data->{location};
     $self->_reply($client, $action, ok => 1);
 }
 
@@ -108,6 +110,7 @@ sub rpc_character_select ($self, $client, $message) {
         player_id => $client->player->id, character_id => 0 + $id,
     }, sub ($target, $result) {
         $target->data->{character} = Skynet::Character->new(%$result);
+        delete $target->data->{location};
         return { character => $target->character->as_hash };
     });
 }

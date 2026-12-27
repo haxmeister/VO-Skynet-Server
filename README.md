@@ -30,7 +30,8 @@ storage. Development accounts support registration, login, logout and
 automatic game character association, listing and desktop selection. Alliance
 creation, invitations, basic membership, delegation of invitation permission,
 live public and alliance chat, Flyboy import, and permission-aware asteroid
-searches, ore summaries and scan submission are now available.
+searches, ore summaries and scan submission are now available. Alliance
+intelligence includes online game presence, sector reports and live sightings.
 
 Run it from the repository root:
 
@@ -73,12 +74,14 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 7 Skynet databases are migrated to version 8
+database. Version 1 through 8 Skynet databases are migrated to version 9
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
 Versions 7 and 8 grant existing alliance members the new default asteroid
-reading and writing permissions, respectively, once.
+reading and writing permissions, respectively, once. Version 9 adds the
+new default presence and sighting grants. Presence and sightings themselves
+are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
 
@@ -100,7 +103,8 @@ password, not a VO password or a password used anywhere else. The
 transport is still plain TCP and character ownership is not verified.
 
 The desktop client supports account registration, login, character
-selection, alliance management and public and alliance chat. For the
+selection, alliance management, public and alliance chat, and alliance
+intelligence. For the
 wire format, permissions and examples, see the [client API reference](docs/api.md).
 
 To simulate a game login before the VO plugin is built, register a
@@ -123,6 +127,15 @@ account login RPC as the future VO plugin. You can also use
 Click **Refresh** in the logged-in desktop client, choose the character in
 the list, and click **Select**. See the
 [desktop client guide](tools/desktop-client/README.md) for more testing steps.
+
+## Alliance intelligence
+
+The **Intelligence** tab shows the selected character's alliance members
+who are connected through game sessions and their last reported sectors.
+The tab refreshes presence while open and receives live sightings.
+Administrators can manage presence reading, sighting reporting and
+sighting receiving separately. See the [intelligence API](docs/api.md#presence-and-sightings)
+and [desktop testing guide](tools/desktop-client/README.md#test-intelligence).
 
 ## Asteroid data
 

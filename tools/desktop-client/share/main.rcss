@@ -138,3 +138,8 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px;
     border: 1px #355268;
     padding: 10px;
 }
+
+#intel-panel, #intel-simulator { display: none; }
+#intel-alliance-label { color: #efac63; margin-right: 12px; }
+#intel-presence-list { max-height: 200px; }
+#intel-sighting-list { max-height: 240px; }

@@ -59,7 +59,7 @@ sub set_visible ($doc, $id, $visible, $display = 'block') {
 
 # Show one page at a time and highlight its tab.
 sub show_page ($doc, $page) {
-    for my $name (qw(server account alliance chat asteroids)) {
+    for my $name (qw(server account alliance chat asteroids intelligence)) {
         my $active = $name eq $page;
         set_visible($doc, "page-$name", $active);
         $doc->get_element_by_id("tab-$name")->set_attribute('class', $active ? 'tab active' : 'tab');
@@ -95,7 +95,10 @@ sub member_rows ($members) {
         $_->{name} . ($_->{role} eq 'administrator' ? ' - Administrator'
             : ' - Member' . (has_permission($_, 'invite') ? ' (can invite)' : '')
                 . (has_permission($_, 'asteroid_read') ? ' (read asteroids)' : '')
-                . (has_permission($_, 'asteroid_write') ? ' (submit scans)' : ''))
+                . (has_permission($_, 'asteroid_write') ? ' (submit scans)' : '')
+                . (has_permission($_, 'presence_read') ? ' (presence)' : '')
+                . (has_permission($_, 'sighting_report') ? ' (report sightings)' : '')
+                . (has_permission($_, 'sighting_receive') ? ' (receive sightings)' : ''))
     } @$members;
 }
 
@@ -125,6 +128,9 @@ sub visible_controls (%state) {
         'character-locked' => $locked,
         'asteroid-offline' => !$connected,
         'asteroid-panel' => $connected,
+        'intel-unavailable' => !$character,
+        'intel-panel' => $character,
+        'intel-simulator' => $locked && $state{simulate},
         'chat-unavailable' => !$character,
         'chat-panel' => $character,
         'chat-alliance' => $alliance,

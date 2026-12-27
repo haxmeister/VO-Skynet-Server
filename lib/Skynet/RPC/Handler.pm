@@ -29,6 +29,46 @@ sub _require_player ($self, $client, $action) {
     return 0;
 }
 
+# Require a selected game character, rather than a desktop session.
+sub _require_game ($self, $client, $action) {
+    return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
+    my $character = $client->character;
+    unless ($character && $client->data->{game_session}) {
+        $self->_reply($client, $action, ok => 0, error => 'Game login required');
+        return;
+    }
+    return $character;
+}
+
+# Check current alliance permission in the worker before returning or broadcasting private data.
+sub _alliance_request ($self, $client, $action, $permission, $receive, $success) {
+    return unless $self->_enabled($client, $action) && $self->_require_player($client, $action);
+    my $server = $self->{server};
+    my ($player, $character) = ($client->player, $client->character);
+    my $alliance = $server->alliance_id($client);
+    return $self->_reply($client, $action, ok => 0, error => 'Confirmed alliance membership required')
+        unless $character && defined $alliance;
+    return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')
+        if $client->data->{identity_pending};
+    my %params = (player_id => $player->id, character_id => $character->id,
+        alliance_id => $alliance, permission => $permission);
+    $params{receive_permission} = $receive if defined $receive;
+    my $target = $client;
+    weaken($target);
+    weaken($server);
+    $server->database->request('alliance.authorize', \%params, sub ($reply) {
+        return unless $server && $target && !$target->is_closed;
+        my $current = $server->alliance_id($target);
+        return $self->_reply($target, $action, ok => 0, error => 'Identity or alliance changed; retry')
+            unless $target->player && $target->player == $player
+                && $target->character && $target->character == $character
+                && !$target->data->{identity_pending} && defined($current) && $current == $alliance;
+        return $self->_reply($target, $action, ok => 0, error => $reply->{error}) unless $reply->{ok};
+        my $result = $success->($target, $reply->{result});
+        $self->_reply($target, $action, %$result) unless $target->is_closed;
+    });
+}
+
 # Submit an identity-scoped operation and discard replies invalidated by logout or disconnect.
 sub _request ($self, $client, $action, $params, $success, $settled = undef) {
     my $state = $client->data;

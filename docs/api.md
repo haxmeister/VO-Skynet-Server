@@ -9,6 +9,7 @@ server supports today, not a list of planned features.
 - [Accounts and characters](#accounts-and-characters)
 - [Alliances](#alliances)
 - [Chat](#chat)
+- [Presence and sightings](#presence-and-sightings)
 - [Asteroids](#asteroids)
 
 ## Connection and message format
@@ -60,7 +61,7 @@ database ping have their own response names, listed below.
 Example IDs and data values are illustrative.
 
 The server can also send events without a request, such as
-`chat.message`. RPCs use asynchronous database requests, so replies
+`chat.message` or `sighting.reported`. RPCs use asynchronous database requests, so replies
 are not guaranteed to arrive in request order. Route incoming messages
 by their `action` field. There is no client request ID or sequence
 number in the current protocol. If you must match a reply to its
@@ -75,8 +76,8 @@ identity reply.
 
 ### Development security
 
-The server currently uses plain TCP, not TLS. Account, alliance, chat
-and asteroid scan RPCs are enabled only when the server listens on
+The server currently uses plain TCP, not TLS. Account, alliance, chat,
+presence, sighting and asteroid scan RPCs are enabled only when the server listens on
 `127.0.0.1` or `::1`. The same restriction applies to reading alliance-private
 asteroid data. Public searches and system RPCs do not require login.
 
@@ -295,6 +296,9 @@ members of the same alliance.
 | `invite` | Invite other characters | No |
 | `asteroid_read` | Read the character's own alliance asteroid data | Yes |
 | `asteroid_write` | Submit scans that create or update the character's own alliance asteroid data | Yes |
+| `presence_read` | View online game characters and locations in the character's alliance | Yes |
+| `sighting_report` | Report game sightings to the character's alliance | Yes |
+| `sighting_receive` | Receive game sightings from the character's alliance | Yes |
 
 Administrators have all supported permissions without explicit grants. All
 members can use alliance chat. A grant belongs to the character's
@@ -328,7 +332,7 @@ No additional parameters.
 ```
 
 ```json
-{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write"]}]}
+{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write","presence_read","sighting_receive","sighting_report"]}]}
 ```
 
 ### alliance.create
@@ -539,6 +543,135 @@ alliance ID come from the server, not the sending client. The same
 character may receive the event on multiple active connections. The
 sending connection receives the event before its successful
 `chat.send_result`.
+
+## Presence and sightings
+
+These RPCs are for alliance intelligence. They are limited to local
+development, require a logged-in character, and use the server's
+trusted session and membership. The game plugin is not available yet.
+A game session is a login with `character_name`; it does not prove
+actual VO identity or location.
+
+An online character has at least one connected **game** session.
+Desktop sessions alone do not count as being online in game.
+Presence and sightings are live only; the server does not store them
+in SQLite or replay them after a reconnect.
+
+### presence.update
+
+Report the game session's own current sector. A game login is required.
+No alliance membership or named permission is needed to report one's
+own location; reading it is restricted below.
+
+Required `sector`: positive numeric sector ID (up to 2147483647),
+or null when there is no known sector. Send on entering or leaving a
+sector, not on every frame.
+
+```json
+{"action":"presence.update","sector":5597}
+```
+
+```json
+{"action":"presence.update_result","ok":1,"sector":5597}
+```
+
+A character can clear its current location:
+
+```json
+{"action":"presence.update","sector":null}
+```
+
+The server keeps this value on the requesting connection and records
+the update time. Do not supply a character or alliance ID. The location
+is cleared when the game session logs out or disconnects. A new game
+login starts with an unknown location.
+
+### presence.list
+
+Get the online game characters in the requesting character's own
+alliance. Requires `presence_read`. Available to both game and desktop
+connections with a confirmed selected character and alliance.
+No parameters.
+
+```json
+{"action":"presence.list"}
+```
+
+```json
+{"action":"presence.list_result","ok":1,"alliance_id":5,"characters":[{"id":10,"name":"My Pilot","sector":5597,"sector_name":"Odia M-14","system_id":22,"system_name":"Odia","updated_at":1760000000},{"id":11,"name":"Other Pilot","sector":null,"updated_at":null}]}
+```
+
+Each row describes a character that is currently connected in game.
+`id` is its Skynet character ID. `name` is the linked game name.
+`sector` and `updated_at` (server Unix time in seconds) may be null
+if there is no location or report yet. When the sector is known, the
+reply includes `sector_name`, `system_id`, and `system_name`.
+Unmapped locations have numeric labels. Characters are ordered by
+name, then ID.
+
+More than one game session for the same character produces a single
+row. The newest reported location wins; if that session closes,
+the other still-connected game session's location is used. A character
+stops appearing when its last game session ends. Separate characters
+on the same account are independent.
+
+Only the current alliance's online game characters appear, even if
+other alliances are online. Unaffiliated viewers, guests, and members
+without the reading permission receive an error, not a public roster.
+An empty alliance snapshot is a successful empty `characters` array.
+The API returns the current snapshot in one reply (no pagination);
+if it exceeds the protocol frame limit, the server returns an error.
+Request a fresh snapshot when needed rather than on every frame.
+
+### sighting.report
+
+Report seeing another game character in the current sector. Requires
+a game session, a confirmed alliance, and `sighting_report`.
+Report the current sector with `presence.update` first.
+
+| Required field | Meaning |
+| --- | --- |
+| `name` | Observed game character name; 1-256 characters, nonblank, without control or line-separator characters |
+| `sector` | Numeric sector ID matching the game session's last reported sector |
+
+```json
+{"action":"sighting.report","name":"Visiting Pilot","sector":5597}
+```
+
+```json
+{"action":"sighting.report_result","ok":1}
+```
+
+The server broadcasts a `sighting.reported` event only to active
+connections selecting characters in the reporter's own alliance with
+`sighting_receive`. Reporting and receiving grants are independent.
+A reporter with the receiving permission receives its own event too,
+before the success reply. A success means the report was accepted,
+not that another client received it.
+
+The worker checks the sending and receiving permissions on each report.
+Membership changes and identity changes can invalidate an outstanding
+request. If an identity operation is pending, wait for it to finish
+before requesting presence or reporting a sighting. A sighting is a report from a client, not verified knowledge
+about the observed character. No Skynet account for that character is
+required. Reports are not stored and do not change presence locations.
+
+### sighting.reported
+
+This is a server-pushed event, not an RPC to call. Listen for it on a
+logged-in game or desktop connection whose selected character is
+permitted to receive sightings.
+
+```json
+{"action":"sighting.reported","alliance_id":5,"name":"Visiting Pilot","sector":5597,"sector_name":"Odia M-14","observer":{"id":10,"name":"My Pilot"},"reported_at":1760000000}
+```
+
+`name` is the observed character's name, `observer` identifies the
+reporting Skynet character, and `reported_at` is the server's Unix
+time in seconds when it received the report. The server determines
+the alliance, observer and sector label. This event may arrive while
+a client is waiting for an RPC reply. There is no replay or historical
+sighting query yet.
 
 ## Asteroids
 

@@ -6,6 +6,7 @@ use lib "$FindBin::Bin/lib", "$FindBin::Bin/../../lib";
 
 use Getopt::Long qw(GetOptions);
 use Encode qw(decode);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Linux::Event 0.122;
 use Linux::Event::Loop;
 use RmlUi 0.06;
@@ -15,6 +16,7 @@ use Skynet::Sector;
 use Skynet::Desktop::Connection;
 use Skynet::Desktop::Chat;
 use Skynet::Desktop::Asteroids;
+use Skynet::Desktop::Intelligence;
 use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission bind_chat_send);
 
 my $host = '127.0.0.1';
@@ -51,6 +53,9 @@ my ($chat_dirty, $clear_chat_input) = (1, 0);
 my ($chat_pending, $chat_sent);
 my $asteroids = Skynet::Desktop::Asteroids->new;
 my $asteroid_dirty = 1;
+my $intel = Skynet::Desktop::Intelligence->new;
+my ($intel_dirty, $refresh_presence, $next_intel_refresh) = (1, 0, 0);
+my $sim_sector;
 
 # Record a bounded set of protocol messages for the inspector.
 sub log_message ($text) {
@@ -83,6 +88,8 @@ sub clear_chat () {
 sub clear_membership () {
     $asteroids->clear_private;
     $asteroid_dirty = 1;
+    $intel->set_access(undef, 0, 0);
+    ($intel_dirty, $refresh_presence, $next_intel_refresh) = (1, 0, 0);
     $alliance = undef;
     @members = @invitations = @targets = ();
     ($membership_known, $invitations_known, $lookup_known) = (0, 0, 0);
@@ -94,6 +101,7 @@ sub clear_membership () {
 sub clear_identity () {
     ($player, $character) = (undef, undef);
     $game_session = 0;
+    $sim_sector = undef;
     @characters = ();
     $characters_known = 0;
     $choices_dirty{character} = 1;
@@ -122,6 +130,10 @@ sub apply_membership ($message) {
         $asteroids->clear_private;
         $asteroid_dirty = 1;
     }
+    $intel->set_access($alliance ? $alliance->{id} : undef,
+        has_permission($alliance, 'presence_read'), has_permission($alliance, 'sighting_receive'));
+    $intel_dirty = 1;
+    $refresh_presence = 1 if $page eq 'intelligence' && $alliance;
     @members = @{ $message->{members} // [] };
     $membership_known = 1;
     $choices_dirty{member} = 1;
@@ -131,6 +143,17 @@ sub apply_membership ($message) {
 # Update the displayed identity and named choices from successful RPC replies.
 sub receive_message ($message, $bytes) {
     my $action = $message->{action} // '';
+    if ($action eq 'sighting.reported') {
+        log_message('IN  {"action":"sighting.reported","details":"[alliance data]"}');
+        $intel_dirty = 1 if $character && $intel->record($message);
+        return;
+    }
+    if ($action eq 'presence.list_result') {
+        my $ok = $message->{ok} ? 1 : 0;
+        log_message('IN  ' . decode('UTF-8', Skynet::Protocol::encode({ action => $action, ok => $ok })));
+        $intel_dirty = 1 if $intel->finish($message);
+        return;
+    }
     if ($action eq 'chat.message') {
         # Show actual chat only in its channel, not in the general diagnostic history.
         my %display = (%$message, text => '[chat text]');
@@ -168,6 +191,10 @@ sub receive_message ($message, $bytes) {
         ($pending, $pending_quiet) = (undef, 0);
     }
     if (exists($message->{ok}) && !$message->{ok}) {
+        if ($action eq 'alliance.status_result' && $page eq 'intelligence') {
+            $intel->set_access(undef, 0, 0);
+            $intel_dirty = 1;
+        }
         set_feedback($message->{error} // 'Request failed', 1);
         return;
     }
@@ -190,6 +217,8 @@ sub receive_message ($message, $bytes) {
         'alliance.permission_revoke_result' => 'Permission revoked.',
         'alliance.invitations_result' => 'Invitations refreshed.',
         'alliance.find_character_result' => 'Search complete.',
+        'presence.update_result' => 'Simulated location updated.',
+        'sighting.report_result' => 'Sighting reported.',
     );
 
     if ($action eq 'account.login_result' || $action eq 'account.register_result') {
@@ -227,6 +256,10 @@ sub receive_message ($message, $bytes) {
     }
     elsif ($action eq 'alliance.decline_result') {
         $refresh_invitations = 1;
+    }
+    elsif ($action eq 'presence.update_result') {
+        $sim_sector = $message->{sector};
+        $intel_dirty = 1;
     }
     elsif ($action eq 'account.logout_result') {
         clear_identity();
@@ -272,6 +305,8 @@ sub connect_server () {
                 clear_identity();
                 $asteroids->clear;
                 $asteroid_dirty = 1;
+                $intel->clear;
+                $intel_dirty = 1;
                 set_status('Disconnected');
                 set_feedback('Disconnected.') unless $feedback_error;
             },
@@ -293,6 +328,8 @@ sub disconnect_server () {
     clear_identity();
     $asteroids->clear;
     $asteroid_dirty = 1;
+    $intel->clear;
+    $intel_dirty = 1;
     set_status('Disconnected');
 }
 
@@ -353,6 +390,13 @@ sub refresh_data () {
     elsif ($refresh_invitations) {
         $refresh_invitations = 0;
         $action = 'alliance.invitations';
+    }
+    elsif ($refresh_presence) {
+        $refresh_presence = 0;
+        if ($page eq 'intelligence' && $intel->begin) {
+            $intel->finish({ ok => 0, error => 'Not connected' }) unless send_rpc('presence.list');
+            $intel_dirty = 1;
+        }
     }
     if ($action) {
         my ($text, $error) = ($feedback, $feedback_error);
@@ -433,6 +477,8 @@ sub render_state ($doc) {
             : @invitations ? scalar(@invitations) . ' pending' : 'No pending invitations.',
         'lookup-summary' => !$lookup_known ? 'Search for a linked character by exact name.'
             : @targets ? scalar(@targets) . ' matching character(s)' : 'No matching characters.',
+        'intel-alliance-label' => $alliance ? $alliance->{name} : $membership,
+        'intel-current-sector' => defined($sim_sector) ? 'Simulated sector: ' . Skynet::Sector::label($sim_sector) : 'Sector unknown',
         'chat-channel-label' => $chat_channel eq 'alliance' && $alliance
             ? 'Alliance chat — ' . $alliance->{name} : 'Public chat',
         feedback => $feedback,
@@ -448,7 +494,7 @@ my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     replace_text($doc->get_element_by_id('address'), "$host:$port");
-    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids connect disconnect ping database-ping counter-read counter-increment
+    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids tab-intelligence intel-refresh intel-update intel-clear-sector intel-report connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
                      alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-ore-summary asteroid-previous asteroid-next)) {
@@ -466,7 +512,10 @@ my $ok = eval {
     replace_choices($doc, 'permission-choice', 'Choose permission',
         [{ id => 'invite', name => 'Invite members' },
          { id => 'asteroid_read', name => 'Read asteroid data' },
-         { id => 'asteroid_write', name => 'Submit asteroid scans' }], 'invite');
+         { id => 'asteroid_write', name => 'Submit asteroid scans' },
+         { id => 'presence_read', name => 'View online characters' },
+         { id => 'sighting_receive', name => 'Receive sightings' },
+         { id => 'sighting_report', name => 'Report sightings' }], 'invite');
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -506,13 +555,14 @@ my $ok = eval {
         if (defined $requested) {
             my $action = $requested;
             undef $requested;
-            if ($action =~ /\Atab-(server|account|alliance|chat|asteroids)\z/) {
+            if ($action =~ /\Atab-(server|account|alliance|chat|asteroids|intelligence)\z/) {
                 my $next = $1;
                 if ($next ne $page) {
                     $page = $next;
                     show_page($doc, $page);
                     $page_changed = 1;
                     $refresh_alliance = 1 if ($page eq 'alliance' || $page eq 'chat') && $character;
+                    $next_intel_refresh = 0 if $page eq 'intelligence';
                 }
             }
             connect_server() if $action eq 'connect';
@@ -587,6 +637,27 @@ my $ok = eval {
                     $chat_input->focus;
                 }
             }
+            $next_intel_refresh = 0 if $action eq 'intel-refresh';
+            if ($simulate_game && $game_session && $action eq 'intel-update') {
+                my $value = $doc->get_element_by_id('intel-sector')->get_attribute('value') // '';
+                my $sector = Skynet::Sector::id($value);
+                defined($sector) ? send_rpc('presence.update', sector => $sector)
+                    : set_feedback('Enter a valid game sector', 1);
+            }
+            send_rpc('presence.update', sector => undef)
+                if $simulate_game && $game_session && $action eq 'intel-clear-sector';
+            if ($simulate_game && $game_session && $action eq 'intel-report') {
+                my $name = $doc->get_element_by_id('intel-observed')->get_attribute('value') // '';
+                if (!defined $sim_sector) {
+                    set_feedback('Enter a simulated sector first', 1);
+                }
+                elsif ($name !~ /\S/) {
+                    set_feedback('Enter an observed character name', 1);
+                }
+                else {
+                    send_rpc('sighting.report', name => $name, sector => $sim_sector);
+                }
+            }
             if ($action eq 'asteroid-search' || $action eq 'asteroid-ore-summary') {
                 my %query;
                 my @fields = ('sector');
@@ -620,6 +691,12 @@ my $ok = eval {
 
         # Keep network callbacks and SDL work on the same main thread.
         $loop->run_once(20);
+        # Refresh alliance grants and the presence snapshot only while this tab is open.
+        if ($page eq 'intelligence' && $character && $status eq 'Connected'
+            && clock_gettime(CLOCK_MONOTONIC) >= $next_intel_refresh) {
+            $next_intel_refresh = clock_gettime(CLOCK_MONOTONIC) + 5;
+            $refresh_alliance = 1;
+        }
         refresh_data();
         if ($clear_chat_input) {
             # Remove rendered text as well as the stored history when changing identity.
@@ -635,6 +712,15 @@ my $ok = eval {
             $dirty = 0;
         }
 
+        if ($intel_dirty) {
+            replace_text($doc->get_element_by_id('intel-presence-summary'), $intel->presence_summary);
+            replace_log($doc->get_element_by_id('intel-presence-list'), $intel->presence_rows);
+            replace_text($doc->get_element_by_id('intel-sighting-summary'), $intel->sighting_summary);
+            replace_log($doc->get_element_by_id('intel-sighting-list'), $intel->sighting_rows);
+            replace_text($doc->get_element_by_id('intel-current-sector'),
+                defined($sim_sector) ? 'Simulated sector: ' . Skynet::Sector::label($sim_sector) : 'Sector unknown');
+            $intel_dirty = 0;
+        }
         if ($asteroid_dirty) {
             replace_text($doc->get_element_by_id('asteroid-summary'), $asteroids->summary);
             my $results = $doc->get_element_by_id('asteroid-results');

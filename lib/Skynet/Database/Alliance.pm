@@ -3,8 +3,8 @@ package Skynet::Database::Alliance;
 use v5.36;
 
 # Only named permissions implemented by the server may be granted.
-my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write);
-my @PERMISSIONS = (@DEFAULT_PERMISSIONS, 'invite');
+my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write presence_read sighting_receive sighting_report);
+my @PERMISSIONS = sort(@DEFAULT_PERMISSIONS, 'invite');
 my %PERMISSION = map { $_ => 1 } @PERMISSIONS;
 
 # Keep SQLite alliance queries and membership checks in the worker.
@@ -110,6 +110,30 @@ sub membership ($self, $params, $permission) {
 sub authorized_alliance ($self, $params, $permission) {
     my $membership = $self->membership($params, $permission);
     return $membership && $membership->{allowed} ? $membership->{alliance_id} : undef;
+}
+
+# Authorize an alliance request and optionally select recipients with a named permission.
+sub authorize ($self, $params) {
+    my $member = $self->_member($params);
+    return $self->_error('Confirmed alliance membership required')
+        unless $member && defined($member->{alliance_id}) && defined($params->{alliance_id})
+            && $member->{alliance_id} == $params->{alliance_id};
+    return $self->_error('Alliance permission required: ' . $params->{permission})
+        unless $self->_allowed($member, $params->{permission});
+    my %result = (alliance_id => $member->{alliance_id});
+    if (exists $params->{receive_permission}) {
+        my $permission = $params->{receive_permission};
+        return $self->_error('Unknown alliance permission')
+            unless defined($permission) && $PERMISSION{$permission};
+        $result{character_ids} = $self->{dbh}->selectcol_arrayref(q{
+            SELECT c.id FROM characters c
+            WHERE c.alliance_id = ? AND (c.id = ? OR EXISTS (
+                SELECT 1 FROM alliance_permissions p
+                WHERE p.alliance_id = c.alliance_id AND p.character_id = c.id AND p.permission = ?
+            ))
+        }, undef, $member->{alliance_id}, $member->{admin_character_id}, $permission);
+    }
+    return $self->_ok(%result);
 }
 
 # Delete membership-specific grants when a character leaves or is removed.

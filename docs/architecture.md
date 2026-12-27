@@ -20,7 +20,7 @@ An **alliance** is a Skynet group. It is independent of an in-game guild.
 
 Anyone can use Skynet. A character can create an alliance and becomes its administrator. Each character may belong to one alliance at a time, or none. Characters owned by the same player may belong to different alliances. Alliance membership and permissions belong to the character, not the player's account. An administrator can manage members, roles, and permissions, and can delegate those powers to others. Invitations require acceptance by the invited user. Guild affiliation in the game does not grant permissions in Skynet.
 
-Regular alliance members can submit asteroid scans, search their alliance's asteroid data, use alliance chat, and report and receive sightings by default. Alliance administrators can change these permissions.
+Regular alliance members can submit asteroid scans, search their alliance's asteroid data, use alliance chat, view alliance presence, and report and receive sightings by default. Alliance administrators can change these permissions.
 
 Keep invitation, removal, role assignment, and role management permissions separate. Prevent users from granting themselves unauthorized powers. Server administration is separate from alliance administration.
 
@@ -35,8 +35,9 @@ authorization across connections. The main process now keeps confirmed membershi
 Membership changes pause private delivery to the affected character until
 the worker confirms the outcome. Additional live permission state can be
 added when a feature needs it.
-The implemented named permissions are `invite`, `asteroid_read` and
-`asteroid_write`. Store grants in
+The implemented named permissions are `invite`, `asteroid_read`,
+`asteroid_write`, `presence_read`, `sighting_report` and
+`sighting_receive`. Store grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
 implemented permissions and may grant or revoke supported permissions for another
@@ -169,7 +170,8 @@ unifies public and alliance-owned asteroid records, migrating any version
 5 historical data into ordinary public records. Version 7 seeds the new
 default asteroid reading grant for current members once. Version 8 seeds
 the new asteroid writing grant once, without restoring revoked read grants.
-Password hashing and
+Version 9 seeds the three new intelligence grants for current members once,
+without restoring revoked asteroid grants. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 
@@ -194,10 +196,12 @@ lib/
         RPC.pm
         RPC/
             Handler.pm
+            System.pm
             Account.pm
             Alliance.pm
             Chat.pm
             Asteroid.pm
+            Presence.pm
             Sighting.pm
             Admin.pm
         Database.pm
@@ -211,6 +215,7 @@ tools/
     desktop-client/
 docs/
     architecture.md
+    api.md
 Makefile.PL
 README.md
 LICENSE
@@ -221,17 +226,17 @@ LICENSE
 | Skynet::Server | Event loop, listener, active connection registry, and message delivery. |
 | Skynet::Connection | A thin subclass of Linux::Event::IO::Sock::Stream. Handles transport, connection settings, state, and lifecycle. |
 | Skynet::Player | Authenticated Skynet account identity and account-level permissions. |
-| Skynet::Character | In-game character identity, alliance membership, alliance permissions, and in-game state. |
+| Skynet::Character | Character identity and confirmed alliance membership. Live location belongs to its connection. |
 | Skynet::Protocol | Shared JSON encoding, decoding, and basic message validation. No socket, player, or database logic. |
 | Skynet::Sector | Convert numeric game sector IDs to map locations and back, using the original universe mapping. |
 | Skynet::RPC | Routes requests to the proper RPC category and method. |
 | Skynet::RPC::* | Application operations grouped by subject. |
-| Skynet::RPC::Handler | Shared identity-scoped request callbacks; no remotely callable RPC methods. |
+| Skynet::RPC::Handler | Shared identity-scoped request callbacks and alliance authorization; no remotely callable RPC methods. |
 | Skynet::Database | Main-process database request API, pending callbacks, IPC, and worker lifecycle. No SQL. |
 | Skynet::Database::Worker | SQLite connection, schema setup, and operation dispatch, in the database process. |
 | Skynet::Database::Account | Account and character SQL and password verification, in the database process. |
 | Skynet::Database::Alliance | Alliance membership, invitations and authorization checks in the database process. |
-| Skynet::Database::Asteroid | Offline historical data import, permission-aware asteroid searches and ore summaries in the database process. |
+| Skynet::Database::Asteroid | Offline historical data import, permission-aware searches, summaries and scan submission in the database process. |
 
 Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
 
@@ -291,21 +296,49 @@ that all existing RPCs are documented and their example JSON is valid.
 
 ## Message delivery
 
-The server owns recipient selection. RPC methods do not iterate through connections themselves. Provide a permission-aware broadcast API:
+The server owns recipient selection. RPC methods do not iterate through
+connections themselves. With no filters, `broadcast` sends only to
+authenticated connections. All supplied filters must match. It accepts
+`require_character`, `player_id`, `character_id`, `alliance`, and a
+trusted `character_ids` array. An empty array sends to nobody. An
+alliance filter matches only confirmed memberships that are not changing.
+Reject undefined IDs and unknown filters instead of sending to the wrong
+audience.
+
+Public chat requires a selected character. Alliance chat requires confirmed
+membership; all members may send and receive it for now. The main process
+delivers chat without consulting the worker for each message. It does not
+store chat history.
+
+For alliance intelligence, the shared RPC helper checks permissions in the
+worker using the trusted character and alliance, then checks that the
+connection's identity and confirmed membership still match. The worker
+can return an array of characters with a particular receiving grant.
+Use that authorized list with the existing broadcast API:
 
 ```perl
 $server->broadcast(
     $message,
-    alliance   => $character->alliance_id,
-    permission => 'sighting.receive',
+    alliance      => $authorized->{alliance_id},
+    character_ids => $authorized->{character_ids},
 );
 ```
 
-With no filters, broadcast only to authenticated connections. All supplied filters must match. The initial `broadcast` method accepts `require_character`, `player_id`, `character_id`, and `alliance`. An alliance filter matches only confirmed memberships that are not changing. Reject undefined IDs and unknown filters rather than sending to the wrong audience. The `permission` filter in the example is planned for future features with separate receive permissions.
+This keeps permission checks in one place without caching grants or storing
+sighting events in SQLite. Presence snapshots require `presence_read`.
+Sightings require `sighting_report` to send and `sighting_receive` to
+receive. The worker resolves both grants on each report. The main process
+also rechecks recipient alliance membership at delivery time.
 
-Public chat requires a selected character. Alliance chat requires confirmed membership; all members may send and receive it for now. The main process delivers live messages without consulting the worker for each message. It does not store chat history.
-
-Sending/reporting and receiving can have separate permissions, such as `chat.send`, `chat.receive`, `sighting.report`, and `sighting.receive`. Apply authorization to direct RPC queries as well as broadcasts. The exact permission names and full role definitions can be refined during implementation.
+Presence locations are stored on the owning game connection. Desktop
+connections do not count as game presence. The server builds alliance
+presence snapshots from active game connections, deduplicating by
+character and preferring the most recent report. Closing the connection
+or logging out removes its location. Sightings use the reporting session's
+last recorded sector and only contain the observed character's name,
+reporting character, location and server timestamp. They are live events,
+not persisted history. Simulated game sessions can exercise these APIs
+in local development; the actual VO plugin still needs implementation.
 
 RPC category objects may use a weak reference to their owning server. Keep the messaging code in the server rather than adding a separate message bus.
 

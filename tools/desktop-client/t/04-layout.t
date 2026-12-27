@@ -56,6 +56,11 @@ ok($v->{'chat-panel'} && !$v->{'chat-alliance'}, 'unallied character can only us
 $v = visibility(%identity, membership_known => 1, alliance => { role => 'member' }, removable_count => 2, target_count => 1);
 ok($v->{'alliance-member-panel'} && $v->{'alliance-leave'}, 'ordinary member sees roster and leave');
 ok($v->{'chat-panel'} && $v->{'chat-alliance'}, 'ordinary member sees both chat channels');
+ok($v->{'intel-panel'} && !$v->{'intel-simulator'}, 'desktop member can view intelligence but not simulate sightings');
+ok(visibility(%identity, simulate => 1, game_session => 1)->{'intel-simulator'},
+    'explicit game simulator exposes test controls');
+ok(!visibility(%identity, simulate => 1, game_session => 0)->{'intel-simulator'},
+    'desktop login in simulator does not expose reporting controls');
 ok(!$v->{'alliance-join-panel'} && !$v->{'alliance-invite-panel'}, 'ordinary member sees no admin actions');
 ok(!$v->{'member-management'} && !$v->{'invite-actions'}, 'member without grants cannot invite or remove');
 
@@ -100,9 +105,9 @@ ok(!$v->{'alliance-leave'} && !$v->{'alliance-join-panel'}, 'administrator canno
     sub set_inner_rml ($self, $markup) { $self->{markup} = $markup }
 }
 my $doc = Local::Document->new;
-for my $page (qw(server account alliance chat asteroids server)) {
+for my $page (qw(server account alliance chat asteroids intelligence server)) {
     show_page($doc, $page);
-    for my $name (qw(server account alliance chat asteroids)) {
+    for my $name (qw(server account alliance chat asteroids intelligence)) {
         is($doc->{"page-$name"}{style}{display}, $name eq $page ? 'block' : 'none', "$page: $name visibility");
         is($doc->{"tab-$name"}{attrs}{class}, $name eq $page ? 'tab active' : 'tab', "$page: $name highlight");
     }
@@ -134,7 +139,7 @@ open my $rml, '<', "$FindBin::Bin/../share/main.rml" or die $!;
 my $markup_file = do { local $/; <$rml> };
 my %ids;
 $ids{$1}++ while $markup_file =~ /\bid="([^"]+)"/g;
-for my $id (sort keys %$v, qw(permission-choice permission-choice-container permission-grant permission-revoke chat-public chat-refresh chat-send chat-text chat-log chat-composer chat-channel-label asteroid-sector asteroid-ore asteroid-ore-container asteroid-group-by asteroid-group-by-container asteroid-scope asteroid-scope-container asteroid-ore-summary asteroid-minimum asteroid-search asteroid-summary asteroid-results asteroid-previous asteroid-next), map { ("tab-$_", "page-$_") } qw(server account alliance chat asteroids)) {
+for my $id (sort keys %$v, qw(permission-choice permission-choice-container permission-grant permission-revoke chat-public chat-refresh chat-send chat-text chat-log chat-composer chat-channel-label asteroid-sector asteroid-ore asteroid-ore-container asteroid-group-by asteroid-group-by-container asteroid-scope asteroid-scope-container asteroid-ore-summary asteroid-minimum asteroid-search asteroid-summary asteroid-results asteroid-previous asteroid-next intel-alliance-label intel-refresh intel-current-sector intel-sector intel-update intel-clear-sector intel-observed intel-report intel-presence-summary intel-presence-list intel-sighting-summary intel-sighting-list), map { ("tab-$_", "page-$_") } qw(server account alliance chat asteroids intelligence)) {
     is($ids{$id}, 1, "$id is present once in the document");
 }
 ok(index($markup_file, 'id="chat-log"') < index($markup_file, 'id="chat-composer"'),

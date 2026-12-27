@@ -112,8 +112,8 @@ invitations remain valid after revocation.
 
 The same controls grant or revoke asteroid reading and scan submission
 permissions for alliance data. Regular members have both by default.
-These controls manage permission only; this client cannot submit scans. Administrator transfer/disband is not
-implemented yet.
+These controls manage permission only; this client cannot submit scans.
+Administrator transfer/disband is not implemented yet.
 
 ## Test chat
 
@@ -144,6 +144,40 @@ The network and layout tests do not require RmlUi or a display. The native RmlUi
 ```sh
 prove -lvr tools/desktop-client/t
 ```
+
+## Test intelligence
+
+Open **Intelligence** after selecting a character in an alliance.
+The online roster shows only connected game sessions in that alliance
+and their last recorded sectors. The page refreshes membership and
+presence about every five seconds while open. The **Refresh** button
+requests a new snapshot. Sightings appear live, newest first, and are
+kept only in this client's current session (up to 100 reports).
+
+An administrator can grant or revoke **View online characters**,
+**Report sightings**, and **Receive sightings** independently in the
+Alliance tab. Regular members have these grants by default.
+
+For local testing, use a disposable database or a test alliance:
+
+1. Start a second client with
+   `perl tools/desktop-client/skynet-client --simulate-game`.
+2. Log in using a linked character in the same alliance. In
+   **Intelligence**, enter a sector such as Odia M-14 and click
+   **Enter sector**. The desktop roster shows that game's character at
+   the named location on the next refresh.
+3. Enter a test character name in **Observed character** and click
+   **Report sighting**. Authorized alliance clients receive the event.
+4. Revoke the simulator's reporting or another member's receiving
+   permission and try again. The server enforces the grant even before
+   the recipient refreshes.
+5. Log out of the simulator. Its game presence disappears on the next
+   refresh, unless the same character has another active game session.
+
+Ordinary desktop sessions cannot submit locations or sightings. The
+simulation controls appear only with an explicit game login in
+`--simulate-game` mode. Reports are test events, not verified VO sightings;
+the server does not save them.
 
 ## Asteroids
 

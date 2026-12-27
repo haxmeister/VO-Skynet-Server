@@ -20,6 +20,9 @@ use Skynet::RPC::Account;
 use Skynet::RPC::Alliance;
 use Skynet::RPC::Chat;
 use Skynet::RPC::Asteroid;
+use Skynet::RPC::Presence;
+use Skynet::RPC::Sighting;
+use Skynet::Sector;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -43,6 +46,7 @@ sub new ($class, %option) {
         connections => {},
         membership_pending => {},
         next_id     => 0,
+        location_sequence => 0,
         worker       => $worker,
         database_path => $database_path,
         database     => undef,
@@ -53,6 +57,8 @@ sub new ($class, %option) {
         alliance => Skynet::RPC::Alliance->new(server => $self),
         chat => Skynet::RPC::Chat->new(server => $self),
         asteroid => Skynet::RPC::Asteroid->new(server => $self),
+        presence => Skynet::RPC::Presence->new(server => $self),
+        sighting => Skynet::RPC::Sighting->new(server => $self),
     );
     return $self;
 }
@@ -120,6 +126,39 @@ sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance = undef)
     delete $self->{membership_pending}{$id};
 }
 
+# Keep the last reported in-game sector on its owning connection, not in SQLite.
+sub record_location ($self, $client, $sector) {
+    $client->data->{location} = {
+        sector => $sector, updated_at => time, sequence => ++$self->{location_sequence},
+    };
+}
+
+# Read online game characters in one confirmed alliance, collapsing duplicate sessions.
+sub alliance_presence ($self, $alliance) {
+    my %seen;
+    for my $client (values %{ $self->{connections} }) {
+        next if $client->is_closed || !$client->authenticated || !$client->data->{game_session};
+        my $character = $client->character or next;
+        my $id = $self->alliance_id($client);
+        next unless defined($id) && $id == $alliance;
+        my $location = $client->data->{location} // {};
+        my $sequence = $location->{sequence} // 0;
+        my $old = $seen{$character->id};
+        next if $old && $old->{sequence} >= $sequence;
+        my $sector = $location->{sector};
+        my $system = defined($sector) ? int(($sector - 1) / Skynet::Sector::SECTORS_PER_SYSTEM()) + 1 : undef;
+        $seen{$character->id} = {
+            id => $character->id, name => $character->name,
+            sector => $sector, updated_at => $location->{updated_at}, sequence => $sequence,
+            (defined($sector) ? (sector_name => Skynet::Sector::label($sector),
+                system_id => $system, system_name => Skynet::Sector::system_name($system) // "System $system") : ()),
+        };
+    }
+    my @rows = sort { lc($a->{name}) cmp lc($b->{name}) || $a->{id} <=> $b->{id} } values %seen;
+    delete $_->{sequence} for @rows;
+    return \@rows;
+}
+
 # Send one message to authenticated connections matching every supplied filter.
 # Only confirmed membership may satisfy an alliance filter.
 sub broadcast ($self, $message, %filter) {
@@ -128,6 +167,16 @@ sub broadcast ($self, $message, %filter) {
         my $id = $filter{$name};
         croak "Broadcast filter $name requires an ID"
             unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+    }
+    my $restricted = exists $filter{character_ids};
+    my %recipients;
+    if ($restricted) {
+        my $ids = delete $filter{character_ids};
+        croak 'Broadcast character_ids requires an array of IDs' unless ref($ids) eq 'ARRAY';
+        for my $id (@$ids) {
+            croak 'Invalid broadcast recipient ID' unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]*\z/;
+            $recipients{$id} = 1;
+        }
     }
     my $require_character = delete $filter{require_character};
     my $player_id = delete $filter{player_id};
@@ -141,7 +190,8 @@ sub broadcast ($self, $message, %filter) {
         next if $client->is_closed || !$client->authenticated;
         next if defined($player_id) && $client->player->id != $player_id;
         my $character = $client->character;
-        next if ($require_character || defined($character_id) || $alliance_filter) && !$character;
+        next if ($require_character || defined($character_id) || $alliance_filter || $restricted) && !$character;
+        next if $restricted && !$recipients{$character->id};
         next if defined($character_id) && $character->id != $character_id;
         if ($alliance_filter) {
             my $current = $self->alliance_id($client);
@@ -239,6 +289,7 @@ sub _disconnected ($self, $client) {
     delete $client->data->{rpc};
     delete $client->data->{identity_pending};
     delete $client->data->{game_session};
+    delete $client->data->{location};
     $client->data->{player} = undef;
     $client->data->{character} = undef;
     say "Connection $id closed";

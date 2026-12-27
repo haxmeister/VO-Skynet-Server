@@ -87,12 +87,12 @@ my $member = login('Member', 'Member');
 my $other = login('Other', 'Other');
 my $alt = login('Member', 'Alt');
 my $no_read = login('Member', 'NoRead');
-is_deeply(call($no_read, 'alliance.status')->{alliance}{permissions}, ['asteroid_write'],
+is_deeply(call($no_read, 'alliance.status')->{alliance}{permissions}, ['asteroid_write', 'presence_read', 'sighting_receive', 'sighting_report'],
     'v8 migration does not restore a previously revoked read grant');
 my $desktop = login('Member');
 ok(call($desktop, 'account.character_select', character_id => 2)->{ok}, 'desktop selects member');
 is_deeply(call($member, 'alliance.status')->{alliance}{permissions},
-    ['asteroid_read', 'asteroid_write'], 'v7 migration adds default write grant');
+    ['asteroid_read', 'asteroid_write', 'presence_read', 'sighting_receive', 'sighting_report'], 'v7 migration adds default write grant');
 
 ok(!scan($guest, 1, { Ferric => 100 }, player_id => 1, character_id => 1, game_session => 1)->{ok},
     'guest cannot spoof login or game session');
@@ -165,7 +165,7 @@ $server->start;
 $founder = login('Founder', 'Founder');
 $member = login('Member', 'Member');
 $guest = peer();
-is_deeply(call($member, 'alliance.status')->{alliance}{permissions}, ['asteroid_read'],
+is_deeply(call($member, 'alliance.status')->{alliance}{permissions}, ['asteroid_read', 'presence_read', 'sighting_receive', 'sighting_report'],
     'revoked write grant not restored on restart');
 ok(!scan($member, 4, { Ferric => 100 })->{ok}, 'revocation persists after restart');
 is_deeply(rocks($guest)->{2}, { Carbonic => 100 }, 'last public scan survives restart');
@@ -178,7 +178,7 @@ $server->stop;
 
 # Inspect the temporary database and inject a storage failure to exercise rollback.
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 8, 'version 7 upgraded to 8');
+is($db->selectrow_array('PRAGMA user_version'), 9, 'version 7 upgraded to 9');
 is($db->selectrow_array('SELECT count(*) FROM asteroids WHERE sector=5 AND object_id=2'), 3,
     'private records retained alongside the public one');
 is_deeply($db->selectall_arrayref(q{

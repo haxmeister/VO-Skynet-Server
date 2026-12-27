@@ -16,6 +16,7 @@
         <button id="tab-alliance" class="tab">Alliance</button>
         <button id="tab-chat" class="tab">Chat</button>
         <button id="tab-asteroids" class="tab">Asteroids</button>
+        <button id="tab-intelligence" class="tab">Intelligence</button>
     </div>
     <div id="feedback"></div>
     <div id="page-area">
@@ -149,6 +150,38 @@
                 <div class="controls">
                     <button id="asteroid-previous">Previous</button>
                     <button id="asteroid-next">Next</button>
+                </div>
+            </div>
+        </div>
+        <div id="page-intelligence" class="page">
+            <div id="intel-unavailable" class="notice">Log in and select a character to view alliance intelligence.</div>
+            <div id="intel-panel">
+                <div class="controls">
+                    <span id="intel-alliance-label"></span>
+                    <button id="intel-refresh">Refresh</button>
+                </div>
+                <div id="intel-simulator" class="section">
+                    <div class="heading">Game simulator - test only</div>
+                    <div id="intel-current-sector" class="notice">Sector unknown</div>
+                    <div class="controls">
+                        <input id="intel-sector" type="text" placeholder="Odia M-14 or sector ID"/>
+                        <button id="intel-update">Enter sector</button>
+                        <button id="intel-clear-sector">Clear sector</button>
+                    </div>
+                    <div class="controls">
+                        <input id="intel-observed" type="text" placeholder="Observed character"/>
+                        <button id="intel-report">Report sighting</button>
+                    </div>
+                </div>
+                <div class="section">
+                    <div class="heading">Online in game</div>
+                    <div id="intel-presence-summary" class="notice"></div>
+                    <div id="intel-presence-list" class="list"></div>
+                </div>
+                <div class="section">
+                    <div class="heading">Sightings</div>
+                    <div id="intel-sighting-summary" class="notice"></div>
+                    <div id="intel-sighting-list" class="list"></div>
                 </div>
             </div>
         </div>
