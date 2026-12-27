@@ -266,6 +266,12 @@ For example, `asteroid.search` invokes `rpc_search` in `Skynet::RPC::Asteroid`. 
 
 The RPC layer checks permissions and validates operation arguments. Finding a method does not grant permission to use it.
 
+The [client API reference](api.md) records the implemented wire protocol.
+Update it in the same change as any new or changed RPC, event, field or
+permission. Keep planned features here in the architecture rather than
+presenting them as available calls. The API documentation test checks
+that all existing RPCs are documented and their example JSON is valid.
+
 ## Message delivery
 
 The server owns recipient selection. RPC methods do not iterate through connections themselves. Provide a permission-aware broadcast API:

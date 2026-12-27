@@ -1,5 +1,7 @@
 # Skynet desktop client
 
+See the [Skynet client API](../../docs/api.md) for the complete RPC and event reference.
+
 This development tool uses the same TCP and JSON protocol as the game client
 will use. It can connect, disconnect, send a server or database ping, and display incoming and
 outgoing JSON. It can also register and log in to a development account

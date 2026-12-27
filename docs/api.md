@@ -1,0 +1,768 @@
+# Skynet client API
+
+This is the wire protocol used by both the desktop client and the future
+Vendetta Online (VO) plugin. It describes the RPCs and events that the
+server supports today, not a list of planned features.
+
+- [Connection and message format](#connection-and-message-format)
+- [System](#system)
+- [Accounts and characters](#accounts-and-characters)
+- [Alliances](#alliances)
+- [Chat](#chat)
+- [Asteroids](#asteroids)
+
+## Connection and message format
+
+Connect to the server over TCP. The default address is `127.0.0.1:6736`.
+For local testing, start the server with `perl bin/skynet-server` and
+connect with `nc 127.0.0.1 6736`.
+
+Each message is a single UTF-8 JSON object followed by a newline (LF).
+Send the examples below as one line each, with a newline at the end.
+A TCP read may contain part of a message or several messages. Buffer
+incoming bytes until a newline arrives before decoding the JSON.
+
+The object must have an `action` field naming the RPC. Other fields
+depend on the action. For example:
+
+```json
+{"action":"system.ping"}
+```
+
+The reply:
+
+```json
+{"action":"system.pong"}
+```
+
+- The maximum incoming frame size is 65,536 bytes, excluding the newline.
+  An oversized frame closes that connection.
+- Invalid JSON, non-object JSON and unknown actions are ignored. They
+  do not produce an error reply.
+- JSON object field order does not matter. The JSON parser allows up to
+  32 levels of nesting. Escape literal newlines in
+  strings as JSON requires.
+
+### Replies and errors
+
+Most RPCs reply with the request's action name followed by `_result`.
+An `ok` value of 1 means success. An `ok` value of 0 means failure, with
+an `error` string. For example:
+
+```json
+{"action":"account.character_select_result","ok":0,"error":"Login required"}
+```
+
+Check `ok` before reading result fields. Treat the error text as a
+message for the user, not as a stable error code. System ping and
+database ping have their own response names, listed below.
+
+Example IDs and data values are illustrative.
+
+The server can also send events without a request, such as
+`chat.message`. RPCs use asynchronous database requests, so replies
+are not guaranteed to arrive in request order. Route incoming messages
+by their `action` field. There is no client request ID or sequence
+number in the current protocol. If you must match a reply to its
+request, wait for the reply before sending another request of the same
+action. Use a timeout and handle disconnects. Do not blindly retry an
+operation that may already have changed the database.
+
+Account and alliance database operations allow only one identity
+request in flight on a connection. Wait for its result before
+sending the next such request. Logout can invalidate a pending
+identity reply.
+
+### Development security
+
+The server currently uses plain TCP, not TLS. Account, alliance, and
+chat RPCs are enabled only when the server listens on `127.0.0.1` or
+`::1`. The same restriction applies to reading alliance-private
+asteroid data. Public searches and system RPCs do not require login.
+
+Use disposable local test passwords. Do not use a VO password or a
+password used elsewhere. Do not expose the development server to the
+public internet. The game character identity is not yet verified by VO.
+
+The server holds the account and selected character on each connection.
+Do not send a claimed sender identity, account ID, alliance ID or
+permissions to authorize an action. The server checks its own state.
+
+## System
+
+No login is required. The counter operations are temporary development
+tests, not features of the game client.
+
+### system.ping
+
+Test the connection. No parameters.
+
+```json
+{"action":"system.ping"}
+```
+
+```json
+{"action":"system.pong"}
+```
+
+This reply has no `ok` field.
+
+### system.database_ping
+
+Test communication with the database worker. No parameters.
+
+```json
+{"action":"system.database_ping"}
+```
+
+```json
+{"action":"system.database_pong","ok":1}
+```
+
+On failure, the same reply action contains `ok: 0` and `error`.
+
+### system.counter_read
+
+Read the persistent test counter. No parameters.
+
+```json
+{"action":"system.counter_read"}
+```
+
+```json
+{"action":"system.counter_read_result","ok":1,"value":42}
+```
+
+### system.counter_increment
+
+Increase the persistent test counter by one. No parameters.
+
+```json
+{"action":"system.counter_increment"}
+```
+
+```json
+{"action":"system.counter_increment_result","ok":1,"value":43}
+```
+
+The counter is shared across connections and keeps its value when
+the server restarts.
+
+## Accounts and characters
+
+Account RPCs are local-development only. A player is the Skynet account.
+A character is a VO character linked to that account. A player may have
+multiple characters, each with its own alliance membership. The same
+account can log in on multiple connections at once.
+
+The player identity has `id` and `username`. The character identity
+has `id`, `player_id` (its owner's Skynet ID), and `name`. These IDs
+are assigned by Skynet, not by VO. The current character is `null`
+when none is selected.
+
+### account.register
+
+Create an account and log in immediately. You must not already be logged in.
+
+| Field | Meaning |
+| --- | --- |
+| `username` | 3-32 ASCII letters, digits or underscores; unique without regard to ASCII case |
+| `password` | Nonempty test password |
+
+```json
+{"action":"account.register","username":"TestPlayer","password":"test"}
+```
+
+```json
+{"action":"account.register_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":null}
+```
+
+Passwords are stored as salted Argon2id hashes and are never included
+in responses. Registration does not create a game character.
+
+### account.login
+
+Log in on this connection. You must not already be logged in. Supply
+the same `username` and `password` fields as registration.
+
+Optional `character_name`: the nonempty current character name supplied
+by the game. Skynet does not impose its own character naming rules.
+
+A game login:
+
+```json
+{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
+```
+
+```json
+{"action":"account.login_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":{"id":10,"player_id":1,"name":"My Pilot"}}
+```
+
+After checking the password, Skynet finds or creates the character on
+the account and selects it. Repeated logins with the same name on the
+same account reuse that character's ID (name matching ignores ASCII
+case). The character stays selected for the game session. The game must
+supply its current name; the name is not proof of VO ownership.
+
+For a desktop login, omit `character_name`:
+
+```json
+{"action":"account.login","username":"TestPlayer","password":"test"}
+```
+
+The reply has the same format, with `character: null`. The desktop
+can list and select characters after login.
+
+### account.logout
+
+Clear the identity on this connection only. No parameters. This can
+also be sent when not logged in.
+
+```json
+{"action":"account.logout"}
+```
+
+```json
+{"action":"account.logout_result","ok":1}
+```
+
+Other connections, accounts, and saved characters are unaffected.
+A pending identity reply may be discarded.
+
+### account.status
+
+Get the connection's current identity. No login or parameters required.
+
+```json
+{"action":"account.status"}
+```
+
+```json
+{"action":"account.status_result","ok":1,"player":null,"character":null}
+```
+
+When logged in, `player` contains the player identity and `character`
+contains the selected character identity, if any.
+
+### account.character_list
+
+List the logged-in player's own characters. No parameters. Login required.
+
+```json
+{"action":"account.character_list"}
+```
+
+```json
+{"action":"account.character_list_result","ok":1,"characters":[{"id":10,"player_id":1,"name":"My Pilot"}]}
+```
+
+An empty account returns an empty `characters` array.
+
+### account.character_select
+
+Select a character owned by the logged-in account. This is for
+desktop sessions (login without `character_name`), not game sessions.
+
+Required `character_id`: a positive Skynet character ID from
+`account.character_list`.
+
+```json
+{"action":"account.character_select","character_id":10}
+```
+
+```json
+{"action":"account.character_select_result","ok":1,"character":{"id":10,"player_id":1,"name":"My Pilot"}}
+```
+
+Selecting a character does not affect any other connection. A game
+session must log out and log in again to change characters.
+
+## Alliances
+
+All alliance RPCs require a logged-in account with a selected character
+and are local-development only. A character can be a member of one
+alliance at a time, or none. An alliance does not need to match an
+in-game guild.
+
+### Alliance permissions
+
+The creator becomes the administrator. The administrator can invite,
+remove members, and grant or revoke any supported permission for regular
+members of the same alliance.
+
+| Permission | Allows | Regular member default |
+| --- | --- | --- |
+| `invite` | Invite other characters | No |
+| `asteroid_read` | Read the character's own alliance asteroid data | Yes |
+
+Administrators have both permissions without explicit grants. All
+members can use alliance chat. A grant belongs to the character's
+membership, not to the player's account. Leaving or being removed
+clears all grants for that membership; rejoining gives only the default
+permissions. Existing invitations remain valid after the sender's invite
+permission is revoked.
+
+### Alliance status result
+
+Several alliance actions return the same status fields, with their own
+result action name. The `alliance` object contains `id`, `name`,
+`admin_character_id`, the requesting character's `role` and effective
+`permissions`. The `members` array contains each member's character
+`id`, `name`, `role` and effective `permissions`. The role is either
+`administrator` or `member`.
+
+A character with no alliance gets `alliance: null` and `members: []`.
+The server does not currently push roster changes to clients. Refresh
+status after another connection changes membership or permissions. The
+server checks its own membership and permissions, not the client's
+displayed status.
+
+### alliance.status
+
+Get the selected character's current alliance and member list.
+No additional parameters.
+
+```json
+{"action":"alliance.status"}
+```
+
+```json
+{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","invite"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","invite"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read"]}]}
+```
+
+### alliance.create
+
+Create an alliance as the selected character. The character must not
+already have an alliance.
+
+Required `name`: nonblank, up to 64 characters, unique without regard
+to ASCII case.
+
+```json
+{"action":"alliance.create","name":"Example Alliance"}
+```
+
+Reply: `alliance.create_result` with the [alliance status fields](#alliance-status-result).
+The creator is now the administrator. Other outstanding invitations
+for the creator are cleared.
+
+### alliance.find_character
+
+Find characters by exact name (ignoring ASCII case). This is useful
+for finding a Skynet character ID to invite. Membership is not required.
+
+Required `name`: the nonempty character name.
+
+```json
+{"action":"alliance.find_character","name":"Other Pilot"}
+```
+
+```json
+{"action":"alliance.find_character_result","ok":1,"characters":[{"id":11,"name":"Other Pilot"}]}
+```
+
+Returns up to 100 matches, ordered by ID. More than one account can
+have a character with the same name during development. An empty array
+means no match. Player account names are not returned.
+
+### alliance.invite
+
+Invite a character who has no alliance. Requires `invite` permission.
+
+Required `target_character_id`: the character's Skynet ID.
+
+```json
+{"action":"alliance.invite","target_character_id":11}
+```
+
+```json
+{"action":"alliance.invite_result","ok":1,"invitation":{"id":20,"character_id":11,"alliance_id":5}}
+```
+
+The recipient must accept the invitation; this call does not make them
+a member. A duplicate pending invitation from the same alliance fails.
+
+### alliance.invitations
+
+List invitations addressed to the selected character. No parameters.
+
+```json
+{"action":"alliance.invitations"}
+```
+
+```json
+{"action":"alliance.invitations_result","ok":1,"invitations":[{"id":20,"alliance_id":5,"alliance_name":"Example Alliance","invited_by":"My Pilot"}]}
+```
+
+`invited_by` is a character name, not an ID. The recipient can use
+`id` to accept or decline. No pending invitations returns an empty array.
+
+### alliance.accept
+
+Accept an invitation addressed to the selected character. The character
+must not already belong to an alliance.
+
+Required `invitation_id`: the ID from `alliance.invitations`.
+
+```json
+{"action":"alliance.accept","invitation_id":20}
+```
+
+Reply: `alliance.accept_result` with the [alliance status fields](#alliance-status-result).
+Joining gives the default member permissions and clears the character's
+other pending invitations.
+
+### alliance.decline
+
+Decline an invitation addressed to the selected character.
+
+Required `invitation_id`: the ID from `alliance.invitations`.
+
+```json
+{"action":"alliance.decline","invitation_id":20}
+```
+
+```json
+{"action":"alliance.decline_result","ok":1}
+```
+
+Only the chosen invitation is removed.
+
+### alliance.leave
+
+Leave the selected character's current alliance. Regular members only;
+an administrator cannot leave until administration transfer or disbanding
+is implemented. No parameters.
+
+```json
+{"action":"alliance.leave"}
+```
+
+```json
+{"action":"alliance.leave_result","ok":1,"alliance":null,"members":[]}
+```
+
+### alliance.remove
+
+Remove another member of the selected character's own alliance.
+Administrator only.
+
+Required `target_character_id`: the member's Skynet ID. It cannot be
+the administrator's own character ID.
+
+```json
+{"action":"alliance.remove","target_character_id":11}
+```
+
+Reply: `alliance.remove_result` with the updated
+[alliance status fields](#alliance-status-result) for the administrator.
+
+### alliance.permission_grant
+
+Grant a permission to another member of the selected character's own
+alliance. Administrator only.
+
+| Required field | Meaning |
+| --- | --- |
+| `target_character_id` | Member's Skynet character ID |
+| `permission` | A supported [permission name](#alliance-permissions) |
+
+```json
+{"action":"alliance.permission_grant","target_character_id":11,"permission":"invite"}
+```
+
+Reply: `alliance.permission_grant_result` with the updated
+[alliance status fields](#alliance-status-result). Granting an existing
+permission is harmless.
+
+### alliance.permission_revoke
+
+Remove a named permission from another member of the selected
+character's own alliance. Administrator only. Uses the same fields
+as `alliance.permission_grant`.
+
+```json
+{"action":"alliance.permission_revoke","target_character_id":11,"permission":"asteroid_read"}
+```
+
+Reply: `alliance.permission_revoke_result` with the updated
+[alliance status fields](#alliance-status-result). Revoking an absent
+permission is harmless. Administrators' own permissions are implicit
+and cannot be granted or revoked.
+
+## Chat
+
+Chat is local-development only. Sending and receiving chat requires
+login and a selected character. Messages are live, not stored on the
+server. Offline characters do not receive missed messages.
+
+### chat.send
+
+Send a message as the selected character.
+
+| Required field | Meaning |
+| --- | --- |
+| `channel` | `public` or `alliance` |
+| `text` | Nonblank, 1-512 characters on one line; no control or line-separator characters |
+
+```json
+{"action":"chat.send","channel":"public","text":"Hello!"}
+```
+
+```json
+{"action":"chat.send_result","ok":1}
+```
+
+Public chat goes to all connected characters. Alliance chat requires
+confirmed alliance membership and goes only to connected characters of
+that same alliance. Alliance delivery pauses while a membership change
+is in progress. The sender also receives a `chat.message` event.
+
+### chat.message
+
+This is a server event, not an RPC to call. Handle it even while you
+are waiting for another reply. For public chat:
+
+```json
+{"action":"chat.message","channel":"public","text":"Hello!","sender":{"id":10,"name":"My Pilot"}}
+```
+
+For alliance chat, there is also an `alliance_id`:
+
+```json
+{"action":"chat.message","channel":"alliance","alliance_id":5,"text":"Hello alliance!","sender":{"id":10,"name":"My Pilot"}}
+```
+
+`sender.id` is the character's Skynet ID. Sender information and the
+alliance ID come from the server, not the sending client. The same
+character may receive the event on multiple active connections. The
+sending connection receives the event before its successful
+`chat.send_result`.
+
+## Asteroids
+
+Public asteroid records are available even without an account. The
+historical Flyboy data is part of the ordinary public records. Both
+searches and summaries follow the same access rules.
+
+### Data visibility
+
+| Request scope | Data returned |
+| --- | --- |
+| `public` (or omitted) | Public records only |
+| `visible` | Public records plus the selected character's own alliance records, if authorized |
+
+The `visible` scope requires a confirmed alliance membership and
+the `asteroid_read` permission to include private records. The worker
+checks this on every request. Without authorization, a `visible`
+request succeeds with public records only. Other characters on the same
+account do not share permissions. Never send an alliance ID to choose
+another alliance's data.
+
+The reply's `scope` reports the actual scope used. It has
+`alliance_id` only when the server authorized `visible` access.
+This does not mean that the location necessarily contains private
+records. If a public and private record refer to the same sector ID
+and object ID, only the public record is used, even when filtering by
+ore. An identity or membership change can invalidate a private reply.
+
+### Location filters
+
+Both RPCs accept either of these optional fields. Do not send both.
+
+| Field | Meaning | Examples |
+| --- | --- | --- |
+| `system` | System name or numeric system ID | `"Odia"`, `22` |
+| `sector` | Named grid location or numeric sector ID | `"Odia M-14"`, `5597` |
+
+System names and sector letters are case-insensitive. A system
+contains 256 sectors (a 16 by 16 grid, columns A-P and rows 1-16).
+Numeric IDs are positive and can represent unmapped locations. A
+numeric value in `system` is a system ID, not a sector ID. The search
+returns numeric sector IDs; a mapped location can be converted to its
+game label, as the desktop client does with `Skynet::Sector`.
+
+### asteroid.search
+
+Search for known asteroids or group matching asteroids by system or
+sector. No login required for public data.
+
+| Optional field | Meaning |
+| --- | --- |
+| `system`, `sector` | [Location filter](#location-filters), at most one |
+| `ore` | Exact, case-sensitive ore name (see below) |
+| `minimum` | Minimum recorded percentage, 0-100 inclusive; requires an ore; default 0 |
+| `group_by` | `asteroid` (default), `system` or `sector` |
+| `offset` | Zero-based result offset, integer 0-999999999; default 0 |
+| `scope` | `public` (default) or `visible` |
+
+Supported ore names: Aquean, Silicate, Carbonic, Ferric, Ishik,
+VanAzek, Xithricite, Lanthanic, Denic, Pyronic, Apicene, Pentric,
+Heliocene, Sammic.
+
+An individual asteroid search requires a system, sector or ore.
+Group searches can omit all location and ore filters to list
+known locations. Do not send empty strings or null for optional
+filters; omit the field instead.
+
+**Individual asteroids:**
+
+```json
+{"action":"asteroid.search","system":"Odia","ore":"Ferric","minimum":80,"scope":"visible"}
+```
+
+Example public-only reply (the character was not authorized for
+alliance data in this example):
+
+```json
+{"action":"asteroid.search_result","ok":1,"scope":"public","offset":0,"next_offset":null,"asteroids":[{"sector":5597,"object_id":11,"ores":{"Ferric":90,"Aquean":10}}]}
+```
+
+Each result has a numeric `sector` and `object_id`, which together
+identify a rock, plus an `ores` object containing **all** its recorded
+percentages, not only the requested ore. An empty ore object means no
+ore data was recorded. An absent ore is not the same as zero percent.
+
+Individual results are sorted by the requested ore percentage
+(highest first), then by sector ID and object ID. Without an ore
+filter they are sorted by sector and object ID.
+
+**Grouped search:**
+
+Find systems with a rich source of Ferric:
+
+```json
+{"action":"asteroid.search","ore":"Ferric","minimum":80,"group_by":"system","scope":"visible"}
+```
+
+```json
+{"action":"asteroid.search_result","ok":1,"scope":"visible","alliance_id":5,"group_by":"system","offset":0,"next_offset":null,"groups":[{"system_id":22,"name":"Odia","count":422,"best_percentage":100}]}
+```
+
+Then narrow the search to sectors in that system:
+
+```json
+{"action":"asteroid.search","system":22,"ore":"Ferric","minimum":80,"group_by":"sector","scope":"visible"}
+```
+
+```json
+{"action":"asteroid.search_result","ok":1,"scope":"visible","alliance_id":5,"group_by":"sector","offset":0,"next_offset":null,"groups":[{"sector":5597,"name":"Odia M-14","count":22,"best_percentage":100}]}
+```
+
+Now request individual asteroids in that sector:
+
+```json
+{"action":"asteroid.search","sector":5597,"ore":"Ferric","minimum":80,"scope":"visible"}
+```
+
+Group rows contain a `name`, the numeric `system_id` or `sector`,
+and the `count` of matching asteroids in that location. If an ore filter
+is used, `best_percentage` contains the highest matching percentage.
+Without an ore filter, that field is absent. The group response has
+`groups` and `group_by` instead of `asteroids`. Unmapped locations
+use labels such as `System 31` or `Sector 7681`.
+
+Groups are ordered by best percentage (when filtering by ore), then
+count, highest first. Ties use the numeric location ID. Counts include
+all matching records in the location, not just a page of rocks.
+
+**Pagination:** Both forms return at most 50 results per request.
+The reply includes `offset` and `next_offset`. If `next_offset`
+is not null, send the same search with that value as `offset`.
+An empty `asteroids` or `groups` array is a successful search with no
+results. There is no total result count or snapshot across pages.
+Changing data or permissions between requests may change the results.
+
+### asteroid.summary
+
+Summarize all recorded ores and known asteroids in one sector, one
+system, or across the entire universe. No login required for public
+data.
+
+| Optional field | Meaning |
+| --- | --- |
+| `system`, `sector` | [Location filter](#location-filters), at most one; neither means the universe |
+| `scope` | `public` (default) or `visible` |
+
+This RPC does not accept search filters such as `ore` or `minimum`,
+or paging/grouping fields. It returns one summary covering the entire
+authorized location.
+
+Single sector:
+
+```json
+{"action":"asteroid.summary","sector":"Odia M-14","scope":"visible"}
+```
+
+Example response, using sample values rather than real database statistics:
+
+```json
+{"action":"asteroid.summary_result","ok":1,"scope":"visible","alliance_id":5,"location":{"type":"sector","name":"Odia M-14","sector":5597},"asteroid_count":4,"sector_count":1,"system_count":1,"asteroids_with_ore":3,"asteroids_without_ore":1,"ores":{"Ferric":{"count":3,"min_percentage":20,"max_percentage":90,"average_percentage":63.33}}}
+```
+
+Whole system:
+
+```json
+{"action":"asteroid.summary","system":"Odia","scope":"visible"}
+```
+
+Entire universe:
+
+```json
+{"action":"asteroid.summary","scope":"visible"}
+```
+
+The reply has these fields in addition to `action`, `ok`, and
+the [visibility fields](#data-visibility):
+
+| Field | Meaning |
+| --- | --- |
+| `location` | Object with `type` and `name`, and numeric location ID when applicable |
+| `asteroid_count` | Number of visible recorded asteroids |
+| `sector_count` | Number of distinct sectors with visible records |
+| `system_count` | Number of distinct systems with visible records |
+| `asteroids_with_ore` | Asteroids with at least one recorded ore percentage |
+| `asteroids_without_ore` | Known asteroids with no recorded ore percentages |
+| `ores` | Object keyed by the recorded ore names |
+
+The location type is `sector` (includes numeric `sector`),
+`system` (includes numeric `system_id`), or `universe` (name
+`Universe`, no numeric ID). For each ore:
+
+| Field | Meaning |
+| --- | --- |
+| `count` | Asteroids with a recorded percentage for this ore |
+| `min_percentage` | Lowest recorded percentage |
+| `max_percentage` | Highest recorded percentage |
+| `average_percentage` | Mean of recorded percentages for that ore, rounded to two decimal places |
+
+Missing values are not zero. Only asteroids with a recorded percentage
+for an ore contribute to its average. A known rock may contain several
+ores, so per-ore counts should not be added to get the asteroid total.
+A location with no visible records returns zero counts and an empty
+`ores` object. These are statistics over known data, not a count of
+all rocks in the game or an estimate of ore mass.
+
+For an in-game display, request a summary on entering a sector or when
+the map's hovered location changes, not on every frame. The returned
+location identifies which area was summarized. Discard stale results if
+the location or selected identity changes. Fetch universe totals on
+demand rather than repeatedly polling them.
+
+### Not yet implemented
+
+There is no client RPC for submitting scans yet. The planned rule is
+that any authenticated character can update a known public asteroid; otherwise
+the scan updates or creates a record for the scanning character's
+alliance (or a public record if unaffiliated). See
+[the architecture](architecture.md#alliances-and-asteroid-data)
+for the design, and the [Flyboy import instructions](../tools/flyboy-import/README.md)
+for loading public data offline.
+
+## Maintaining this reference
+
+Update this file in the same change as any new or changed client-facing
+RPC, event, field or permission. Keep request examples as complete JSON
+objects. The API documentation test checks that the implemented RPCs
+are listed and that JSON examples parse. The server integration tests
+check the actual behavior.
