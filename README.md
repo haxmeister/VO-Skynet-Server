@@ -259,13 +259,16 @@ using the same database path.
 Use the **Asteroids** tab in the desktop client, or send a search RPC:
 
 ```json
-{"action":"asteroid.search","ore":"Xithricite","minimum":80}
+{"action":"asteroid.search","system":"Odia","ore":"Ferric","minimum":80}
 ```
 
-The optional fields are `sector` (a game location such as `Odia M-14` or
-its numeric ID, such as `5597`), `ore` (exact ore name),
-`minimum` (0-100, defaults to 0 when an ore is chosen), and `offset` (defaults
-to 0). Supply a sector, an ore, or both. A minimum requires an ore type.
+The optional fields are `system` (a system name such as `Odia`), `sector`
+(a game location such as `Odia M-14` or its numeric ID, such as `5597`),
+`ore` (exact ore name), `minimum` (0-100, defaults to 0 when an ore is
+chosen), and `offset` (defaults to 0). Supply a system, a sector, an ore,
+or combine one location filter with an ore. Do not supply both system
+and sector. A minimum requires an ore type. The desktop location field
+accepts a system name or an individual sector.
 
 The reply is `asteroid.search_result` with `ok`, `scope: "public"`, an
 `asteroids` array, the `offset` and `next_offset` (null on the last page).

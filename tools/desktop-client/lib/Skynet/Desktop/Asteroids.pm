@@ -44,9 +44,13 @@ sub page ($self, $direction) {
 # Report current page and filters so changing the form cannot mislabel old results.
 sub summary ($self) {
     return 'Searching...' if $self->{pending};
-    return 'Enter a sector or choose an ore to search.' unless $self->{result};
+    return 'Enter a system or sector, or choose an ore to search.' unless $self->{result};
     my ($result, $query) = @{$self}{qw(result query)};
     my @filters;
+    if (defined $query->{system}) {
+        my $system_id = Skynet::Sector::system_id($query->{system});
+        push @filters, (Skynet::Sector::system_name($system_id) // $query->{system}) . ' (all sectors)';
+    }
     if (defined $query->{sector}) {
         my $sector = Skynet::Sector::id($query->{sector});
         push @filters, defined($sector) ? Skynet::Sector::label($sector) : $query->{sector};

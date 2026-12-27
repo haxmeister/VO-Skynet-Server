@@ -144,7 +144,8 @@ prove -lvr tools/desktop-client/t
 ## Asteroids
 
 Connect to Skynet and open the Asteroids tab. You do not need an account.
-Enter a sector such as Odia M-14, choose an ore type, or combine the two.
+Enter a system such as Odia to search all 256 sectors, or enter a specific
+sector such as Odia M-14. Choose an ore to filter the results further.
 Numeric sector IDs also work. Results display the system name and grid
 coordinates, including the Unknown system when its ID is known. Leave
 the minimum percentage empty to use 0, or enter a value from 0 to 100

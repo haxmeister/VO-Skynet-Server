@@ -6,7 +6,7 @@ use Skynet::Desktop::Asteroids;
 use Skynet::Desktop::View qw(visible_controls);
 
 my $search = Skynet::Desktop::Asteroids->new;
-like($search->summary, qr/Enter a sector/, 'initial search instructions');
+like($search->summary, qr/Enter a system or sector/, 'initial search instructions');
 ok(!defined($search->page('next')), 'no paging before a search');
 my $query = { ore => 'Xithricite', minimum => 80 };
 ok($search->begin($query), 'new search accepted');
@@ -55,6 +55,13 @@ is_deeply([$search->rows], [
     'Sector 9999 | Object 13 | No recorded ore data',
 ], 'known, Unknown and unmapped sector displays');
 like($search->summary, qr/Odia M-14/, 'named sector displayed in search summary');
+$search->begin({ system => 'odia', ore => 'Ferric', minimum => 80 });
+$search->finish({ ok => 1, scope => 'public', offset => 0, next_offset => 50, asteroids => [
+    { sector => 5597, object_id => 1, ores => { Ferric => 98 } },
+] });
+like($search->summary, qr/Odia \(all sectors\).*Ferric >= 80%/, 'whole system summary shows scope and filters');
+is_deeply($search->page('next'), { system => 'odia', ore => 'Ferric', minimum => 80, offset => 50 },
+    'paging preserves system filter');
 $search->begin({ sector => 6 });
 $search->clear;
 ok(!$search->finish({ ok => 1 }), 'disconnected search ignores late reply');

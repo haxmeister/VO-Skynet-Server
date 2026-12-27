@@ -95,6 +95,8 @@ is($db->selectrow_array('SELECT count(*) FROM asteroids WHERE sector = 5 AND obj
 is_deeply(search(ore => 'Xithricite', minimum => 100)->{result}{asteroids}, [],
     'public ore search never reveals private composition');
 is(scalar @{ search(sector => 5)->{result}{asteroids} }, 3, 'public sector search never reveals private locations');
+is_deeply(search(system => 'Sol II', ore => 'Xithricite', minimum => 100)->{result}{asteroids}, [],
+    'public system search never reveals private composition');
 is_deeply(search(sector => 5, ore => 'Xithricite', minimum => 100, alliance_id => 1)->{result}{asteroids}, [],
     'client-supplied alliance ID does not grant private access');
 ok(!eval { $db->do('INSERT INTO asteroids (sector, object_id, alliance_id) VALUES (5, 5, 999)'); 1 },

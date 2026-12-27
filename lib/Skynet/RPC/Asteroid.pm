@@ -7,7 +7,7 @@ use Scalar::Util qw(weaken);
 # Search public asteroid data through the worker without requiring a login.
 sub rpc_search ($self, $client, $message) {
     my %params = map { $_ => $message->{$_} }
-        grep { exists $message->{$_} } qw(sector ore minimum offset);
+        grep { exists $message->{$_} } qw(system sector ore minimum offset);
     my $target = $client;
     weaken($target);
     $self->{server}->database->request('asteroid.search', \%params, sub ($reply) {

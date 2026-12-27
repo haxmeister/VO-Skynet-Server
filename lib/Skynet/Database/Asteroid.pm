@@ -145,7 +145,14 @@ sub import_flyboy ($self, $path) {
 
 # Validate a public search and return one bounded page with recorded ore composition.
 sub search ($self, $params) {
-    my ($sector, $name, $minimum, $offset) = @{$params}{qw(sector ore minimum offset)};
+    my ($sector, $system, $name, $minimum, $offset) = @{$params}{qw(sector system ore minimum offset)};
+    return { ok => 0, error => 'Choose either a system or a sector, not both' }
+        if exists($params->{sector}) && exists($params->{system});
+    my $range;
+    if (exists $params->{system}) {
+        $range = Skynet::Sector::system_range($system);
+        return { ok => 0, error => 'Enter a known system name such as Odia' } unless $range;
+    }
     if (exists $params->{sector}) {
         $sector = Skynet::Sector::id($sector);
         return { ok => 0, error => 'Enter a sector ID or a location such as Odia M-14' }
@@ -153,8 +160,8 @@ sub search ($self, $params) {
     }
     return { ok => 0, error => 'Choose a known ore type' }
         if exists($params->{ore}) && (!defined($name) || ref($name) || !$ore{$name});
-    return { ok => 0, error => 'Enter a sector or choose an ore type' }
-        unless defined($sector) || defined($name);
+    return { ok => 0, error => 'Enter a system or sector, or choose an ore type' }
+        unless defined($sector) || $range || defined($name);
     return { ok => 0, error => 'Minimum percentage requires an ore type and must be 0 to 100' }
         if exists($params->{minimum}) && (!defined($name) || !_valid_percentage($minimum));
     $minimum //= 0;
@@ -178,6 +185,10 @@ sub search ($self, $params) {
     if (defined $sector) {
         push @where, 'a.sector = ?';
         push @bind, 0 + $sector;
+    }
+    if ($range) {
+        push @where, 'a.sector BETWEEN ? AND ?';
+        push @bind, @$range;
     }
     $sql .= ' WHERE ' . join(' AND ', @where)
         . " ORDER BY $order LIMIT ? OFFSET ?";

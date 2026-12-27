@@ -22,6 +22,26 @@ sub _numeric_id ($value) {
         && $value =~ /\A[1-9][0-9]{0,9}\z/ && $value <= 2147483647;
 }
 
+# Resolve a system name without confusing a numeric sector ID with a system.
+sub system_id ($system) {
+    return unless defined($system) && !ref($system) && length($system) <= 80;
+    $system =~ s/\A\s+|\s+\z//g;
+    $system =~ s/\s+/ /g;
+    return $system_ids{lc $system};
+}
+
+# Return the canonical name of a mapped system.
+sub system_name ($id) {
+    return unless _numeric_id($id) && $id <= $#systems;
+    return $systems[$id];
+}
+
+# Return the inclusive sector ID range for a named system.
+sub system_range ($system) {
+    my $id = system_id($system) or return;
+    return [($id - 1) * 256 + 1, $id * 256];
+}
+
 # Return the sector ID for a number or a named location such as Odia M-14.
 sub id ($location) {
     return unless defined($location) && !ref($location) && length($location) <= 80;
@@ -29,8 +49,7 @@ sub id ($location) {
     return 0 + $location if _numeric_id($location);
     my ($system, $column, $row) = $location =~ /\A(.+?)[\s-]+([A-P])\s*-?\s*(1[0-6]|[1-9])\z/i;
     return unless defined $row;
-    $system =~ s/\s+/ /g;
-    my $system_id = $system_ids{lc $system} or return;
+    my $system_id = system_id($system) or return;
     return ($system_id - 1) * 256 + ($row - 1) * 16 + ord(uc($column)) - ord('A') + 1;
 }
 

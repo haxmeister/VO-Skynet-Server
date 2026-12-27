@@ -37,4 +37,16 @@ ok(!defined(Skynet::Sector::name(7681)), 'unmapped system 31 has no invented nam
 ok(!defined(Skynet::Sector::name(7937)), 'unmapped system 32 has no invented name');
 is(Skynet::Sector::label(9999), 'Sector 9999', 'numeric fallback for unmapped system');
 is(Skynet::Sector::label(5597), 'Odia M-14', 'readable known sector label');
+is(Skynet::Sector::system_id('Odia'), 22, 'system name resolves');
+is(Skynet::Sector::system_id(' geira  rutilus '), 3, 'multiword system names and whitespace');
+is(Skynet::Sector::system_id('solii'), 1, 'legacy system spelling');
+is(Skynet::Sector::system_name(1), 'Sol II', 'canonical system name');
+is_deeply(Skynet::Sector::system_range('Sol II'), [1, 256], 'first system range');
+is_deeply(Skynet::Sector::system_range('Betheshee'), [257, 512], 'second system starts after first');
+is_deeply(Skynet::Sector::system_range('odia'), [5377, 5632], 'Odia system range');
+is_deeply(Skynet::Sector::system_range('Unknown'), [8193, 8448], 'Unknown system range');
+ok(!defined(Skynet::Sector::system_id('5597')), 'numeric sector is not a system name');
+ok(!defined(Skynet::Sector::system_id('Odia M-14')), 'exact location is not a whole system');
+ok(!defined(Skynet::Sector::system_range('Atlantis')), 'unknown system rejected');
+ok(!defined(Skynet::Sector::system_range([])), 'non-string system rejected');
 done_testing;

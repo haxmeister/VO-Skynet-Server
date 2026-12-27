@@ -43,6 +43,9 @@ for my $id (1..55) {
 $insert->execute(6, 1, 99.5, 0.5, undef);
 $insert->execute(6, 2, undef, 67.1, '0.5');
 $insert->execute(6, 3, undef, undef, undef);
+# Make neighbors on either side of the first system boundary.
+$insert->execute(256, 1, undef, 100, undef);
+$insert->execute(257, 1, undef, 100, undef);
 $source->disconnect;
 
 # Read a file exactly as bytes to verify that import never changes its source.
@@ -66,7 +69,7 @@ open my $pipe, '-|', $^X, 'bin/skynet-db-worker', '--database', $database, '--im
     or BAIL_OUT("Could not launch import: $!");
 my $output = do { local $/; <$pipe> };
 ok(close($pipe), 'offline import command succeeds');
-like($output, qr/Imported 58 asteroids and 59 ore percentages/, 'reports row and percentage counts');
+like($output, qr/Imported 60 asteroids and 61 ore percentages/, 'reports row and percentage counts');
 is(bytes($staging), $original, 'source staging file unchanged');
 $worker = Skynet::Database::Worker->new($database);
 ok(!eval { $worker->import_flyboy($staging); 1 }, 'refuses a second import');
@@ -128,11 +131,26 @@ is_deeply(rpc('asteroid.search', sector => 6, ore => 'Xithricite', minimum => 10
 is_deeply(rpc('asteroid.search', ore => 'Sammic', minimum => 0.5)->{asteroids}, [
     { sector => 6, object_id => 2, ores => { Aquean => 67.1, Sammic => 0.5 } }
 ], 'Sammic searchable as a number');
+my $system = rpc('asteroid.search', system => 'solii');
+ok($system->{ok}, 'whole system search accepts legacy spelling');
+is(scalar @{ $system->{asteroids} }, 50, 'system search has bounded first page');
+my $rest = rpc('asteroid.search', system => 'Sol II', offset => $system->{next_offset});
+is(scalar @{ $rest->{asteroids} }, 9, 'system search pages all sectors');
+is($rest->{asteroids}[-1]{sector}, 256, 'includes last sector of system');
+ok(!defined($rest->{next_offset}), 'system search ends at system boundary');
+is_deeply(rpc('asteroid.search', system => 'Betheshee')->{asteroids}, [
+    { sector => 257, object_id => 1, ores => { Aquean => 100 } },
+], 'neighboring system starts immediately after boundary');
+is_deeply(rpc('asteroid.search', system => 'Sol II', ore => 'Aquean', minimum => 100)->{asteroids}, [
+    { sector => 256, object_id => 1, ores => { Aquean => 100 } },
+], 'ore filter searches only the requested system');
+is_deeply(rpc('asteroid.search', system => 'Odia')->{asteroids}, [], 'known system with no records is empty');
 is_deeply(rpc('asteroid.search', sector => 999)->{asteroids}, [], 'unknown sector returns empty results');
 is_deeply(rpc('asteroid.search', ore => 'Xithricite', offset => 100)->{asteroids}, [], 'out-of-range page is empty');
 for my $query ({}, {sector=>0}, {sector=>'1 OR 1=1'}, {sector=>'Odia Q-1'}, {ore=>'bad'}, {sector=>5, minimum=>10},
                {ore=>'Xithricite', minimum=>101}, {ore=>'Xithricite', minimum=>-1},
-               {ore=>'Xithricite', minimum=>[]}, {sector=>5, offset=>-1}, {sector=>undef}) {
+               {ore=>'Xithricite', minimum=>[]}, {sector=>5, offset=>-1}, {sector=>undef}, {system=>'Atlantis'}, {system=>[]},
+               {system=>undef}, {system=>'Odia', sector=>5597}, {system=>'Odia', minimum=>20}) {
     my $reply = rpc('asteroid.search', %$query);
     ok(!$reply->{ok} && $reply->{error}, 'invalid search rejected');
 }
@@ -144,8 +162,8 @@ $server->stop;
 my $inspect = DBI->connect("dbi:SQLite:dbname=$database", '', '', { RaiseError => 1, PrintError => 0 });
 is($inspect->selectrow_array('PRAGMA user_version'), 6, 'version 4 migrated to version 6');
 is($inspect->selectrow_array('SELECT username FROM players WHERE id = 1'), 'pilot', 'existing account preserved');
-is($inspect->selectrow_array('SELECT count(*) FROM asteroids'), 58, 'all rows persisted without duplicates');
-is($inspect->selectrow_array('SELECT count(*) FROM asteroid_ores'), 59, 'only recorded ore values persisted');
+is($inspect->selectrow_array('SELECT count(*) FROM asteroids'), 60, 'all rows persisted without duplicates');
+is($inspect->selectrow_array('SELECT count(*) FROM asteroid_ores'), 61, 'only recorded ore values persisted');
 is_deeply($inspect->selectall_arrayref('PRAGMA foreign_key_check'), [], 'ore foreign keys intact');
 $inspect->disconnect;
 done_testing;

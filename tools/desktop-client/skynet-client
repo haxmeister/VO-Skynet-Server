@@ -11,6 +11,7 @@ use Linux::Event::Loop;
 use RmlUi 0.06;
 use RmlUi::Application;
 use Skynet::Protocol;
+use Skynet::Sector;
 use Skynet::Desktop::Connection;
 use Skynet::Desktop::Chat;
 use Skynet::Desktop::Asteroids;
@@ -576,6 +577,10 @@ my $ok = eval {
                     my $value = $doc->get_element_by_id("asteroid-$field")->get_attribute('value') // '';
                     $value =~ s/\A\s+|\s+\z//g;
                     $query{$field} = $value if length $value;
+                }
+                # A single location field accepts either a system or an exact sector.
+                if (defined($query{sector}) && defined Skynet::Sector::system_id($query{sector})) {
+                    $query{system} = delete $query{sector};
                 }
                 search_asteroids(\%query);
             }
