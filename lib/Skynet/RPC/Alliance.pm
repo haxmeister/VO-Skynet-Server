@@ -63,6 +63,15 @@ sub _perform ($self, $client, $action, $message, @fields) {
             $server->finish_membership_change($id, $reply, $confirmed, $alliance);
         };
     }
+    if ($action =~ /\Aalliance\.permission_(?:grant|revoke)\z/
+        && $params{permission} =~ /\Astanding_(?:read|write)\z/) {
+        my $server = $self->{server};
+        weaken($server);
+        my $id = $params{target_character_id};
+        $settled = sub ($reply, $confirmed) {
+            $server->invalidate_standing_access($id) if $server && ($reply->{ok} || !$confirmed);
+        };
+    }
     $self->_request($client, $action, \%params, sub ($target, $result) { return $result }, $settled);
 }
 

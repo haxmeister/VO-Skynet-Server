@@ -31,7 +31,7 @@ automatic game character association, listing and desktop selection. Alliance
 creation, invitations, basic membership, delegation of invitation permission,
 live public and alliance chat, Flyboy import, and permission-aware asteroid
 searches, ore summaries and scan submission are now available. Alliance
-intelligence includes online game presence, sector reports and live sightings.
+intelligence includes online game presence, sector reports, live sightings and persistent character standings.
 
 Run it from the repository root:
 
@@ -74,13 +74,14 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 8 Skynet databases are migrated to version 9
+database. Version 1 through 9 Skynet databases are migrated to version 10
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
 Versions 7 and 8 grant existing alliance members the new default asteroid
 reading and writing permissions, respectively, once. Version 9 adds the
-new default presence and sighting grants. Presence and sightings themselves
+new default presence and sighting grants. Version 10 adds alliance standing records
+and the default standing reading grant. Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
@@ -136,6 +137,9 @@ The tab refreshes presence while open and receives live sightings.
 Administrators can manage presence reading, sighting reporting and
 sighting receiving separately. See the [intelligence API](docs/api.md#presence-and-sightings)
 and [desktop testing guide](tools/desktop-client/README.md#test-intelligence).
+In the **Standings** subtab, permitted members can read, search, assign and remove
+character standings. Each alliance has its own list; the target need not have
+a Skynet account. See the [standing API](docs/api.md#character-standings).
 
 ## Asteroid data
 

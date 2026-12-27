@@ -160,28 +160,57 @@
                     <span id="intel-alliance-label"></span>
                     <button id="intel-refresh">Refresh</button>
                 </div>
-                <div id="intel-simulator" class="section">
-                    <div class="heading">Game simulator - test only</div>
-                    <div id="intel-current-sector" class="notice">Sector unknown</div>
-                    <div class="controls">
-                        <input id="intel-sector" type="text" placeholder="Odia M-14 or sector ID"/>
-                        <button id="intel-update">Enter sector</button>
-                        <button id="intel-clear-sector">Clear sector</button>
+                <div class="controls">
+                    <button id="intel-live-tab" class="tab active">Live</button>
+                    <button id="intel-standings-tab" class="tab">Standings</button>
+                </div>
+                <div id="intel-live-view">
+                    <div id="intel-simulator" class="section">
+                        <div class="heading">Game simulator - test only</div>
+                        <div id="intel-current-sector" class="notice">Sector unknown</div>
+                        <div class="controls">
+                            <input id="intel-sector" type="text" placeholder="Odia M-14 or sector ID"/>
+                            <button id="intel-update">Enter sector</button>
+                            <button id="intel-clear-sector">Clear sector</button>
+                        </div>
+                        <div class="controls">
+                            <input id="intel-observed" type="text" placeholder="Observed character"/>
+                            <button id="intel-report">Report sighting</button>
+                        </div>
                     </div>
-                    <div class="controls">
-                        <input id="intel-observed" type="text" placeholder="Observed character"/>
-                        <button id="intel-report">Report sighting</button>
+                    <div class="section">
+                        <div class="heading">Online in game</div>
+                        <div id="intel-presence-summary" class="notice"></div>
+                        <div id="intel-presence-list" class="list"></div>
+                    </div>
+                    <div class="section">
+                        <div class="heading">Sightings</div>
+                        <div id="intel-sighting-summary" class="notice"></div>
+                        <div id="intel-sighting-list" class="list"></div>
                     </div>
                 </div>
-                <div class="section">
-                    <div class="heading">Online in game</div>
-                    <div id="intel-presence-summary" class="notice"></div>
-                    <div id="intel-presence-list" class="list"></div>
-                </div>
-                <div class="section">
-                    <div class="heading">Sightings</div>
-                    <div id="intel-sighting-summary" class="notice"></div>
-                    <div id="intel-sighting-list" class="list"></div>
+                <div id="intel-standings-view">
+                    <div id="standing-reader">
+                        <div class="controls">
+                            <input id="standing-search" type="text" placeholder="Find character"/>
+                            <button id="standing-search-button">Search</button>
+                            <button id="standing-reload">Reload</button>
+                        </div>
+                    </div>
+                    <div id="standing-summary" class="notice"></div>
+                    <div id="standing-results" class="list"></div>
+                    <div id="standing-editor" class="section">
+                        <div class="heading">Assign or remove standing</div>
+                        <div class="controls">
+                            <input id="standing-name" type="text" placeholder="Character name" maxlength="256"/>
+                            <span id="standing-choice-container" class="choice"><select id="standing-choice"><option value="">Choose standing</option></select></span>
+                        </div>
+                        <div class="controls">
+                            <input id="standing-note" type="text" placeholder="Optional note" maxlength="512"/>
+                            <button id="standing-set">Save</button>
+                            <button id="standing-remove">Remove</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

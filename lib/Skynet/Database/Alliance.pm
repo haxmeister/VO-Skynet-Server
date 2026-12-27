@@ -3,8 +3,8 @@ package Skynet::Database::Alliance;
 use v5.36;
 
 # Only named permissions implemented by the server may be granted.
-my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write presence_read sighting_receive sighting_report);
-my @PERMISSIONS = sort(@DEFAULT_PERMISSIONS, 'invite');
+my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write presence_read sighting_receive sighting_report standing_read);
+my @PERMISSIONS = sort(@DEFAULT_PERMISSIONS, 'invite', 'standing_write');
 my %PERMISSION = map { $_ => 1 } @PERMISSIONS;
 
 # Keep SQLite alliance queries and membership checks in the worker.

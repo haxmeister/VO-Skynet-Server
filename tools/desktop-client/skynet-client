@@ -17,6 +17,7 @@ use Skynet::Desktop::Connection;
 use Skynet::Desktop::Chat;
 use Skynet::Desktop::Asteroids;
 use Skynet::Desktop::Intelligence;
+use Skynet::Desktop::Standings;
 use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission bind_chat_send);
 
 my $host = '127.0.0.1';
@@ -56,6 +57,15 @@ my $asteroid_dirty = 1;
 my $intel = Skynet::Desktop::Intelligence->new;
 my ($intel_dirty, $refresh_presence, $next_intel_refresh) = (1, 0, 0);
 my $sim_sector;
+my $standings = Skynet::Desktop::Standings->new;
+my $intel_tab = 'live';
+my ($standing_dirty, $standing_clear_fields, $standing_filter) = (1, 1, '');
+
+# Drop standing records and editor fields when character or permission scope changes.
+sub clear_standings () {
+    $standings->set_access(undef, 0, 0);
+    ($standing_dirty, $standing_clear_fields, $standing_filter) = (1, 1, '');
+}
 
 # Record a bounded set of protocol messages for the inspector.
 sub log_message ($text) {
@@ -88,6 +98,7 @@ sub clear_chat () {
 sub clear_membership () {
     $asteroids->clear_private;
     $asteroid_dirty = 1;
+    clear_standings();
     $intel->set_access(undef, 0, 0);
     ($intel_dirty, $refresh_presence, $next_intel_refresh) = (1, 0, 0);
     $alliance = undef;
@@ -133,7 +144,11 @@ sub apply_membership ($message) {
     $intel->set_access($alliance ? $alliance->{id} : undef,
         has_permission($alliance, 'presence_read'), has_permission($alliance, 'sighting_receive'));
     $intel_dirty = 1;
-    $refresh_presence = 1 if $page eq 'intelligence' && $alliance;
+    if ($standings->set_access($alliance ? $alliance->{id} : undef,
+        has_permission($alliance, 'standing_read'), has_permission($alliance, 'standing_write'))) {
+        ($standing_clear_fields, $standing_filter, $standing_dirty) = (1, '', 1);
+    }
+    $refresh_presence = 1 if $page eq 'intelligence' && $intel_tab eq 'live' && $alliance;
     @members = @{ $message->{members} // [] };
     $membership_known = 1;
     $choices_dirty{member} = 1;
@@ -143,6 +158,30 @@ sub apply_membership ($message) {
 # Update the displayed identity and named choices from successful RPC replies.
 sub receive_message ($message, $bytes) {
     my $action = $message->{action} // '';
+    if ($action =~ /\Astanding\./) {
+        log_message('IN  ' . decode('UTF-8', Skynet::Protocol::encode({ action => $action,
+            (exists($message->{ok}) ? (ok => $message->{ok}) : ()) })));
+        if ($action eq 'standing.invalidated') {
+            clear_standings();
+            $refresh_alliance = 1 if $character;
+            return;
+        }
+        if ($action eq 'standing.changed') {
+            $standing_dirty = 1 if $standings->changed($message);
+            return;
+        }
+        if ($action eq 'standing.list_result') {
+            ($pending, $pending_quiet) = (undef, 0) if ($pending // '') eq 'standing.list';
+            $standing_dirty = 1 if $standings->finish($message);
+            return;
+        }
+        if ($action eq 'standing.set_result' || $action eq 'standing.remove_result') {
+            ($pending, $pending_quiet) = (undef, 0);
+            set_feedback($message->{ok} ? ($action eq 'standing.remove_result' ? 'Standing removed.' : 'Standing saved.')
+                : ($message->{error} // 'Standing change failed'), !$message->{ok});
+            return;
+        }
+    }
     if ($action eq 'sighting.reported') {
         log_message('IN  {"action":"sighting.reported","details":"[alliance data]"}');
         $intel_dirty = 1 if $character && $intel->record($message);
@@ -193,6 +232,7 @@ sub receive_message ($message, $bytes) {
     if (exists($message->{ok}) && !$message->{ok}) {
         if ($action eq 'alliance.status_result' && $page eq 'intelligence') {
             $intel->set_access(undef, 0, 0);
+            clear_standings();
             $intel_dirty = 1;
         }
         set_feedback($message->{error} // 'Request failed', 1);
@@ -306,6 +346,7 @@ sub connect_server () {
                 $asteroids->clear;
                 $asteroid_dirty = 1;
                 $intel->clear;
+                $standings->clear;
                 $intel_dirty = 1;
                 set_status('Disconnected');
                 set_feedback('Disconnected.') unless $feedback_error;
@@ -329,19 +370,20 @@ sub disconnect_server () {
     $asteroids->clear;
     $asteroid_dirty = 1;
     $intel->clear;
+    $standings->clear;
     $intel_dirty = 1;
     set_status('Disconnected');
 }
 
-# Send a test RPC, serialize account/alliance operations, and redact credentials in the log.
+# Send a test RPC, serialize identity-scoped operations, and redact private data in the log.
 sub send_rpc ($action = "system.ping", %fields) {
     unless ($client && $status eq 'Connected') {
         set_feedback('Connect to the server first', 1);
         return;
     }
-    if ($action =~ /\A(?:account|alliance)\./) {
+    if ($action =~ /\A(?:account|alliance|standing)\./) {
         if ($host ne '127.0.0.1' && $host ne '::1') {
-            set_feedback('Development account and alliance actions require a loopback address', 1);
+            set_feedback('Development identity and alliance actions require a loopback address', 1);
             return;
         }
         if ($pending) {
@@ -357,6 +399,7 @@ sub send_rpc ($action = "system.ping", %fields) {
     my %display = %$message;
     $display{password} = '[redacted]' if exists $display{password};
     $display{text} = '[chat text]' if $action eq 'chat.send';
+    %display = (action => $action, details => '[alliance data]') if $action =~ /\Astanding\./;
     log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
     return 1;
 }
@@ -393,9 +436,21 @@ sub refresh_data () {
     }
     elsif ($refresh_presence) {
         $refresh_presence = 0;
-        if ($page eq 'intelligence' && $intel->begin) {
+        if ($page eq 'intelligence' && $intel_tab eq 'live' && $intel->begin) {
             $intel->finish({ ok => 0, error => 'Not connected' }) unless send_rpc('presence.list');
             $intel_dirty = 1;
+        }
+    }
+    elsif ($page eq 'intelligence' && $intel_tab eq 'standings') {
+        my $query = $standings->begin;
+        if ($query) {
+            my ($text, $error) = ($feedback, $feedback_error);
+            if (send_rpc('standing.list', %$query)) {
+                $pending_quiet = 1;
+                set_feedback($text, $error);
+            }
+            else { $standings->finish({ ok => 0, error => 'Not connected' }) }
+            $standing_dirty = 1;
         }
     }
     if ($action) {
@@ -494,7 +549,7 @@ my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     replace_text($doc->get_element_by_id('address'), "$host:$port");
-    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids tab-intelligence intel-refresh intel-update intel-clear-sector intel-report connect disconnect ping database-ping counter-read counter-increment
+    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids tab-intelligence intel-live-tab intel-standings-tab standing-search-button standing-reload standing-set standing-remove intel-refresh intel-update intel-clear-sector intel-report connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
                      alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-ore-summary asteroid-previous asteroid-next)) {
@@ -509,13 +564,17 @@ my $ok = eval {
         [{ id => 'system', name => 'Systems' }, { id => 'sector', name => 'Sectors' }]);
     replace_choices($doc, 'asteroid-scope', 'Public only',
         [{ id => 'visible', name => 'Public + my alliance' }]);
+    replace_choices($doc, 'standing-choice', 'Choose standing',
+        [{ id => 'ally', name => 'Ally' }, { id => 'neutral', name => 'Neutral' }, { id => 'kos', name => 'KOS' }]);
     replace_choices($doc, 'permission-choice', 'Choose permission',
         [{ id => 'invite', name => 'Invite members' },
          { id => 'asteroid_read', name => 'Read asteroid data' },
          { id => 'asteroid_write', name => 'Submit asteroid scans' },
          { id => 'presence_read', name => 'View online characters' },
          { id => 'sighting_receive', name => 'Receive sightings' },
-         { id => 'sighting_report', name => 'Report sightings' }], 'invite');
+         { id => 'sighting_report', name => 'Report sightings' },
+         { id => 'standing_read', name => 'Read standings' },
+         { id => 'standing_write', name => 'Edit standings' }], 'invite');
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -637,6 +696,31 @@ my $ok = eval {
                     $chat_input->focus;
                 }
             }
+            if ($action eq 'intel-live-tab' || $action eq 'intel-standings-tab') {
+                $intel_tab = $action eq 'intel-live-tab' ? 'live' : 'standings';
+                $standing_dirty = 1;
+                $next_intel_refresh = 0;
+            }
+            if ($action eq 'standing-search-button') {
+                $standing_filter = $doc->get_element_by_id('standing-search')->get_attribute('value') // '';
+                $standing_dirty = 1;
+            }
+            if ($action eq 'standing-reload') {
+                $standings->restart;
+                $standing_dirty = 1;
+                $refresh_alliance = 1 if $character;
+            }
+            if (($action eq 'standing-set' || $action eq 'standing-remove') && $standings->can_write) {
+                my $name = $doc->get_element_by_id('standing-name')->get_attribute('value') // '';
+                if ($name !~ /\S/) { set_feedback('Enter a character name', 1) }
+                elsif ($action eq 'standing-remove') { send_rpc('standing.remove', name => $name) }
+                else {
+                    my $standing = selected_id($doc, 'standing-choice');
+                    send_rpc('standing.set', name => $name, standing => $standing,
+                        note => $doc->get_element_by_id('standing-note')->get_attribute('value') // '')
+                        if defined $standing;
+                }
+            }
             $next_intel_refresh = 0 if $action eq 'intel-refresh';
             if ($simulate_game && $game_session && $action eq 'intel-update') {
                 my $value = $doc->get_element_by_id('intel-sector')->get_attribute('value') // '';
@@ -712,6 +796,21 @@ my $ok = eval {
             $dirty = 0;
         }
 
+        if ($standing_dirty) {
+            if ($standing_clear_fields) {
+                $doc->get_element_by_id($_)->set_attribute('value', '') for qw(standing-name standing-note standing-search);
+                $standing_clear_fields = 0;
+            }
+            set_visible($doc, 'intel-live-view', $intel_tab eq 'live');
+            set_visible($doc, 'intel-standings-view', $intel_tab eq 'standings');
+            $doc->get_element_by_id("intel-$_-tab")->set_attribute('class',
+                $intel_tab eq $_ ? 'tab active' : 'tab') for qw(live standings);
+            set_visible($doc, 'standing-reader', $standings->can_read);
+            set_visible($doc, 'standing-editor', $standings->can_write);
+            replace_text($doc->get_element_by_id('standing-summary'), $standings->summary($standing_filter));
+            replace_log($doc->get_element_by_id('standing-results'), $standings->rows($standing_filter));
+            $standing_dirty = 0;
+        }
         if ($intel_dirty) {
             replace_text($doc->get_element_by_id('intel-presence-summary'), $intel->presence_summary);
             replace_log($doc->get_element_by_id('intel-presence-list'), $intel->presence_rows);

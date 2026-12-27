@@ -179,6 +179,25 @@ simulation controls appear only with an explicit game login in
 `--simulate-game` mode. Reports are test events, not verified VO sightings;
 the server does not save them.
 
+## Test character standings
+
+In **Intelligence**, choose **Standings**. Members with reading permission
+get the complete alliance list in small pages. Use **Search** to narrow
+the displayed rows by character name; the search uses the local cache.
+**Reload** fetches a new list. The first 100 matching rows are displayed.
+
+An administrator or a member with **Edit standings** can enter a character
+name (even one not registered with Skynet), choose Ally, Neutral or KOS,
+optionally enter a note, and click **Save**. **Remove** deletes that name's
+standing. There is no simulated game session requirement for editing.
+Unknown names have no record.
+
+Open a second client using a member of the same alliance and leave the
+Standings subtab open. Edits appear without a manual refresh. Change the
+member's **Read standings** or **Edit standings** grant in the Alliance tab
+to test access changes. Use a different alliance to verify that lists are
+independent. Standings survive server restarts.
+
 ## Asteroids
 
 Connect to Skynet and open the Asteroids tab. You do not need an account

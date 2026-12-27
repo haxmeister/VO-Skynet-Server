@@ -22,6 +22,7 @@ use Skynet::RPC::Chat;
 use Skynet::RPC::Asteroid;
 use Skynet::RPC::Presence;
 use Skynet::RPC::Sighting;
+use Skynet::RPC::Standing;
 use Skynet::Sector;
 
 # Create a server with its own loop, connection registry, and RPC router.
@@ -59,6 +60,7 @@ sub new ($class, %option) {
         asteroid => Skynet::RPC::Asteroid->new(server => $self),
         presence => Skynet::RPC::Presence->new(server => $self),
         sighting => Skynet::RPC::Sighting->new(server => $self),
+        standing => Skynet::RPC::Standing->new(server => $self),
     );
     return $self;
 }
@@ -124,6 +126,17 @@ sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance = undef)
         }
     }
     delete $self->{membership_pending}{$id};
+    $self->invalidate_standing_access($id);
+}
+
+# Tell sessions using the standing API to discard cached data and refresh their grants.
+sub invalidate_standing_access ($self, $id) {
+    for my $client (values %{ $self->{connections} }) {
+        next if $client->is_closed || !$client->data->{standing_watch};
+        my $character = $client->character or next;
+        next unless $character->id == $id;
+        eval { $client->send_message({ action => 'standing.invalidated' }); 1 } or $client->close;
+    }
 }
 
 # Keep the last reported in-game sector on its owning connection, not in SQLite.

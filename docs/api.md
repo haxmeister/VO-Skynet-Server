@@ -299,6 +299,8 @@ members of the same alliance.
 | `presence_read` | View online game characters and locations in the character's alliance | Yes |
 | `sighting_report` | Report game sightings to the character's alliance | Yes |
 | `sighting_receive` | Receive game sightings from the character's alliance | Yes |
+| `standing_read` | Read and receive alliance character standings | Yes |
+| `standing_write` | Assign and remove alliance character standings | No |
 
 Administrators have all supported permissions without explicit grants. All
 members can use alliance chat. A grant belongs to the character's
@@ -332,7 +334,7 @@ No additional parameters.
 ```
 
 ```json
-{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write","presence_read","sighting_receive","sighting_report"]}]}
+{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite","presence_read","sighting_receive","sighting_report","standing_read","standing_write"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write","presence_read","sighting_receive","sighting_report","standing_read"]}]}
 ```
 
 ### alliance.create
@@ -965,3 +967,125 @@ RPC, event, field or permission. Keep request examples as complete JSON
 objects. The API documentation test checks that the implemented RPCs
 are listed and that JSON examples parse. The server integration tests
 check the actual behavior.
+
+## Character standings
+
+These actions work with either a selected desktop character or a game
+session, on the local development listener. The server uses the selected
+character's current alliance; a supplied alliance ID or character ID cannot
+change the scope. A name does not have to belong to a linked Skynet character.
+Names are nonblank, at most 256 characters and compared case-insensitively
+for ASCII letters (like the current account database). Control characters
+and line separators are not allowed. Notes are optional, at most 512
+characters, and must also be plain single-line text.
+
+The standing values are `ally`, `neutral` and `kos`. Missing or removed
+records are **unknown**, not neutral. Each record contains `name`,
+`standing` and `note`. Standings and their revision survive a restart.
+Permissions to read and write are independent.
+
+### standing.get
+
+Look up a single character by name. Requires `standing_read`. An unknown
+character returns a successful response with `record: null`.
+
+```json
+{"action":"standing.get","name":"Visiting Pilot"}
+```
+
+```json
+{"action":"standing.get_result","ok":1,"alliance_id":5,"revision":2,"record":{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}}
+```
+
+### standing.list
+
+Load the list for a local cache. Requires `standing_read`. Start without
+arguments. Each page contains at most 16 records sorted by name, a revision
+and a continuation name (`next_after`, or null on the final page).
+
+```json
+{"action":"standing.list"}
+```
+
+```json
+{"action":"standing.list_result","ok":1,"alliance_id":5,"revision":2,"records":[{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}],"next_after":null}
+```
+
+If `next_after` is not null, pass it as `after` with the returned revision
+to request the next page.
+
+```json
+{"action":"standing.list","after":"Visiting Pilot","revision":2}
+```
+
+A change between pages causes an error ("Standings changed; restart list").
+Discard partial results and begin again. Do not use a partial cache for
+target lookup. A client should serialize standing requests with other
+identity-scoped requests and wait for a reply before requesting another page.
+
+### standing.set
+
+Assign or replace a standing. Requires `standing_write`. Omit the note for
+an empty note. Names with different ASCII letter case update the same record.
+Editors do not need reading permission, but they receive no private data
+unless they can read.
+
+```json
+{"action":"standing.set","name":"Visiting Pilot","standing":"ally","note":"Mining partner"}
+```
+
+```json
+{"action":"standing.set_result","ok":1,"alliance_id":5,"revision":2}
+```
+
+Each successful edit increments the revision, even if the stored value is
+unchanged. A live event may arrive before the result.
+
+### standing.remove
+
+Remove a standing, leaving the pilot unknown. Requires `standing_write`.
+Removing an absent record succeeds, also advancing the revision.
+
+```json
+{"action":"standing.remove","name":"Visiting Pilot"}
+```
+
+```json
+{"action":"standing.remove_result","ok":1,"alliance_id":5,"revision":3}
+```
+
+### standing.changed
+
+The server sends this event after a committed edit to connected,
+authenticated characters in the same confirmed alliance that currently
+have `standing_read`. The `record` is null for a removal; use `name` as
+the case-insensitive cache key.
+
+```json
+{"action":"standing.changed","alliance_id":5,"revision":3,"name":"Visiting Pilot","record":null}
+```
+
+For a set, `record` contains the complete new record. The client may apply
+a change to a complete cache only when the revision is exactly one higher
+than its current revision. Ignore duplicate/older revisions. For a gap or
+a change during paging, drop the incomplete cache and request a fresh list.
+Keep caches separate for each active connection and identity.
+
+### standing.invalidated
+
+The server sends this data-free event to sessions that have used the
+standing API when their selected character's standing permissions or
+membership change (including membership changes on another connection).
+An uncertain database write can also trigger invalidation for the alliance.
+Clients must clear all cached standing data and recheck membership and
+permissions before reloading. Clear the cache on logout, character
+selection and disconnection as well.
+
+```json
+{"action":"standing.invalidated"}
+```
+
+The future game plugin should load the cache after login, and use a local
+case-insensitive lookup on target selection. If the list is not ready,
+do not present a cached standing as current. No per-target server call
+is needed once the complete cache is loaded.

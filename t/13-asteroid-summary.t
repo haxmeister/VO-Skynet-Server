@@ -23,6 +23,8 @@ $db->do(q{INSERT INTO alliances (id, name, admin_character_id) VALUES (1, 'One',
 $db->do('UPDATE characters SET alliance_id=1 WHERE id IN (1,2)');
 $db->do('UPDATE characters SET alliance_id=2 WHERE id=3');
 # Simulate an existing version 6 database so default permission migration is tested.
+$db->do('DROP TABLE alliance_standings');
+$db->do('ALTER TABLE alliances DROP COLUMN standing_revision');
 $db->do('PRAGMA user_version = 6');
 
 # Insert a known public or private record with its recorded percentages.

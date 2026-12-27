@@ -98,7 +98,9 @@ sub member_rows ($members) {
                 . (has_permission($_, 'asteroid_write') ? ' (submit scans)' : '')
                 . (has_permission($_, 'presence_read') ? ' (presence)' : '')
                 . (has_permission($_, 'sighting_report') ? ' (report sightings)' : '')
-                . (has_permission($_, 'sighting_receive') ? ' (receive sightings)' : ''))
+                . (has_permission($_, 'sighting_receive') ? ' (receive sightings)' : '')
+                . (has_permission($_, 'standing_read') ? ' (read standings)' : '')
+                . (has_permission($_, 'standing_write') ? ' (edit standings)' : ''))
     } @$members;
 }
 

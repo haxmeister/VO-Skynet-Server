@@ -36,8 +36,8 @@ Membership changes pause private delivery to the affected character until
 the worker confirms the outcome. Additional live permission state can be
 added when a feature needs it.
 The implemented named permissions are `invite`, `asteroid_read`,
-`asteroid_write`, `presence_read`, `sighting_report` and
-`sighting_receive`. Store grants in
+`asteroid_write`, `presence_read`, `sighting_report`,
+`sighting_receive`, `standing_read` and `standing_write`. Store grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
 implemented permissions and may grant or revoke supported permissions for another
@@ -171,7 +171,9 @@ unifies public and alliance-owned asteroid records, migrating any version
 default asteroid reading grant for current members once. Version 8 seeds
 the new asteroid writing grant once, without restoring revoked read grants.
 Version 9 seeds the three new intelligence grants for current members once,
-without restoring revoked asteroid grants. Password hashing and
+without restoring revoked asteroid grants. Version 10 adds a per-alliance
+standing revision and standing records, and grants standing reading once.
+Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 
@@ -403,3 +405,23 @@ Use temporary databases and isolated network ports for automated tests. Test dis
 - Detailed wire response and error formats, permission catalog, and defaults beyond the agreed baseline.
 
 Do not let these open questions delay the minimal network foundation. Resolve each before implementing the feature it affects.
+
+## Character standings
+
+Store character standings in SQLite by alliance and character name, even if
+the named pilot has not joined Skynet. Names use the same ASCII case-insensitive
+comparison as linked character names. Ally, neutral and KOS are explicit
+values; a missing record means unknown. Include an optional note. A regular
+member can read by default; only administrators and delegated editors can
+write. The worker checks both the selected character and current grant.
+
+The worker returns a small bounded page of records and an alliance revision.
+Every committed edit increments that revision and selects the authorized
+readers in the same transaction. The main server sends the resulting event
+to those readers in the confirmed alliance, even if the editing session
+disconnects before the worker reply. When a member's standing grants or
+membership change, sessions that have used the standings API are notified
+to discard the cache. The client also clears standings when selecting a
+different identity or disconnecting. A revision gap or an invalidated
+snapshot causes a new list load. Thus the game can look up a target locally
+without a network request. No global or inter-alliance standing is implied.

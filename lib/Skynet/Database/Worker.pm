@@ -7,6 +7,7 @@ use DBD::SQLite::Constants qw(DBD_SQLITE_STRING_MODE_UNICODE_STRICT);
 use Skynet::Database::Account;
 use Skynet::Database::Alliance;
 use Skynet::Database::Asteroid;
+use Skynet::Database::Standing;
 
 # Open the SQLite database and initialize its small development schema.
 sub new ($class, $path) {
@@ -31,7 +32,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 9) {
+    elsif ($version < 1 || $version > 10) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -104,12 +105,20 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 9');
         $dbh->commit;
     }
+    if ($version < 10) {
+        $dbh->begin_work;
+        Skynet::Database::Standing->create_schema($dbh);
+        Skynet::Database::Alliance->seed_member_permission($dbh, 'standing_read');
+        $dbh->do('PRAGMA user_version = 10');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
         dbh => $dbh, accounts => Skynet::Database::Account->new($dbh),
         alliances => $alliances,
         asteroids => Skynet::Database::Asteroid->new($dbh, $alliances),
+        standings => Skynet::Database::Standing->new($dbh, $alliances),
     }, $class;
     $self->_counter;
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
@@ -119,6 +128,8 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
     $dbh->selectrow_array('SELECT id, sector, object_id, alliance_id FROM asteroids LIMIT 0');
     $dbh->selectrow_array('SELECT asteroid_id, ore, percentage FROM asteroid_ores LIMIT 0');
+    $dbh->selectrow_array('SELECT alliance_id, name, standing, note FROM alliance_standings LIMIT 0');
+    $dbh->selectrow_array('SELECT standing_revision FROM alliances LIMIT 0');
     return $self;
 }
 
@@ -178,6 +189,10 @@ sub execute ($self, $request) {
 
     # Resolve only the operations explicitly supported by each worker module.
     my %methods = (
+        'standing.get' => ['standings', 'get'],
+        'standing.list' => ['standings', 'list'],
+        'standing.set' => ['standings', 'set'],
+        'standing.remove' => ['standings', 'remove'],
         'asteroid.search' => ['asteroids', 'search'],
         'asteroid.summary' => ['asteroids', 'summary'],
         'asteroid.scan' => ['asteroids', 'scan'],

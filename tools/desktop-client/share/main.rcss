@@ -143,3 +143,7 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px;
 #intel-alliance-label { color: #efac63; margin-right: 12px; }
 #intel-presence-list { max-height: 200px; }
 #intel-sighting-list { max-height: 240px; }
+
+#intel-standings-view, #standing-reader, #standing-editor { display: none; }
+#standing-results { max-height: 250px; }
+#standing-note { width: 340px; }

@@ -24,6 +24,8 @@ $db->do('UPDATE characters SET alliance_id=1 WHERE id IN (1,2,5)');
 $db->do('UPDATE characters SET alliance_id=2 WHERE id=3');
 # Model a version 8 database. Desk Only has an earlier revoked asteroid grant.
 $db->do(q{INSERT INTO alliance_permissions VALUES (1,2,'asteroid_read'),(1,2,'asteroid_write'),(1,5,'asteroid_read')});
+$db->do('DROP TABLE alliance_standings');
+$db->do('ALTER TABLE alliances DROP COLUMN standing_revision');
 $db->do('PRAGMA user_version=8');
 $db->disconnect;
 
@@ -115,7 +117,7 @@ my $guest = peer();
 my $second = login('Member', 'Member');
 
 is_deeply(call($desk, 'alliance.status')->{alliance}{permissions},
-    ['asteroid_read', 'presence_read', 'sighting_receive', 'sighting_report'],
+    ['asteroid_read', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read'],
     'migration adds only the new grants, without restoring revoked asteroid write');
 is_deeply([sort keys %{online($desk)}], [1,2], 'only own alliance game characters online, duplicate sessions collapsed');
 is(online($desk)->{2}{sector}, undef, 'unreported sector is unknown');
@@ -195,11 +197,11 @@ $server->start;
 $founder = login('Founder', 'Founder');
 $member = login('Member', 'Member');
 is_deeply(call($member, 'alliance.status')->{alliance}{permissions},
-    ['asteroid_read', 'asteroid_write'], 'revoked intelligence grants remain revoked after restart');
+    ['asteroid_read', 'asteroid_write', 'standing_read'], 'revoked intelligence grants remain revoked after restart');
 is(online($founder)->{1}{sector}, undef, 'presence locations are not persisted');
 ok(!call($member, 'presence.list')->{ok}, 'revoked presence permission survives restart');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 9, 'version 8 migrated to 9');
+is($db->selectrow_array('PRAGMA user_version'), 10, 'version 8 migrated to 10');
 $db->disconnect;
 done_testing;
