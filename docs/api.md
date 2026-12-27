@@ -93,6 +93,11 @@ Use disposable local test passwords. Do not use a VO password or a
 password used elsewhere. Do not expose the development server to the
 public internet. The game character identity is not yet verified by VO.
 
+Account login and registration on this connection use game credentials
+only. Website credentials have a separate database login. There is no
+website signup, login or credential-change RPC on the game connection.
+The planned HTTPS account website is not yet available.
+
 The server holds the account and selected character on each connection.
 Do not send a claimed sender identity, account ID, alliance ID or
 permissions to authorize an action. The server checks its own state.

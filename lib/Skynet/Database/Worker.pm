@@ -32,7 +32,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 11) {
+    elsif ($version < 1 || $version > 12) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -118,6 +118,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 11');
         $dbh->commit;
     }
+    if ($version < 12) {
+        $dbh->begin_work;
+        Skynet::Database::Account->create_web_schema($dbh);
+        $dbh->do('PRAGMA user_version = 12');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -128,6 +134,7 @@ sub new ($class, $path) {
     }, $class;
     $self->_counter;
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
+    $dbh->selectrow_array('SELECT player_id, username, password_hash FROM player_web_credentials LIMIT 0');
     $dbh->selectrow_array('SELECT id, player_id, name, alliance_id FROM characters LIMIT 0');
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');

@@ -76,7 +76,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 10 Skynet databases are migrated to version 11
+database. Version 1 through 11 Skynet databases are migrated to version 12
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -85,6 +85,8 @@ reading and writing permissions, respectively, once. Version 9 adds the
 new default presence and sighting grants. Version 10 adds alliance standing records
 and the default standing reading grant. Version 11 adds independent warranty
 expiration times to those records, preserving existing standings and grants.
+Version 12 adds separate website login credentials. Existing game accounts
+keep their IDs and passwords; they receive no website login automatically.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -106,6 +108,12 @@ Do not expose this development listener to the public internet.
 only with a listener on `127.0.0.1` or `::1`. Use a disposable test
 password, not a VO password or a password used anywhere else. The
 transport is still plain TCP and character ownership is not verified.
+
+The database now supports separate website and game credentials for the
+same player. Website passwords must differ from game passwords. Website
+login and account setup are private database operations, not game RPCs.
+The HTTPS account website, password changes and session revocation are
+not implemented yet. The existing development restrictions still apply.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

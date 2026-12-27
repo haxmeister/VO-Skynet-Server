@@ -175,7 +175,10 @@ without restoring revoked asteroid grants. Version 10 adds a per-alliance
 standing revision and standing records, and grants standing reading once.
 Version 11 adds warranty expiration timestamps without changing the base
 standing, revision or previous permission grants. Warranty editing is not
-a default member grant.
+a default member grant. Version 12 adds a separate `player_web_credentials`
+table linked to the existing player ID. The `players` username and password
+hash remain game-only. Migration does not grant website access to any
+existing account.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
@@ -247,6 +250,32 @@ Begin each named function with a short comment that explains its purpose. Keep c
 
 Prefer composition and clear responsibilities. Use Stream subclassing where it helps reuse Linux::Event framing and tuning; do not wrap a Stream in another connection object. Keep executable scripts thin.
 
+## Website account ownership
+
+The planned account website at intergalactic-trade.org will use HTTPS.
+Each player has one permanent player ID and two separate logins:
+
+- The website login controls the account and its game credentials.
+- The game login is used by the VO plugin (and the current desktop client).
+  It cannot manage website ownership.
+
+The usernames may match or differ, but the passwords must differ. Store
+independently salted Argon2id hashes in separate tables. Only the private
+database code may create website credentials or verify website passwords.
+The game RPC and its worker operation list do not expose those methods.
+New managed accounts create both logins in one transaction. Existing
+development accounts can gain website credentials only through a trusted
+provisioning process; knowing a game password must never prove that someone
+owns the website account.
+
+Next, build a secure account service for the website, including changing
+game credentials and ending existing game sessions when game credentials
+change. The website must not send website passwords over the game
+connection. The game connection currently uses plain TCP; interception
+can still expose game credentials and messages. This design limits the
+damage to account ownership, but does not encrypt the game connection.
+The website and remote authentication are not yet implemented.
+
 ## Connections, players, and characters
 
 A Skynet player account is independent of a Vendetta Online character. A player can own multiple characters. Each character has its own alliance membership and alliance permissions. A player can use the desktop client without having an active game character.
@@ -279,7 +308,7 @@ The server must use the authenticated player and selected character instead of t
 
 ## Protocol and RPC
 
-Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. Keep TLS optional during development until its effect on VO frame performance is measured. Plain TCP does not protect credentials or private messages from interception; the production authentication and encryption choices remain open. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. For these local tests, any nonempty password is accepted; production password requirements remain open. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; do not enable remote login until the remaining authentication design is implemented. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. For these local tests, any nonempty password is accepted; production password requirements remain open. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
 
 Actions use a category and method name, such as:
 

@@ -29,6 +29,7 @@ $db->do('UPDATE characters SET alliance_id=2 WHERE id=3');
 $db->do(q{INSERT INTO alliance_permissions VALUES (1,2,'asteroid_read'),(1,2,'asteroid_write'),(1,5,'asteroid_read')});
 $db->do('DROP TABLE alliance_standings');
 $db->do('ALTER TABLE alliances DROP COLUMN standing_revision');
+$db->do('DROP TABLE player_web_credentials');
 $db->do('PRAGMA user_version=9');
 $db->disconnect;
 
@@ -224,7 +225,7 @@ is(call($founder, 'standing.list')->{revision}, $revision, 'revision persisted')
 is(call($other, 'standing.get', name => 'No Account Pilot')->{record}{standing}, 'ally', 'independent standing persisted');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 11, 'v9 migrated to v11');
+is($db->selectrow_array('PRAGMA user_version'), 12, 'v9 migrated to v12');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

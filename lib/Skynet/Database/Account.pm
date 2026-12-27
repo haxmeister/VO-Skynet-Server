@@ -28,6 +28,18 @@ sub create_schema ($class, $dbh) {
     });
 }
 
+# Version 12 adds website credentials without changing existing player IDs.
+# The old players.username and players.password_hash remain game-only.
+sub create_web_schema ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE player_web_credentials (
+            player_id INTEGER PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+            username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            password_hash TEXT NOT NULL
+        )
+    });
+}
+
 # Read 16 random bytes from the Linux kernel for a unique password salt.
 sub _salt ($self) {
     open my $random, '<:raw', '/dev/urandom' or die "Cannot open random source\n";
@@ -46,7 +58,7 @@ sub _hash_password ($self, $password) {
     return argon2id_pass(encode_utf8($password), $self->_salt, 2, '19M', 1, 32);
 }
 
-# Create a unique account with a salted password hash.
+# Create a game-only development account with a salted password hash.
 sub register ($self, $params) {
     my $dbh = $self->{dbh};
     my $hash = $self->_hash_password($params->{password});
@@ -61,7 +73,98 @@ sub register ($self, $params) {
     } };
 }
 
-# Verify account credentials and attach the current game character when supplied.
+# Validate credentials at this private database boundary.
+sub _valid_credentials ($self, $username, $password) {
+    return defined($username) && !ref($username)
+        && $username =~ /\A[A-Za-z0-9_]{3,32}\z/
+        && defined($password) && !ref($password) && length($password);
+}
+
+# Provision website ownership for an existing player ONCE.
+# This is a trusted server-side operation, never an in-game RPC.
+# Do not use a successful game login as proof of website ownership.
+sub provision_web_credentials ($self, $params) {
+    my ($id, $username, $password) = @$params{qw(player_id username password)};
+    return { ok => 0, error => 'Invalid website credentials or player ID' }
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,18}\z/
+        && $self->_valid_credentials($username, $password);
+
+    my $dbh = $self->{dbh};
+    my ($game_hash) = $dbh->selectrow_array(
+        'SELECT password_hash FROM players WHERE id = ?', undef, $id,
+    );
+    return { ok => 0, error => 'Player not found' } unless defined $game_hash;
+    return { ok => 0, error => 'Website and game passwords must be different' }
+        if argon2id_verify($game_hash, encode_utf8($password));
+
+    my $hash = $self->_hash_password($password);
+    my $inserted = $dbh->do(q{
+        INSERT INTO player_web_credentials (player_id, username, password_hash)
+        VALUES (?, ?, ?) ON CONFLICT DO NOTHING
+    }, undef, $id, $username, $hash);
+    return { ok => 0, error => 'Website credentials already exist or username is in use' }
+        unless $inserted > 0;
+    return { ok => 1, result => { player_id => 0 + $id, username => $username } };
+}
+
+# Create a new player and both sets of credentials as one private operation.
+# If either username is taken, do not leave behind a partial account.
+sub register_managed ($self, $params) {
+    my ($game_username, $game_password, $web_username, $web_password) =
+        @$params{qw(game_username game_password web_username web_password)};
+    return { ok => 0, error => 'Invalid account credentials' }
+        unless $self->_valid_credentials($game_username, $game_password)
+        && $self->_valid_credentials($web_username, $web_password);
+    return { ok => 0, error => 'Website and game passwords must be different' }
+        if encode_utf8($game_password) eq encode_utf8($web_password);
+
+    my $dbh = $self->{dbh};
+    my $reply;
+    $dbh->begin_work;
+    my $completed = eval {
+        $reply = $self->register({ username => $game_username, password => $game_password });
+        if ($reply->{ok}) {
+            my $player = $reply->{result}{player};
+            $reply = $self->provision_web_credentials({
+                player_id => $player->{id}, username => $web_username,
+                password => $web_password,
+            });
+        }
+        if ($reply->{ok}) {
+            $dbh->commit;
+        }
+        else {
+            $dbh->rollback;
+        }
+        1;
+    };
+    unless ($completed) {
+        eval { $dbh->rollback unless $dbh->{AutoCommit} };
+        die "Managed account registration failed\n";
+    }
+    return $reply;
+}
+
+# Authenticate website ownership only. Never attach a game character here.
+sub login_web ($self, $params) {
+    my ($username, $password) = @$params{qw(username password)};
+    return { ok => 0, error => 'Invalid username or password' }
+        unless $self->_valid_credentials($username, $password);
+    my $account = $self->{dbh}->selectrow_hashref(
+        'SELECT player_id, username, password_hash FROM player_web_credentials WHERE username = ?',
+        undef, $username,
+    );
+    # Use a dummy hash for unknown website usernames.
+    my $hash = $account ? $account->{password_hash}
+        : ($self->{dummy_web_hash} //= $self->_hash_password('unknown website account'));
+    my $matches = argon2id_verify($hash, encode_utf8($password));
+    return { ok => 0, error => 'Invalid username or password' }
+        unless $account && $matches;
+    delete $account->{password_hash};
+    return { ok => 1, result => $account };
+}
+
+# Verify game credentials and attach the current game character when supplied.
 sub login ($self, $params) {
     my $player = $self->{dbh}->selectrow_hashref(
         'SELECT id, username, password_hash FROM players WHERE username = ?',

@@ -191,7 +191,7 @@ $server->stop;
 
 # Inspect the migrated database only from the test; the server never opens it.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 11, 'v1 database migrated to 11');
+is($dbh->selectrow_array('PRAGMA user_version'), 12, 'v1 database migrated to 12');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 17, 'migration preserves counter');
 my $hashes = $dbh->selectcol_arrayref('SELECT password_hash FROM players ORDER BY id');
 is(scalar @$hashes, 2, 'two hashed credentials stored');
@@ -200,11 +200,22 @@ for my $hash (@$hashes) {
     isnt($hash, $password, 'plaintext password not stored');
 }
 isnt($hashes->[0], $hashes->[1], 'same password has different salts');
+# Provision website ownership while the development server is stopped.
+# The existing game account and its password hash are not replaced.
+require Skynet::Database::Account;
+my $accounts = Skynet::Database::Account->new($dbh);
+ok($accounts->provision_web_credentials({
+    player_id => $player->{id}, username => 'Alice',
+    password => 'separate website test password',
+})->{ok}, 'trusted provisioning adds separate website credentials');
 $dbh->disconnect;
 is((stat($path))[2] & 0777, 0600, 'database file restricted to its owner');
 
 start_server();
 my $again = connect_peer();
+ok(!login($again, 'Alice', 'separate website test password')->{ok},
+    'website password cannot log into the game RPC');
+ok(!status($again)->{player}, 'website credentials do not establish game identity');
 is_deeply(login($again, 'Alice')->{player}, $player, 'account persists across restart');
 is_deeply(call($again, 'character_list')->{characters}, [$first, $second], 'characters persist across restart');
 $server->stop;
