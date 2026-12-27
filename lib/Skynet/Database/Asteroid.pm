@@ -143,15 +143,54 @@ sub import_flyboy ($self, $path) {
     return { asteroids => $rows, percentages => $percentages };
 }
 
-# Validate a public search and return one bounded page with recorded ore composition.
+# Group the complete matching set by system or sector before applying the page limit.
+# The FROM and WHERE clauses are built by search() from fixed SQL and bound values.
+sub _group_search ($self, $group_by, $from, $where, $bind, $has_ore, $offset) {
+    my $key = $group_by eq 'system'
+        ? '(a.sector - 1) / ' . Skynet::Sector::SECTORS_PER_SYSTEM() . ' + 1'
+        : 'a.sector';
+    my $select = "SELECT $key AS group_id, count(*) AS count";
+    $select .= ', max(o.percentage) AS best_percentage' if $has_ore;
+    my $order = $has_ore ? 'best_percentage DESC, count DESC, group_id' : 'count DESC, group_id';
+    my $sql = "$select $from WHERE " . join(' AND ', @$where)
+        . " GROUP BY group_id ORDER BY $order LIMIT ? OFFSET ?";
+    my $groups = $self->{dbh}->selectall_arrayref($sql, { Slice => {} },
+        @$bind, PAGE_SIZE + 1, 0 + $offset);
+    my $more = @$groups > PAGE_SIZE;
+    pop @$groups if $more;
+    for my $group (@$groups) {
+        my $id = 0 + delete($group->{group_id});
+        $group->{count} = 0 + $group->{count};
+        $group->{best_percentage} = 0 + $group->{best_percentage} if $has_ore;
+        if ($group_by eq 'system') {
+            $group->{system_id} = $id;
+            $group->{name} = Skynet::Sector::system_name($id) // "System $id";
+        }
+        else {
+            $group->{sector} = $id;
+            $group->{name} = Skynet::Sector::label($id);
+        }
+    }
+    return { ok => 1, result => {
+        group_by => $group_by, groups => $groups, offset => 0 + $offset,
+        next_offset => $more ? $offset + PAGE_SIZE : undef, scope => 'public',
+    } };
+}
+
+# Validate a public search and return a page of individual asteroids or location summaries.
 sub search ($self, $params) {
-    my ($sector, $system, $name, $minimum, $offset) = @{$params}{qw(sector system ore minimum offset)};
+    my ($sector, $system, $name, $minimum, $offset, $group_by) =
+        @{$params}{qw(sector system ore minimum offset group_by)};
+    return { ok => 0, error => 'Group by system, sector or asteroid' }
+        if exists($params->{group_by}) && (!defined($group_by) || ref($group_by)
+            || $group_by !~ /\A(?:system|sector|asteroid)\z/);
+    $group_by //= 'asteroid';
     return { ok => 0, error => 'Choose either a system or a sector, not both' }
         if exists($params->{sector}) && exists($params->{system});
     my $range;
     if (exists $params->{system}) {
         $range = Skynet::Sector::system_range($system);
-        return { ok => 0, error => 'Enter a known system name such as Odia' } unless $range;
+        return { ok => 0, error => 'Enter a system name such as Odia or a numeric system ID' } unless $range;
     }
     if (exists $params->{sector}) {
         $sector = Skynet::Sector::id($sector);
@@ -161,7 +200,7 @@ sub search ($self, $params) {
     return { ok => 0, error => 'Choose a known ore type' }
         if exists($params->{ore}) && (!defined($name) || ref($name) || !$ore{$name});
     return { ok => 0, error => 'Enter a system or sector, or choose an ore type' }
-        unless defined($sector) || $range || defined($name);
+        unless defined($sector) || $range || defined($name) || $group_by ne 'asteroid';
     return { ok => 0, error => 'Minimum percentage requires an ore type and must be 0 to 100' }
         if exists($params->{minimum}) && (!defined($name) || !_valid_percentage($minimum));
     $minimum //= 0;
@@ -171,15 +210,15 @@ sub search ($self, $params) {
     $offset //= 0;
 
     my @where = ('a.alliance_id IS NULL');
-    my (@bind, $sql, $order);
+    my (@bind, $from, $order);
     if (defined $name) {
-        $sql = 'SELECT a.id, a.sector, a.object_id FROM asteroid_ores AS o JOIN asteroids AS a ON a.id = o.asteroid_id';
+        $from = 'FROM asteroid_ores AS o JOIN asteroids AS a ON a.id = o.asteroid_id';
         push @where, 'o.ore = ?', 'o.percentage >= ?';
         push @bind, $name, 0 + $minimum;
         $order = 'o.percentage DESC, a.sector, a.object_id';
     }
     else {
-        $sql = 'SELECT a.id, a.sector, a.object_id FROM asteroids AS a';
+        $from = 'FROM asteroids AS a';
         $order = 'a.sector, a.object_id';
     }
     if (defined $sector) {
@@ -190,7 +229,10 @@ sub search ($self, $params) {
         push @where, 'a.sector BETWEEN ? AND ?';
         push @bind, @$range;
     }
-    $sql .= ' WHERE ' . join(' AND ', @where)
+    # Apply the same authorization and filters whether grouping or listing individual rocks.
+    return $self->_group_search($group_by, $from, \@where, \@bind, defined($name), $offset)
+        if $group_by ne 'asteroid';
+    my $sql = "SELECT a.id, a.sector, a.object_id $from WHERE " . join(' AND ', @where)
         . " ORDER BY $order LIMIT ? OFFSET ?";
     my $dbh = $self->{dbh};
     my $matches = $dbh->selectall_arrayref($sql, { Slice => {} }, @bind, PAGE_SIZE + 1, 0 + $offset);

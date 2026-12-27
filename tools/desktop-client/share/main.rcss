@@ -127,6 +127,7 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px;
 #asteroid-sector { width: 220px; }
 #asteroid-ore { width: 170px; }
 #asteroid-minimum { width: 95px; }
+#asteroid-group-by { width: 130px; }
 #asteroid-results {
     display: block;
     height: 320px;

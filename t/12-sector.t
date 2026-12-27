@@ -49,4 +49,8 @@ ok(!defined(Skynet::Sector::system_id('5597')), 'numeric sector is not a system 
 ok(!defined(Skynet::Sector::system_id('Odia M-14')), 'exact location is not a whole system');
 ok(!defined(Skynet::Sector::system_range('Atlantis')), 'unknown system rejected');
 ok(!defined(Skynet::Sector::system_range([])), 'non-string system rejected');
+is(Skynet::Sector::system_number(31), 31, 'explicit numeric system can be unmapped');
+is_deeply(Skynet::Sector::system_range(31), [7681, 7936], 'numeric system range works for unknown names');
+ok(!defined(Skynet::Sector::system_range(0)), 'invalid numeric system rejected');
+ok(!defined(Skynet::Sector::system_range(8388609)), 'numeric system outside supported range rejected');
 done_testing;

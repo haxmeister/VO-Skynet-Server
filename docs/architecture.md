@@ -91,7 +91,12 @@ into the public scope, preserving all data. Public searches need no login
 and return up to 50 results per page. Location searches accept an entire system such as `Odia` or a sector such
 as `Odia M-14` or a numeric sector ID. A system search uses the inclusive
 range of 256 sector IDs. The database and wire results still use numeric
-IDs; the desktop client displays game map locations. Scan submission and alliance-private
+IDs; the desktop client displays game map locations. The search API also
+supports grouping by system or sector before pagination, counting all
+matching asteroids per location and returning the best matching ore
+percentage if requested. Future in-game text commands can narrow from
+system to sector to individual asteroids without paging through rocks
+from a single location. Scan submission and alliance-private
 search RPCs have not been implemented yet.
 
 ## Processes

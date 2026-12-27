@@ -2,6 +2,8 @@ package Skynet::Sector;
 
 use v5.36;
 
+use constant SECTORS_PER_SYSTEM => 256;
+
 # Vendetta Online uses 256 sector IDs per system, in a 16-by-16 grid.
 # The system order was checked against the original voce universe.json map.
 my @systems = (
@@ -36,10 +38,20 @@ sub system_name ($id) {
     return $systems[$id];
 }
 
-# Return the inclusive sector ID range for a named system.
+# Resolve a named or explicitly numeric system filter, including unmapped systems.
+sub system_number ($system) {
+    my $named = system_id($system);
+    return $named if defined $named;
+    return unless _numeric_id($system) && ($system - 1) * SECTORS_PER_SYSTEM < 2147483647;
+    return 0 + $system;
+}
+
+# Return the inclusive sector ID range for a system.
 sub system_range ($system) {
-    my $id = system_id($system) or return;
-    return [($id - 1) * 256 + 1, $id * 256];
+    my $id = system_number($system) or return;
+    my $end = $id * SECTORS_PER_SYSTEM;
+    $end = 2147483647 if $end > 2147483647;
+    return [($id - 1) * SECTORS_PER_SYSTEM + 1, $end];
 }
 
 # Return the sector ID for a number or a named location such as Odia M-14.
@@ -50,17 +62,17 @@ sub id ($location) {
     my ($system, $column, $row) = $location =~ /\A(.+?)[\s-]+([A-P])\s*-?\s*(1[0-6]|[1-9])\z/i;
     return unless defined $row;
     my $system_id = system_id($system) or return;
-    return ($system_id - 1) * 256 + ($row - 1) * 16 + ord(uc($column)) - ord('A') + 1;
+    return ($system_id - 1) * SECTORS_PER_SYSTEM + ($row - 1) * 16 + ord(uc($column)) - ord('A') + 1;
 }
 
 # Convert a numeric sector ID into a system name and map grid coordinates.
 sub name ($sector) {
     return unless _numeric_id($sector);
     my $zero = $sector - 1;
-    my $system_id = int($zero / 256) + 1;
+    my $system_id = int($zero / SECTORS_PER_SYSTEM) + 1;
     return if $system_id > $#systems || !defined($systems[$system_id]);
     my $column = chr(ord('A') + $zero % 16);
-    my $row = int(($zero % 256) / 16) + 1;
+    my $row = int(($zero % SECTORS_PER_SYSTEM) / 16) + 1;
     return "$systems[$system_id] $column-$row";
 }
 

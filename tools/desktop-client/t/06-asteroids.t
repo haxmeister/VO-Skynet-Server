@@ -62,6 +62,24 @@ $search->finish({ ok => 1, scope => 'public', offset => 0, next_offset => 50, as
 like($search->summary, qr/Odia \(all sectors\).*Ferric >= 80%/, 'whole system summary shows scope and filters');
 is_deeply($search->page('next'), { system => 'odia', ore => 'Ferric', minimum => 80, offset => 50 },
     'paging preserves system filter');
+$search->begin({ ore => 'Ferric', minimum => 80, group_by => 'system' });
+$search->finish({ ok => 1, scope => 'public', group_by => 'system', offset => 0, next_offset => 50, groups => [
+    { system_id => 22, name => 'Odia', count => 422, best_percentage => 100 },
+    { system_id => 19, name => 'Dau', count => 1, best_percentage => 85 },
+] });
+is_deeply([$search->rows], [
+    'Odia | 422 matching asteroids | Best Ferric 100%',
+    'Dau | 1 matching asteroid | Best Ferric 85%',
+], 'system summary shows counts and best ore');
+like($search->summary, qr/Showing 1-2 systems/, 'summary counts distinct systems');
+is_deeply($search->page('next'), { ore => 'Ferric', minimum => 80, group_by => 'system', offset => 50 },
+    'group paging retains grouping and filters');
+$search->begin({ system => 'Odia', group_by => 'sector' });
+$search->finish({ ok => 1, scope => 'public', group_by => 'sector', offset => 0, groups => [
+    { sector => 5597, name => 'Odia M-14', count => 55 },
+] });
+is_deeply([$search->rows], ['Odia M-14 | 55 matching asteroids'], 'system drill-down without ore maximum');
+like($search->summary, qr/Showing 1-1 sector$/, 'sector summary counts distinct sectors');
 $search->begin({ sector => 6 });
 $search->clear;
 ok(!$search->finish({ ok => 1 }), 'disconnected search ignores late reply');

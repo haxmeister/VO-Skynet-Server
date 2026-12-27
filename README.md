@@ -262,10 +262,11 @@ Use the **Asteroids** tab in the desktop client, or send a search RPC:
 {"action":"asteroid.search","system":"Odia","ore":"Ferric","minimum":80}
 ```
 
-The optional fields are `system` (a system name such as `Odia`), `sector`
+The optional fields are `system` (a name such as `Odia` or numeric system ID), `sector`
 (a game location such as `Odia M-14` or its numeric ID, such as `5597`),
 `ore` (exact ore name), `minimum` (0-100, defaults to 0 when an ore is
-chosen), and `offset` (defaults to 0). Supply a system, a sector, an ore,
+chosen), `group_by` (described below), and `offset` (defaults to 0). For an
+individual asteroid search, supply a system, a sector, an ore,
 or combine one location filter with an ore. Do not supply both system
 and sector. A minimum requires an ore type. The desktop location field
 accepts a system name or an individual sector.
@@ -279,6 +280,52 @@ searches list them in object ID order. Each page contains at most 50 asteroids;
 use `next_offset` with the same filters to fetch the next page. The desktop
 client handles paging and displays sector names and grid coordinates for you.
 Unmapped sector IDs remain numeric rather than being given invented names.
+
+### Narrowing a search
+
+Choose `group_by: "system"` or `group_by: "sector"` to receive one result
+per matching location instead of many results from the same place.
+Omitting it, or using `"asteroid"`, returns individual asteroid records
+as before.
+
+For example, a future game text command can first request matching systems:
+
+```json
+{"action":"asteroid.search","ore":"Ferric","minimum":80,"group_by":"system"}
+```
+
+Then list matching sectors inside a chosen system:
+
+```json
+{"action":"asteroid.search","ore":"Ferric","minimum":80,"system":"Odia","group_by":"sector"}
+```
+
+Finally request individual asteroids in the selected sector:
+
+```json
+{"action":"asteroid.search","ore":"Ferric","minimum":80,"sector":"Odia M-14"}
+```
+
+Grouped replies use the same action, scope and pagination fields, with
+`group_by` and a `groups` array instead of `asteroids`. Each group has a
+`name`, a numeric `system_id` or `sector`, and a `count` of all matching
+asteroids in that location. With an ore filter, it also has
+`best_percentage`, the highest matching percentage. For example, one group in
+the system summary is:
+
+```json
+{"system_id":22,"name":"Odia","count":422,"best_percentage":100}
+```
+
+Grouping happens before pagination, so counts include every matching
+asteroid, not just the first 50. A page contains up to 50 distinct
+locations. Ore searches rank locations by highest percentage, then match
+count. Without an ore filter, groups rank by match count; ties use the
+numeric location ID. Grouped searches may omit all filters to browse
+known public locations. Pass the returned numeric ID in the next search's
+`system` or `sector` field, or use its name for mapped locations.
+
+The desktop client's **Show** selector lets you test all three modes.
 
 The search treats all public records the same, regardless of their origin.
 The future scan RPC will update existing public records for everyone and

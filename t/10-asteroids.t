@@ -145,12 +145,31 @@ is_deeply(rpc('asteroid.search', system => 'Sol II', ore => 'Aquean', minimum =>
     { sector => 256, object_id => 1, ores => { Aquean => 100 } },
 ], 'ore filter searches only the requested system');
 is_deeply(rpc('asteroid.search', system => 'Odia')->{asteroids}, [], 'known system with no records is empty');
+my $systems = rpc('asteroid.search', ore => 'Xithricite', minimum => 80, group_by => 'system');
+is($systems->{group_by}, 'system', 'system grouping returned');
+is_deeply($systems->{groups}, [
+    { system_id => 1, name => 'Sol II', count => 56, best_percentage => 99.5 },
+], 'groups count all matching records rather than only first page');
+is_deeply(rpc('asteroid.search', system => 'Sol II', ore => 'Xithricite', minimum => 80, group_by => 'sector')->{groups}, [
+    { sector => 6, name => 'Sol II F-1', count => 1, best_percentage => 99.5 },
+    { sector => 5, name => 'Sol II E-1', count => 55, best_percentage => 82 },
+], 'sector grouping ranks the best matching asteroid and counts other matches');
+is_deeply(rpc('asteroid.search', group_by => 'system')->{groups}, [
+    { system_id => 1, name => 'Sol II', count => 59 },
+    { system_id => 2, name => 'Betheshee', count => 1 },
+], 'unfiltered system summary counts all public asteroids without an ore maximum');
+is_deeply(rpc('asteroid.search', system => 2, group_by => 'sector')->{groups}, [
+    { sector => 257, name => 'Betheshee A-1', count => 1 },
+], 'numeric system results can be used for drill-down');
+is_deeply(rpc('asteroid.search', sector => 6, group_by => 'asteroid')->{asteroids},
+    rpc('asteroid.search', sector => 6)->{asteroids}, 'explicit asteroid grouping retains original result shape');
+
 is_deeply(rpc('asteroid.search', sector => 999)->{asteroids}, [], 'unknown sector returns empty results');
 is_deeply(rpc('asteroid.search', ore => 'Xithricite', offset => 100)->{asteroids}, [], 'out-of-range page is empty');
 for my $query ({}, {sector=>0}, {sector=>'1 OR 1=1'}, {sector=>'Odia Q-1'}, {ore=>'bad'}, {sector=>5, minimum=>10},
                {ore=>'Xithricite', minimum=>101}, {ore=>'Xithricite', minimum=>-1},
                {ore=>'Xithricite', minimum=>[]}, {sector=>5, offset=>-1}, {sector=>undef}, {system=>'Atlantis'}, {system=>[]},
-               {system=>undef}, {system=>'Odia', sector=>5597}, {system=>'Odia', minimum=>20}) {
+               {system=>undef}, {system=>'Odia', sector=>5597}, {system=>'Odia', minimum=>20}, {group_by=>'invalid'}, {group_by=>undef}, {group_by=>[]}, {group_by=>'asteroid'}) {
     my $reply = rpc('asteroid.search', %$query);
     ok(!$reply->{ok} && $reply->{error}, 'invalid search rejected');
 }
@@ -165,5 +184,28 @@ is($inspect->selectrow_array('SELECT username FROM players WHERE id = 1'), 'pilo
 is($inspect->selectrow_array('SELECT count(*) FROM asteroids'), 60, 'all rows persisted without duplicates');
 is($inspect->selectrow_array('SELECT count(*) FROM asteroid_ores'), 61, 'only recorded ore values persisted');
 is_deeply($inspect->selectall_arrayref('PRAGMA foreign_key_check'), [], 'ore foreign keys intact');
+# Create more than one page of distinct locations, plus a dense first sector.
+$inspect->begin_work;
+my $add = $inspect->prepare('INSERT INTO asteroids (sector, object_id) VALUES (?, ?)');
+$add->execute($_, 1) for 5377 .. 5436;
+$add->execute(5377, $_) for 2 .. 70;
+$inspect->commit;
 $inspect->disconnect;
+$worker = Skynet::Database::Worker->new($database);
+my $groups = $worker->execute({
+    id => 1, operation => 'asteroid.search', params => { system => 'Odia', group_by => 'sector' },
+})->{result};
+is(scalar @{ $groups->{groups} }, 50, 'group page contains 50 distinct sectors');
+is_deeply($groups->{groups}[0], { sector => 5377, name => 'Odia A-1', count => 70 },
+    'sector count includes all matching asteroids beyond 50');
+is($groups->{next_offset}, 50, 'group page provides continuation');
+my $remaining = $worker->execute({
+    id => 2, operation => 'asteroid.search',
+    params => { system => 'Odia', group_by => 'sector', offset => $groups->{next_offset} },
+})->{result};
+is(scalar @{ $remaining->{groups} }, 10, 'remaining distinct sectors on second page');
+is_deeply([map { $_->{sector} } @{ $groups->{groups} }, @{ $remaining->{groups} }],
+    [5377 .. 5436], 'group pages do not skip or repeat locations');
+ok(!defined($remaining->{next_offset}), 'last group page has no continuation');
+$worker->close;
 done_testing;

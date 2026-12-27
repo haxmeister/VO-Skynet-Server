@@ -453,6 +453,8 @@ my $ok = eval {
     }
     replace_choices($doc, 'asteroid-ore', 'Any ore',
         [map { { id => $_, name => $_ } } Skynet::Protocol::ore_types()]);
+    replace_choices($doc, 'asteroid-group-by', 'Asteroids',
+        [{ id => 'system', name => 'Systems' }, { id => 'sector', name => 'Sectors' }]);
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -578,6 +580,8 @@ my $ok = eval {
                     $value =~ s/\A\s+|\s+\z//g;
                     $query{$field} = $value if length $value;
                 }
+                my $group_by = $doc->get_element_by_id('asteroid-group-by')->get_attribute('value') // '';
+                $query{group_by} = $group_by if length $group_by;
                 # A single location field accepts either a system or an exact sector.
                 if (defined($query{sector}) && defined Skynet::Sector::system_id($query{sector})) {
                     $query{system} = delete $query{sector};

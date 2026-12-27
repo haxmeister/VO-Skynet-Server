@@ -48,8 +48,9 @@ sub summary ($self) {
     my ($result, $query) = @{$self}{qw(result query)};
     my @filters;
     if (defined $query->{system}) {
-        my $system_id = Skynet::Sector::system_id($query->{system});
-        push @filters, (Skynet::Sector::system_name($system_id) // $query->{system}) . ' (all sectors)';
+        my $system_id = Skynet::Sector::system_number($query->{system});
+        push @filters, (Skynet::Sector::system_name($system_id) //
+            (defined($system_id) ? "System $system_id" : $query->{system})) . ' (all sectors)';
     }
     if (defined $query->{sector}) {
         my $sector = Skynet::Sector::id($query->{sector});
@@ -57,15 +58,24 @@ sub summary ($self) {
     }
     push @filters, "$query->{ore} >= " . ($query->{minimum} // 0) . '%'
         if defined $query->{ore};
-    my $count = @{ $result->{asteroids} };
+    my $kind = $result->{group_by};
+    my $count = @{ $kind ? $result->{groups} : $result->{asteroids} };
     my $range = $count ? 'Showing ' . ($result->{offset} + 1) . '-' . ($result->{offset} + $count)
         : 'No matches';
+    $range .= " $kind" . ($count == 1 ? '' : 's') if $kind && $count;
     return join(' | ', 'Public data', @filters, $range);
 }
 
-# Format each asteroid as literal text with the recorded composition.
+# Format literal group summaries or individual asteroid compositions.
 sub rows ($self) {
     return unless $self->{result};
+    if ($self->{result}{group_by}) {
+        my $ore = $self->{query}{ore};
+        return map {
+            "$_->{name} | $_->{count} matching asteroid" . ($_->{count} == 1 ? '' : 's')
+                . (defined($_->{best_percentage}) ? " | Best $ore $_->{best_percentage}%" : '')
+        } @{ $self->{result}{groups} };
+    }
     return map {
         my $asteroid = $_;
         my $ores = $asteroid->{ores};

@@ -97,6 +97,12 @@ is_deeply(search(ore => 'Xithricite', minimum => 100)->{result}{asteroids}, [],
 is(scalar @{ search(sector => 5)->{result}{asteroids} }, 3, 'public sector search never reveals private locations');
 is_deeply(search(system => 'Sol II', ore => 'Xithricite', minimum => 100)->{result}{asteroids}, [],
     'public system search never reveals private composition');
+is_deeply(search(system => 'Sol II', ore => 'Xithricite', minimum => 100, group_by => 'sector')->{result}{groups}, [],
+    'grouped search does not reveal private records');
+is_deeply(search(group_by => 'system')->{result}{groups}, [
+    { system_id => 1, name => 'Sol II', count => 4 },
+], 'public summary excludes private asteroids from counts');
+
 is_deeply(search(sector => 5, ore => 'Xithricite', minimum => 100, alliance_id => 1)->{result}{asteroids}, [],
     'client-supplied alliance ID does not grant private access');
 ok(!eval { $db->do('INSERT INTO asteroids (sector, object_id, alliance_id) VALUES (5, 5, 999)'); 1 },
