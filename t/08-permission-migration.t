@@ -37,8 +37,8 @@ sub request ($operation, $character_id, %fields) {
 my $founder = request('alliance.status', 10)->{result};
 is($founder->{alliance}{name}, 'ITO', 'existing alliance preserved');
 is_deeply($founder->{members}, [
-    { id => 10, name => 'Founder', role => 'administrator', permissions => ['invite'] },
-    { id => 11, name => 'Member', role => 'member', permissions => [] },
+    { id => 10, name => 'Founder', role => 'administrator', permissions => ['asteroid_read', 'invite'] },
+    { id => 11, name => 'Member', role => 'member', permissions => ['asteroid_read'] },
 ], 'existing member and administrator preserved with safe permission defaults');
 is_deeply(request('alliance.invitations', 12)->{result}{invitations}, [
     { id => 8, alliance_id => 5, alliance_name => 'ITO', invited_by => 'Founder' },
@@ -48,8 +48,8 @@ ok(request('alliance.permission_grant', 10, target_character_id => 11, permissio
 $worker->close;
 
 $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($dbh->selectrow_array('PRAGMA user_version'), 6, 'v3 database upgraded to v6');
-is($dbh->selectrow_array('SELECT count(*) FROM alliance_permissions'), 1, 'grant committed');
+is($dbh->selectrow_array('PRAGMA user_version'), 7, 'v3 database upgraded to v7');
+is($dbh->selectrow_array('SELECT count(*) FROM alliance_permissions'), 2, 'default and delegated grants committed');
 is_deeply($dbh->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration preserves foreign key integrity');
 $dbh->disconnect;
 done_testing;

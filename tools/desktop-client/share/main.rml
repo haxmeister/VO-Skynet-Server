@@ -106,8 +106,9 @@
                     <div id="member-management" class="controls">
                         <span id="member-choice-container" class="choice"><select id="member-choice"><option value="">Choose member</option></select></span>
                         <div class="controls">
-                            <button id="permission-grant">Allow invites</button>
-                            <button id="permission-revoke">Revoke invites</button>
+                            <span id="permission-choice-container" class="choice"><select id="permission-choice"><option value="">Choose permission</option></select></span>
+                            <button id="permission-grant">Grant</button>
+                            <button id="permission-revoke">Revoke</button>
                             <button id="alliance-remove" class="danger">Remove member</button>
                         </div>
                     </div>
@@ -130,14 +131,18 @@
             <div id="asteroid-offline" class="notice">Connect to the server to search public asteroid data.</div>
             <div id="asteroid-panel">
                 <div class="section">
-                    <div class="heading">Public asteroid search</div>
+                    <div class="heading">Asteroid data</div>
                     <div class="controls">
                         <div class="field"><label for="asteroid-sector">System or sector (optional)</label><input id="asteroid-sector" type="text" maxlength="40" placeholder="Odia or Odia M-14"/></div>
                         <div class="field"><label for="asteroid-ore">Ore (optional)</label><span id="asteroid-ore-container"><select id="asteroid-ore"><option value="">Any ore</option></select></span></div>
                         <div class="field"><label for="asteroid-minimum">Minimum %</label><input id="asteroid-minimum" type="text" maxlength="8" placeholder="0"/></div>
                         <div class="field"><label for="asteroid-group-by">Show</label><span id="asteroid-group-by-container"><select id="asteroid-group-by"><option value="">Asteroids</option></select></span></div>
                     </div>
-                    <button id="asteroid-search" class="primary">Search</button>
+                    <div class="controls">
+                        <span id="asteroid-scope-container"><select id="asteroid-scope"><option value="">Public only</option></select></span>
+                        <button id="asteroid-search" class="primary">Search</button>
+                        <button id="asteroid-ore-summary">Ore summary (all ores)</button>
+                    </div>
                 </div>
                 <div id="asteroid-summary" class="notice"></div>
                 <div id="asteroid-results"></div>

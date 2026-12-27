@@ -89,11 +89,12 @@ sub has_permission ($member, $permission) {
     return scalar grep { $_ eq $permission } @{ $member->{permissions} // [] };
 }
 
-# Display the member's role and delegated invitation permission.
+# Display the member's role and effective permissions.
 sub member_rows ($members) {
     return map {
         $_->{name} . ($_->{role} eq 'administrator' ? ' - Administrator'
-            : has_permission($_, 'invite') ? ' - Member (can invite)' : ' - Member')
+            : ' - Member' . (has_permission($_, 'invite') ? ' (can invite)' : '')
+                . (has_permission($_, 'asteroid_read') ? ' (asteroid data)' : ''))
     } @$members;
 }
 

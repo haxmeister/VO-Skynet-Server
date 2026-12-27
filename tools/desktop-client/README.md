@@ -94,21 +94,22 @@ changes from another session while the tab is open.
 ### Test invitation permission
 
 1. Sign in as the alliance administrator and open **Alliance**.
-2. Select a regular member from the member dropdown. Click **Allow invites**.
+2. Select a regular member from the member dropdown, choose the invitation permission, and click **Grant**.
    The member list marks that character as **Member (can invite)**.
 3. In the member's session, open **Alliance** and click **Refresh** under
    Membership. The **Invite a character** section is now available.
 4. Find and invite another unaffiliated character. The recipient still has
    to accept the invitation.
-5. Back in the administrator's session, select the member and click
-   **Revoke invites**. The member's next invitation will fail even before
+5. Back in the administrator's session, select the member and the invitation permission, then click
+   **Revoke**. The member's next invitation will fail even before
    they refresh. Refresh the member's Alliance tab to hide the invite controls.
 
 Only the administrator can grant or revoke permissions or remove members.
 Leaving or being removed clears delegated permission. Previously sent
 invitations remain valid after revocation.
 
-Administrator transfer/disband and other delegated permissions are not
+The same controls grant or revoke asteroid reading. Regular members have
+that permission by default. Administrator transfer/disband is not
 implemented yet.
 
 ## Test chat
@@ -143,7 +144,10 @@ prove -lvr tools/desktop-client/t
 
 ## Asteroids
 
-Connect to Skynet and open the Asteroids tab. You do not need an account.
+Connect to Skynet and open the Asteroids tab. You do not need an account
+to see public records. Select **Public + my alliance** to also view your
+selected character's alliance data, if permitted. The result label shows
+whether alliance data was included.
 Enter a system such as Odia to search all 256 sectors, or enter a specific
 sector such as Odia M-14. Choose an ore to filter the results further.
 Numeric sector IDs also work. Results display the system name and grid
@@ -159,6 +163,12 @@ Use Previous and Next to move between pages of up to 50 results.
 Individual asteroid rows list the recorded ore percentages;
 a missing ore is not treated as zero. All public records are searched
 without regard to their source.
+
+Click **Ore summary (all ores)** to see counts and ore percentages
+across the location without paging. Enter a sector or system, or leave
+the location empty to summarize the whole universe. The summary ignores
+the selected ore, minimum and grouping controls. Each ore row shows
+its asteroid count, best, average and minimum percentages.
 
 The server administrator must first [load the staging database](../flyboy-import/README.md)
 into Skynet. There are no scan submission controls yet.

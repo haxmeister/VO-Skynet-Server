@@ -189,7 +189,7 @@ $server->stop;
 
 # Inspect the migrated database only from the test; the server never opens it.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 6, 'v1 database migrated to v6');
+is($dbh->selectrow_array('PRAGMA user_version'), 7, 'v1 database migrated to v7');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 17, 'migration preserves counter');
 my $hashes = $dbh->selectcol_arrayref('SELECT password_hash FROM players ORDER BY id');
 is(scalar @$hashes, 2, 'two hashed credentials stored');

@@ -35,14 +35,16 @@ authorization across connections. The main process now keeps confirmed membershi
 Membership changes pause private delivery to the affected character until
 the worker confirms the outcome. Additional live permission state can be
 added when a feature needs it.
-The first delegated permission is `invite`. Store named grants in
+The implemented named permissions are `invite` and `asteroid_read`. Store grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
-implemented permissions and may grant or revoke `invite` for another
+implemented permissions and may grant or revoke either permission for another
 member of the same alliance. A delegated member cannot grant permissions
 or remove members. The worker checks grants on every invitation. Clear
 grants when membership ends. Invitations already issued remain valid
-after revocation. Add further permissions in later milestones.
+after revocation. Asteroid reading is granted to regular members by default
+and checked by the worker on each search or summary. Add further
+permissions in later milestones.
 
 The Flyboy backup seeds the ordinary **public** asteroid data, with credit
 to ITO and the original contributors. It does not remain a separate or
@@ -64,9 +66,13 @@ Use these rules when accepting scans:
   scope from trusted membership and existing public records, not from a
   client-supplied alliance ID.
 
-Public searches show public records only. When alliance searches are
-added, prefer the public record if the same asteroid is also known
-privately. Voluntary publication of private data and the handling of data
+Public queries show public records only by default. The optional
+`scope: "visible"` includes the selected character's own alliance records
+only with `asteroid_read`. Never trust alliance IDs supplied by clients.
+Prefer the public record if the same asteroid is also known privately.
+Use the same visibility filter for individual searches, grouped searches,
+and ore summaries. Discard private replies if the connection's identity
+or membership changes during the worker request. Voluntary publication of private data and the handling of data
 when an alliance disbands are later decisions.
 
 Collect scans automatically when the game API permits it. Preserve the
@@ -96,8 +102,13 @@ supports grouping by system or sector before pagination, counting all
 matching asteroids per location and returning the best matching ore
 percentage if requested. Future in-game text commands can narrow from
 system to sector to individual asteroids without paging through rocks
-from a single location. Scan submission and alliance-private
-search RPCs have not been implemented yet.
+from a single location. The `asteroid.summary` RPC aggregates all
+visible records in one sector, one system, or the universe. It returns
+counts and each recorded ore's minimum, maximum and average percentages.
+The same worker handles these read requests and applies membership
+permissions before aggregation. No caching is needed for the initial
+implementation; request summaries when the displayed location changes,
+not on every frame. Scan submission is not implemented yet.
 
 ## Processes
 
@@ -140,7 +151,8 @@ and persistent invitations while preserving existing data. Version 4 adds
 named permission grants, retaining all previous data and administrator
 authority without granting new powers to regular members. Version 6
 unifies public and alliance-owned asteroid records, migrating any version
-5 historical data into ordinary public records. Password hashing and
+5 historical data into ordinary public records. Version 7 seeds the new
+default asteroid reading grant for current members once. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 
@@ -202,7 +214,7 @@ LICENSE
 | Skynet::Database::Worker | SQLite connection, schema setup, and operation dispatch, in the database process. |
 | Skynet::Database::Account | Account and character SQL and password verification, in the database process. |
 | Skynet::Database::Alliance | Alliance membership, invitations and authorization checks in the database process. |
-| Skynet::Database::Asteroid | Offline historical data import and public asteroid searches in the database process. |
+| Skynet::Database::Asteroid | Offline historical data import, permission-aware asteroid searches and ore summaries in the database process. |
 
 Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
 

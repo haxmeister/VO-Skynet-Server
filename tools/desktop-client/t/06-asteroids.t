@@ -85,6 +85,34 @@ $search->clear;
 ok(!$search->finish({ ok => 1 }), 'disconnected search ignores late reply');
 is_deeply([$search->rows], [], 'disconnect clears results');
 
+# Summaries share the search result view, but have no pages.
+ok($search->begin({system => 'Odia', scope => 'visible'}, 'asteroid.summary'), 'summary request accepted');
+ok(!$search->finish({ action => 'asteroid.search_result', ok => 1 }), 'wrong reply action ignored');
+my $summary = {
+    action => 'asteroid.summary_result', ok => 1, scope => 'visible', alliance_id => 1,
+    location => { type => 'system', system_id => 22, name => 'Odia' },
+    asteroid_count => 4, sector_count => 2, system_count => 1,
+    asteroids_with_ore => 3, asteroids_without_ore => 1,
+    ores => {
+        Ferric => { count => 3, min_percentage => 20, max_percentage => 90, average_percentage => 63.33 },
+        Aquean => { count => 1, min_percentage => 20, max_percentage => 20, average_percentage => 20 },
+    },
+};
+ok($search->finish($summary), 'summary reply stored');
+like($search->summary, qr/Public \+ alliance data.*Odia.*4 known asteroids.*3 with ore data.*2 recorded sectors/, 'summary identifies coverage and scope');
+is_deeply([$search->rows], [
+    'Ferric | 3 asteroids | Best 90% | Avg 63.33% | Min 20%',
+    'Aquean | 1 asteroid | Best 20% | Avg 20% | Min 20%',
+], 'all ore statistics shown');
+ok(!defined($search->page('next')) && !defined($search->page('previous')), 'summary not paged');
+$search->clear_private;
+is_deeply([$search->rows], [], 'identity change drops private summary');
+$search->begin({scope => 'visible'}, 'asteroid.summary');
+$search->clear_private;
+ok(!$search->begin({sector => 5}), 'waits for old private reply');
+ok($search->finish($summary), 'discarded private reply releases pending request');
+is_deeply([$search->rows], [], 'private reply cannot repopulate view after identity change');
+
 # Public search controls are available even without a player or character.
 my $visible = visible_controls(status => 'Connected', player => undef, character => undef);
 ok($visible->{'asteroid-panel'} && !$visible->{'asteroid-offline'}, 'guest can search');

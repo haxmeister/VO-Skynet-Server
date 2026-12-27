@@ -81,6 +81,8 @@ sub clear_chat () {
 
 # Discard every character-scoped result when the selected identity changes.
 sub clear_membership () {
+    $asteroids->clear_private;
+    $asteroid_dirty = 1;
     $alliance = undef;
     @members = @invitations = @targets = ();
     ($membership_known, $invitations_known, $lookup_known) = (0, 0, 0);
@@ -116,6 +118,10 @@ sub apply_membership ($message) {
         $choices_dirty{$_} = 1 for qw(target invitation);
     }
     $alliance = $message->{alliance};
+    if ($old_id ne $new_id || !has_permission($alliance, 'asteroid_read')) {
+        $asteroids->clear_private;
+        $asteroid_dirty = 1;
+    }
     @members = @{ $message->{members} // [] };
     $membership_known = 1;
     $choices_dirty{member} = 1;
@@ -137,7 +143,7 @@ sub receive_message ($message, $bytes) {
         return;
     }
     log_message('IN  ' . decode('UTF-8', $bytes));
-    if ($action eq 'asteroid.search_result') {
+    if ($action eq 'asteroid.search_result' || $action eq 'asteroid.summary_result') {
         if ($asteroids->finish($message)) {
             $asteroid_dirty = 1;
             set_feedback($message->{ok} ? 'Search complete.' : ($message->{error} // 'Search failed'), !$message->{ok});
@@ -180,8 +186,8 @@ sub receive_message ($message, $bytes) {
         'alliance.decline_result' => 'Invitation declined.',
         'alliance.leave_result' => 'You left the alliance.',
         'alliance.remove_result' => 'Member removed.',
-        'alliance.permission_grant_result' => 'Invitation permission granted.',
-        'alliance.permission_revoke_result' => 'Invitation permission revoked.',
+        'alliance.permission_grant_result' => 'Permission granted.',
+        'alliance.permission_revoke_result' => 'Permission revoked.',
         'alliance.invitations_result' => 'Invitations refreshed.',
         'alliance.find_character_result' => 'Search complete.',
     );
@@ -319,12 +325,12 @@ sub send_rpc ($action = "system.ping", %fields) {
 }
 
 # Send one public asteroid query at a time, using the same filters for paging.
-sub search_asteroids ($query) {
-    unless ($asteroids->begin($query)) {
+sub search_asteroids ($query, $action = 'asteroid.search') {
+    unless ($asteroids->begin($query, $action)) {
         set_feedback('Please wait for the current search to finish.');
         return;
     }
-    unless (send_rpc('asteroid.search', %$query)) {
+    unless (send_rpc($action, %$query)) {
         $asteroids->finish({ ok => 0 });
         return;
     }
@@ -445,7 +451,7 @@ my $ok = eval {
     for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
-                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-previous asteroid-next)) {
+                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-ore-summary asteroid-previous asteroid-next)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
@@ -455,6 +461,10 @@ my $ok = eval {
         [map { { id => $_, name => $_ } } Skynet::Protocol::ore_types()]);
     replace_choices($doc, 'asteroid-group-by', 'Asteroids',
         [{ id => 'system', name => 'Systems' }, { id => 'sector', name => 'Sectors' }]);
+    replace_choices($doc, 'asteroid-scope', 'Public only',
+        [{ id => 'visible', name => 'Public + my alliance' }]);
+    replace_choices($doc, 'permission-choice', 'Choose permission',
+        [{ id => 'invite', name => 'Invite members' }, { id => 'asteroid_read', name => 'Read asteroid data' }], 'invite');
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -551,7 +561,9 @@ my $ok = eval {
             if ($action eq 'permission-grant' || $action eq 'permission-revoke') {
                 my $id = selected_id($doc, 'member-choice');
                 my $method = $action eq 'permission-grant' ? 'permission_grant' : 'permission_revoke';
-                send_rpc("alliance.$method", target_character_id => $id, permission => 'invite') if defined $id;
+                my $permission = selected_id($doc, 'permission-choice');
+                send_rpc("alliance.$method", target_character_id => $id, permission => $permission)
+                    if defined($id) && defined($permission);
             }
             if ($action =~ /\Achat-(public|alliance)\z/) {
                 $chat_channel = $1;
@@ -573,20 +585,24 @@ my $ok = eval {
                     $chat_input->focus;
                 }
             }
-            if ($action eq 'asteroid-search') {
+            if ($action eq 'asteroid-search' || $action eq 'asteroid-ore-summary') {
                 my %query;
-                for my $field (qw(sector ore minimum)) {
+                my @fields = ('sector');
+                push @fields, qw(ore minimum) if $action eq 'asteroid-search';
+                for my $field (@fields) {
                     my $value = $doc->get_element_by_id("asteroid-$field")->get_attribute('value') // '';
                     $value =~ s/\A\s+|\s+\z//g;
                     $query{$field} = $value if length $value;
                 }
                 my $group_by = $doc->get_element_by_id('asteroid-group-by')->get_attribute('value') // '';
-                $query{group_by} = $group_by if length $group_by;
+                $query{group_by} = $group_by if length($group_by) && $action eq 'asteroid-search';
+                my $scope = $doc->get_element_by_id('asteroid-scope')->get_attribute('value') // '';
+                $query{scope} = $scope if length $scope;
                 # A single location field accepts either a system or an exact sector.
                 if (defined($query{sector}) && defined Skynet::Sector::system_id($query{sector})) {
                     $query{system} = delete $query{sector};
                 }
-                search_asteroids(\%query);
+                search_asteroids(\%query, $action eq 'asteroid-ore-summary' ? 'asteroid.summary' : 'asteroid.search');
             }
             if ($action eq 'asteroid-previous' || $action eq 'asteroid-next') {
                 my $query = $asteroids->page($action eq 'asteroid-next' ? 'next' : 'previous');

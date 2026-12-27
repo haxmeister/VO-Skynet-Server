@@ -28,8 +28,8 @@ It owns all SQLite reads and writes. A development counter tests persistent
 storage. Development accounts support registration, login, logout and
 automatic game character association, listing and desktop selection. Alliance
 creation, invitations, basic membership, delegation of invitation permission,
-and live public and alliance chat are now available. Asteroid import is not
-implemented yet.
+live public and alliance chat, Flyboy import, and permission-aware asteroid
+searches and ore summaries are now available.
 
 Run it from the repository root:
 
@@ -72,10 +72,10 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 5 Skynet databases are migrated to version 6
+database. Version 1 through 6 Skynet databases are migrated to version 7
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
-uses the same asteroid tables for public and alliance-owned records. Existing members do not receive extra permissions during migration.
+uses the same asteroid tables for public and alliance-owned records. Version 7 grants existing alliance members the new default asteroid reading permission once.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
 
@@ -195,9 +195,11 @@ for the selected character.
 
 The worker reads current membership and grants for each operation rather
 than caching permissions. Changes apply across game and desktop connections.
-The first supported permission name is `invite`. Grants belong to a single
-character in a single alliance. Leaving or being removed deletes all grants
-for that membership. Rejoining does not restore them. Revocation prevents
+Supported permission names are `invite` (send invitations) and
+`asteroid_read` (read alliance asteroid data). Regular members receive
+`asteroid_read` by default, but the administrator may revoke it. Grants
+belong to a single character in a single alliance. Leaving or being removed
+deletes all grants for that membership. Rejoining grants only the defaults. Revocation prevents
 new invitations; previously issued invitations remain valid. Granting an
 existing permission or revoking an absent one is harmless. The desktop
 client can refresh membership to display changes made by another connection.
@@ -235,7 +237,7 @@ pauses for characters whose membership is changing. No messages are saved
 on the server, and offline characters do not receive missed messages.
 Chat is still limited to loopback development listeners.
 
-## Public asteroid searches
+## Asteroid searches
 
 All public asteroid records can be searched without logging in. The initial
 data comes from Flyboy, with credit to ITO and the original contributors.
@@ -265,13 +267,13 @@ Use the **Asteroids** tab in the desktop client, or send a search RPC:
 The optional fields are `system` (a name such as `Odia` or numeric system ID), `sector`
 (a game location such as `Odia M-14` or its numeric ID, such as `5597`),
 `ore` (exact ore name), `minimum` (0-100, defaults to 0 when an ore is
-chosen), `group_by` (described below), and `offset` (defaults to 0). For an
+chosen), `group_by` (described below), `scope` (described below), and `offset` (defaults to 0). For an
 individual asteroid search, supply a system, a sector, an ore,
 or combine one location filter with an ore. Do not supply both system
 and sector. A minimum requires an ore type. The desktop location field
 accepts a system name or an individual sector.
 
-The reply is `asteroid.search_result` with `ok`, `scope: "public"`, an
+The reply is `asteroid.search_result` with `ok`, `scope`, an
 `asteroids` array, the `offset` and `next_offset` (null on the last page).
 Each asteroid contains the numeric `sector`, `object_id`, and an `ores` object with only
 its recorded percentages. An empty object means no ore data was recorded.
@@ -322,15 +324,75 @@ asteroid, not just the first 50. A page contains up to 50 distinct
 locations. Ore searches rank locations by highest percentage, then match
 count. Without an ore filter, groups rank by match count; ties use the
 numeric location ID. Grouped searches may omit all filters to browse
-known public locations. Pass the returned numeric ID in the next search's
+known locations in the requested scope. Pass the returned numeric ID in the next search's
 `system` or `sector` field, or use its name for mapped locations.
 
 The desktop client's **Show** selector lets you test all three modes.
 
 The search treats all public records the same, regardless of their origin.
 The future scan RPC will update existing public records for everyone and
-keep new alliance discoveries private by default. Scan submission and private
-searches are not available yet. See [historical data review](docs/flyboy-data.md).
+keep new alliance discoveries private by default. Scan submission is not
+available yet. See [historical data review](docs/flyboy-data.md).
+
+### Data visibility
+
+Searches and ore summaries use the same rules:
+
+- Omit `scope`, or set it to `"public"`, for public data only.
+- Set `scope: "visible"` to include public records plus records belonging
+  to the selected character's alliance, if that character has the
+  `asteroid_read` permission. The server checks this on every request.
+- A guest, unaffiliated character, or member without this permission gets
+  only public records. Other characters on the same account do not share
+  membership or grants.
+- If both public and alliance records exist for the same sector and object
+  ID, only the public record is used.
+
+The response reports the actual scope. It includes `alliance_id` only
+when authorized to include alliance records. A client cannot choose an
+alliance ID to query. The current local-development account restrictions
+also apply to private asteroid data.
+
+### Ore summaries
+
+Use `asteroid.summary` to get all recorded ores for a single sector,
+an entire system, or the universe:
+
+```json
+{"action":"asteroid.summary","sector":"Odia M-14","scope":"visible"}
+```
+
+```json
+{"action":"asteroid.summary","system":"Odia","scope":"visible"}
+```
+
+```json
+{"action":"asteroid.summary","scope":"visible"}
+```
+
+The reply is `asteroid.summary_result`, with `ok`, `scope`, and
+`location` (its type, name, and numeric ID when applicable). It includes
+`asteroid_count`, `sector_count`, `system_count`, `asteroids_with_ore`,
+and `asteroids_without_ore`. The `ores` object contains one entry per
+recorded ore, for example:
+
+```json
+{"Ferric":{"count":3,"min_percentage":20,"max_percentage":90,"average_percentage":63.33}}
+```
+
+Each entry counts the asteroids with a recorded percentage for that ore
+and gives its minimum, maximum, and average percentage. Averages use only
+recorded values and are rounded to two decimal places. Missing data is
+not treated as zero. An empty location returns zero counts and an empty
+ore object. These are statistics about known records, not estimates of
+unscanned rocks or total ore mass.
+
+There is no pagination or ore filter for summaries. Leave the location
+empty in the desktop client and click **Ore summary (all ores)** for
+universe totals. For an in-game display, request a summary when entering
+a sector or changing the map's hovered location, not on every frame.
+Use the returned location and scope to discard stale replies. Fetch the
+universe summary on demand; it reads more database records.
 
 ## Tests
 
