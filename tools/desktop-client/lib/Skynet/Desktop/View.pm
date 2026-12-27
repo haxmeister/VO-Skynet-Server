@@ -94,7 +94,8 @@ sub member_rows ($members) {
     return map {
         $_->{name} . ($_->{role} eq 'administrator' ? ' - Administrator'
             : ' - Member' . (has_permission($_, 'invite') ? ' (can invite)' : '')
-                . (has_permission($_, 'asteroid_read') ? ' (asteroid data)' : ''))
+                . (has_permission($_, 'asteroid_read') ? ' (read asteroids)' : '')
+                . (has_permission($_, 'asteroid_write') ? ' (submit scans)' : ''))
     } @$members;
 }
 

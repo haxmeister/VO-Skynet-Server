@@ -464,7 +464,9 @@ my $ok = eval {
     replace_choices($doc, 'asteroid-scope', 'Public only',
         [{ id => 'visible', name => 'Public + my alliance' }]);
     replace_choices($doc, 'permission-choice', 'Choose permission',
-        [{ id => 'invite', name => 'Invite members' }, { id => 'asteroid_read', name => 'Read asteroid data' }], 'invite');
+        [{ id => 'invite', name => 'Invite members' },
+         { id => 'asteroid_read', name => 'Read asteroid data' },
+         { id => 'asteroid_write', name => 'Submit asteroid scans' }], 'invite');
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');

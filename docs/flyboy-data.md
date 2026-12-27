@@ -55,6 +55,6 @@ the server. Loading the staging file into a test Skynet database produced
 54,508 asteroid records and 87,070 recorded ore values. Historical data
 is credited to ITO and the original contributors. Version 6 treats the
 imported data as ordinary public records, not a separate historical dataset.
-Future scans can update those records as asteroid contents change. The
+The game-session scan RPC can update those records as asteroid contents change. The
 database worker and desktop client search the public records without
 regard to their source.

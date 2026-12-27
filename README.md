@@ -30,7 +30,7 @@ storage. Development accounts support registration, login, logout and
 automatic game character association, listing and desktop selection. Alliance
 creation, invitations, basic membership, delegation of invitation permission,
 live public and alliance chat, Flyboy import, and permission-aware asteroid
-searches and ore summaries are now available.
+searches, ore summaries and scan submission are now available.
 
 Run it from the repository root:
 
@@ -73,10 +73,12 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 6 Skynet databases are migrated to version 7
+database. Version 1 through 7 Skynet databases are migrated to version 8
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
-uses the same asteroid tables for public and alliance-owned records. Version 7 grants existing alliance members the new default asteroid reading permission once.
+uses the same asteroid tables for public and alliance-owned records.
+Versions 7 and 8 grant existing alliance members the new default asteroid
+reading and writing permissions, respectively, once.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
 
@@ -149,7 +151,9 @@ for a sector, system or the entire universe. Public data is visible
 to everyone. Alliance data is available only to authorized characters.
 
 For search fields, summaries, pagination and access rules, see the
-[asteroid API](docs/api.md#asteroids). Scan submission is not implemented yet.
+[asteroid API](docs/api.md#asteroids). The scan RPC accepts scans from
+game sessions. The actual VO plugin is not implemented yet, and there
+is deliberately no desktop scan submission form.
 See [historical data review](docs/flyboy-data.md) for more about the
 imported data.
 

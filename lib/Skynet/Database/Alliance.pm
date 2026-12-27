@@ -3,7 +3,8 @@ package Skynet::Database::Alliance;
 use v5.36;
 
 # Only named permissions implemented by the server may be granted.
-my @PERMISSIONS = qw(asteroid_read invite);
+my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write);
+my @PERMISSIONS = (@DEFAULT_PERMISSIONS, 'invite');
 my %PERMISSION = map { $_ => 1 } @PERMISSIONS;
 
 # Keep SQLite alliance queries and membership checks in the worker.
@@ -45,15 +46,15 @@ sub create_permissions_schema ($class, $dbh) {
     });
 }
 
-# Give existing ordinary members their agreed default asteroid read permission once.
-sub seed_asteroid_read ($class, $dbh) {
+# Give existing ordinary members a newly introduced default permission once.
+sub seed_member_permission ($class, $dbh, $permission) {
     $dbh->do(q{
         INSERT INTO alliance_permissions (alliance_id, character_id, permission)
-        SELECT c.alliance_id, c.id, 'asteroid_read'
+        SELECT c.alliance_id, c.id, ?
         FROM characters c JOIN alliances a ON a.id = c.alliance_id
         WHERE c.id <> a.admin_character_id
         ON CONFLICT DO NOTHING
-    });
+    }, undef, $permission);
 }
 
 # Resolve membership from SQLite using the trusted selected character and owner IDs.
@@ -97,11 +98,18 @@ sub _allowed ($self, $member, $permission) {
     return $granted ? 1 : 0;
 }
 
+# Return current membership and authorization, distinguishing no alliance from no character.
+sub membership ($self, $params, $permission) {
+    return unless defined($params->{player_id}) && defined($params->{character_id});
+    my $member = $self->_member($params) or return;
+    return { alliance_id => $member->{alliance_id},
+        allowed => $self->_allowed($member, $permission) };
+}
+
 # Return the current alliance ID only when the trusted character has this permission.
 sub authorized_alliance ($self, $params, $permission) {
-    return unless defined($params->{player_id}) && defined($params->{character_id});
-    my $member = $self->_member($params);
-    return $self->_allowed($member, $permission) ? $member->{alliance_id} : undef;
+    my $membership = $self->membership($params, $permission);
+    return $membership && $membership->{allowed} ? $membership->{alliance_id} : undef;
 }
 
 # Delete membership-specific grants when a character leaves or is removed.
@@ -214,11 +222,13 @@ sub accept ($self, $p) {
         );
         return $self->_error('Invitation not found') unless defined $alliance;
         $dbh->do('UPDATE characters SET alliance_id = ? WHERE id = ?', undef, $alliance, $member->{id});
-        # Regular members receive the default grant on joining.
-        $dbh->do(q{
-            INSERT INTO alliance_permissions (alliance_id, character_id, permission)
-            VALUES (?, ?, 'asteroid_read')
-        }, undef, $alliance, $member->{id});
+        # Regular members receive the default grants on joining.
+        for my $permission (@DEFAULT_PERMISSIONS) {
+            $dbh->do(q{
+                INSERT INTO alliance_permissions (alliance_id, character_id, permission)
+                VALUES (?, ?, ?)
+            }, undef, $alliance, $member->{id}, $permission);
+        }
         $dbh->do('DELETE FROM alliance_invitations WHERE character_id = ?', undef, $member->{id});
         return $self->status($p);
     });

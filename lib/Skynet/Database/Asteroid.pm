@@ -143,6 +143,69 @@ sub import_flyboy ($self, $path) {
     return { asteroids => $rows, percentages => $percentages };
 }
 
+# Validate a complete scan and store its composition in one transaction.
+sub scan ($self, $params) {
+    my ($sector, $object, $values) = @$params{qw(sector object_id ores)};
+    return { ok => 0, error => 'Scan requires positive numeric sector and object IDs' }
+        unless _valid_id($sector) && _valid_id($object);
+    return { ok => 0, error => 'Scan requires recorded ore percentages' }
+        unless ref($values) eq 'HASH' && keys %$values;
+    for my $name (keys %$values) {
+        return { ok => 0, error => 'Invalid ore name or percentage' }
+            unless $ore{$name} && _valid_percentage($values->{$name});
+    }
+    return { ok => 0, error => 'Scan requires at least one positive ore percentage' }
+        unless grep { $_ > 0 } values %$values;
+
+    my $dbh = $self->{dbh};
+    $dbh->begin_work;
+    my $reply = $self->_store_scan($params, 0 + $sector, 0 + $object, $values);
+    $reply->{ok} ? $dbh->commit : $dbh->rollback;
+    return $reply;
+}
+
+# Resolve storage from trusted membership and replace the previous ore rows atomically.
+sub _store_scan ($self, $params, $sector, $object, $values) {
+    my $membership = $self->{alliances}->membership($params, 'asteroid_write')
+        or return { ok => 0, error => 'Character not found' };
+    my $alliance = $membership->{alliance_id};
+    # Do not turn a scan into public data after an intervening membership change.
+    my $expected = $params->{expected_alliance_id};
+    return { ok => 0, error => 'Alliance membership changed; retry' }
+        unless exists($params->{expected_alliance_id})
+            && (!defined($alliance) && !defined($expected)
+                || defined($alliance) && defined($expected) && $alliance == $expected);
+
+    my $dbh = $self->{dbh};
+    my ($id) = $dbh->selectrow_array(q{
+        SELECT id FROM asteroids WHERE sector = ? AND object_id = ? AND alliance_id IS NULL
+    }, undef, $sector, $object);
+    my $owner;
+    # A public record always wins; a private record can only be changed by its own alliance.
+    if (!defined($id) && defined($alliance)) {
+        return { ok => 0, error => 'Alliance asteroid write permission required' }
+            unless $membership->{allowed};
+        $owner = $alliance;
+        ($id) = $dbh->selectrow_array(q{
+            SELECT id FROM asteroids WHERE sector = ? AND object_id = ? AND alliance_id = ?
+        }, undef, $sector, $object, $owner);
+    }
+    if (!defined $id) {
+        $dbh->do('INSERT INTO asteroids (sector, object_id, alliance_id) VALUES (?, ?, ?)',
+            undef, $sector, $object, $owner);
+        $id = $dbh->sqlite_last_insert_rowid;
+    }
+
+    $dbh->do('DELETE FROM asteroid_ores WHERE asteroid_id = ?', undef, $id);
+    my $insert = $dbh->prepare('INSERT INTO asteroid_ores (asteroid_id, ore, percentage) VALUES (?, ?, ?)');
+    $insert->execute($id, $_, 0 + $values->{$_}) for sort keys %$values;
+    return { ok => 1, result => {
+        sector => $sector, object_id => $object,
+        scope => defined($owner) ? 'alliance' : 'public',
+        (defined($owner) ? (alliance_id => 0 + $owner) : ()),
+    } };
+}
+
 # Resolve visible records using current worker-side membership and read permission.
 # Public records take precedence over any private record of the same asteroid.
 sub _visibility ($self, $params) {

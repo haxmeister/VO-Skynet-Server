@@ -70,6 +70,13 @@ is_deeply([member_rows([
     { name => 'New Pilot', role => 'member', permissions => [] },
 ])], ['Founder - Administrator', 'Pilot - Member (can invite)', 'New Pilot - Member'],
     'member roster marks delegated invitation permission');
+is_deeply([member_rows([
+    { name => 'Reader', role => 'member', permissions => ['asteroid_read'] },
+    { name => 'Scanner', role => 'member', permissions => ['asteroid_write'] },
+    { name => 'Both', role => 'member', permissions => ['asteroid_read', 'asteroid_write'] },
+])], ['Reader - Member (read asteroids)', 'Scanner - Member (submit scans)',
+    'Both - Member (read asteroids) (submit scans)'],
+    'member roster distinguishes asteroid read and write grants');
 
 $v = visibility(%identity, membership_known => 1, alliance => { role => 'administrator' }, removable_count => 2, target_count => 1);
 ok($v->{'alliance-invite-panel'} && $v->{'member-management'} && $v->{'invite-actions'}, 'administrator sees management and invitation controls');

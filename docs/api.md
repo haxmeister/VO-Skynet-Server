@@ -68,16 +68,16 @@ request, wait for the reply before sending another request of the same
 action. Use a timeout and handle disconnects. Do not blindly retry an
 operation that may already have changed the database.
 
-Account and alliance database operations allow only one identity
-request in flight on a connection. Wait for its result before
+Account and alliance database operations and scan submissions allow
+only one identity request in flight on a connection. Wait for its result before
 sending the next such request. Logout can invalidate a pending
 identity reply.
 
 ### Development security
 
-The server currently uses plain TCP, not TLS. Account, alliance, and
-chat RPCs are enabled only when the server listens on `127.0.0.1` or
-`::1`. The same restriction applies to reading alliance-private
+The server currently uses plain TCP, not TLS. Account, alliance, chat
+and asteroid scan RPCs are enabled only when the server listens on
+`127.0.0.1` or `::1`. The same restriction applies to reading alliance-private
 asteroid data. Public searches and system RPCs do not require login.
 
 Use disposable local test passwords. Do not use a VO password or a
@@ -294,8 +294,9 @@ members of the same alliance.
 | --- | --- | --- |
 | `invite` | Invite other characters | No |
 | `asteroid_read` | Read the character's own alliance asteroid data | Yes |
+| `asteroid_write` | Submit scans that create or update the character's own alliance asteroid data | Yes |
 
-Administrators have both permissions without explicit grants. All
+Administrators have all supported permissions without explicit grants. All
 members can use alliance chat. A grant belongs to the character's
 membership, not to the player's account. Leaving or being removed
 clears all grants for that membership; rejoining gives only the default
@@ -327,7 +328,7 @@ No additional parameters.
 ```
 
 ```json
-{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","invite"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","invite"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read"]}]}
+{"action":"alliance.status_result","ok":1,"alliance":{"id":5,"name":"Example Alliance","admin_character_id":10,"role":"administrator","permissions":["asteroid_read","asteroid_write","invite"]},"members":[{"id":10,"name":"My Pilot","role":"administrator","permissions":["asteroid_read","asteroid_write","invite"]},{"id":11,"name":"Other Pilot","role":"member","permissions":["asteroid_read","asteroid_write"]}]}
 ```
 
 ### alliance.create
@@ -749,15 +750,80 @@ location identifies which area was summarized. Discard stale results if
 the location or selected identity changes. Fetch universe totals on
 demand rather than repeatedly polling them.
 
-### Not yet implemented
+### asteroid.scan
 
-There is no client RPC for submitting scans yet. The planned rule is
-that any authenticated character can update a known public asteroid; otherwise
-the scan updates or creates a record for the scanning character's
-alliance (or a public record if unaffiliated). See
-[the architecture](architecture.md#alliances-and-asteroid-data)
-for the design, and the [Flyboy import instructions](../tools/flyboy-import/README.md)
-for loading public data offline.
+Submit a full asteroid scan from the game. Requires a local-development
+game session: log in with `account.login` and the current
+`character_name`. Desktop sessions cannot submit scans, even after
+selecting a character. The actual VO plugin is not implemented yet.
+The session type is not proof of a genuine in-game scan.
+
+| Required field | Meaning |
+| --- | --- |
+| `sector` | Positive numeric sector ID from VO (up to 2147483647) |
+| `object_id` | Positive numeric asteroid object ID (up to 2147483647) |
+| `ores` | Object with the complete set of recorded ore names and their percentages |
+
+Use the exact ore names listed under [search](#asteroidsearch), with
+percentages from 0 to 100 inclusive. Values can be fractional. Send
+only recorded percentages; omit absent ores. The object must contain
+at least one positive percentage. Empty scans, unknown ore names and
+invalid percentages are rejected before any data is changed.
+
+The client must send a complete, successful scan, not a partial map
+or a failed scan. A syntactically valid partial map cannot be identified
+by the server yet. The worker does not normalize or require a total
+of exactly 100, since the game scan format and rounding still need
+live verification.
+
+```json
+{"action":"asteroid.scan","sector":5597,"object_id":42,"ores":{"Ferric":85,"Aquean":15}}
+```
+
+If the scan is stored as public data:
+
+```json
+{"action":"asteroid.scan_result","ok":1,"sector":5597,"object_id":42,"scope":"public"}
+```
+
+If it is stored as alliance data:
+
+```json
+{"action":"asteroid.scan_result","ok":1,"sector":5597,"object_id":42,"scope":"alliance","alliance_id":5}
+```
+
+The worker chooses the storage scope; the client does not send a
+scope, owner or alliance ID. The result scope describes a single
+record, not the union of visible records used in searches.
+
+1. If a public record already exists for that sector and object ID,
+   update it. Any authenticated game session may update a public record,
+   even without the `asteroid_write` alliance permission.
+2. Otherwise, if the character belongs to an alliance, update its own
+   record if it exists, or add a new one. This requires
+   `asteroid_write`. If denied, reject the scan; do not make it public.
+3. Otherwise, create a public record for the unaffiliated character's
+   scan.
+
+Another alliance may independently discover the same rock; no other
+alliance's private records are read out or modified by these writes.
+If an unaffiliated character later discovers a private rock publicly,
+the public record takes precedence in searches and future scans. The
+old private records are retained.
+
+A successful scan replaces the entire stored ore composition with
+the supplied map in a single SQLite transaction. The result means the
+write was committed. Failed writes roll back. The worker rejects a
+scan if the character's membership has changed since it was submitted.
+The last accepted scan wins; the initial API does not yet record a
+scan timestamp or verify freshness. Wait for the previous scan or
+other pending identity operation to complete before sending another
+scan on the same connection.
+
+The desktop client intentionally has no manual scan form. Scan tests
+use disposable databases, never the imported Flyboy data. See the
+[Flyboy import instructions](../tools/flyboy-import/README.md) for
+loading public data offline.
 
 ## Maintaining this reference
 

@@ -31,7 +31,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 7) {
+    elsif ($version < 1 || $version > 8) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -86,8 +86,14 @@ sub new ($class, $path) {
     }
     if ($version < 7) {
         $dbh->begin_work;
-        Skynet::Database::Alliance->seed_asteroid_read($dbh);
+        Skynet::Database::Alliance->seed_member_permission($dbh, 'asteroid_read');
         $dbh->do('PRAGMA user_version = 7');
+        $dbh->commit;
+    }
+    if ($version < 8) {
+        $dbh->begin_work;
+        Skynet::Database::Alliance->seed_member_permission($dbh, 'asteroid_write');
+        $dbh->do('PRAGMA user_version = 8');
         $dbh->commit;
     }
     my $alliances = Skynet::Database::Alliance->new($dbh);
@@ -166,6 +172,7 @@ sub execute ($self, $request) {
     my %methods = (
         'asteroid.search' => ['asteroids', 'search'],
         'asteroid.summary' => ['asteroids', 'summary'],
+        'asteroid.scan' => ['asteroids', 'scan'],
         'account.register' => ['accounts', 'register'],
         'account.login' => ['accounts', 'login'],
         'account.character_list' => ['accounts', 'character_list'],

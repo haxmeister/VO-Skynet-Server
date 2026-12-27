@@ -35,16 +35,18 @@ authorization across connections. The main process now keeps confirmed membershi
 Membership changes pause private delivery to the affected character until
 the worker confirms the outcome. Additional live permission state can be
 added when a feature needs it.
-The implemented named permissions are `invite` and `asteroid_read`. Store grants in
+The implemented named permissions are `invite`, `asteroid_read` and
+`asteroid_write`. Store grants in
 `alliance_permissions`, scoped to an alliance and a character, rather than
 adding a database column per permission. The administrator has all
-implemented permissions and may grant or revoke either permission for another
+implemented permissions and may grant or revoke supported permissions for another
 member of the same alliance. A delegated member cannot grant permissions
 or remove members. The worker checks grants on every invitation. Clear
 grants when membership ends. Invitations already issued remain valid
-after revocation. Asteroid reading is granted to regular members by default
-and checked by the worker on each search or summary. Add further
-permissions in later milestones.
+after revocation. Asteroid reading and writing are granted to regular
+members by default. The worker checks reading on each search or summary
+and writing before changing alliance-owned data. Public updates are not
+subject to alliance permission grants.
 
 The Flyboy backup seeds the ordinary **public** asteroid data, with credit
 to ITO and the original contributors. It does not remain a separate or
@@ -52,19 +54,31 @@ protected dataset. Asteroid compositions may change in the game.
 
 Use these rules when accepting scans:
 
-- If the asteroid already has a public record, any authenticated character
-  can update that public record, regardless of alliance membership.
-- A newly discovered asteroid scanned by an alliance member belongs to
-  that alliance by default. Regular alliance members can contribute scans.
+- If the asteroid already has a public record, any authenticated game
+  session can update that public record, regardless of alliance membership
+  or grants.
+- If there is no public record, an alliance member can update or create a
+  record for that alliance with the `asteroid_write` permission. Without
+  the grant, reject the scan rather than storing it publicly.
 - If another alliance independently discovers the same asteroid, it can
   have its own private record. Do not reveal or change another alliance's
   data.
 - If the scanning character has no alliance, a new discovery is public.
 - A valid new scan updates the existing record's composition, rather than
   creating another record or retaining outdated ore values. Do not replace
-  valid data with an incomplete or invalid scan. The server determines the
-  scope from trusted membership and existing public records, not from a
-  client-supplied alliance ID.
+  valid data with an empty or invalid scan. The game client must submit only
+  complete, successful scans. The server validates the ore names and
+  percentages but cannot independently detect a plausible partial scan.
+  It does not normalize percentages to total 100. The server determines
+  the scope from trusted membership and existing public records, not from
+  a client-supplied alliance ID.
+- The worker checks membership, chooses the record and replaces its ore
+  rows in one transaction. If membership has changed since dispatch,
+  reject the scan rather than risk writing to the wrong scope.
+- Scans require a game login (an authenticated connection with the current
+  character name supplied at login). This is a development distinction,
+  not proof that a scan came from VO. There is no desktop submission
+  form; integration tests submit simulated scans to disposable databases.
 
 Public queries show public records only by default. The optional
 `scope: "visible"` includes the selected character's own alliance records
@@ -108,7 +122,8 @@ counts and each recorded ore's minimum, maximum and average percentages.
 The same worker handles these read requests and applies membership
 permissions before aggregation. No caching is needed for the initial
 implementation; request summaries when the displayed location changes,
-not on every frame. Scan submission is not implemented yet.
+not on every frame. The `asteroid.scan` RPC writes a new or updated scan
+using the rules above. Actual game collection is future work.
 
 ## Processes
 
@@ -152,7 +167,9 @@ named permission grants, retaining all previous data and administrator
 authority without granting new powers to regular members. Version 6
 unifies public and alliance-owned asteroid records, migrating any version
 5 historical data into ordinary public records. Version 7 seeds the new
-default asteroid reading grant for current members once. Password hashing and
+default asteroid reading grant for current members once. Version 8 seeds
+the new asteroid writing grant once, without restoring revoked read grants.
+Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 

@@ -110,8 +110,9 @@ Only the administrator can grant or revoke permissions or remove members.
 Leaving or being removed clears delegated permission. Previously sent
 invitations remain valid after revocation.
 
-The same controls grant or revoke asteroid reading. Regular members have
-that permission by default. Administrator transfer/disband is not
+The same controls grant or revoke asteroid reading and scan submission
+permissions for alliance data. Regular members have both by default.
+These controls manage permission only; this client cannot submit scans. Administrator transfer/disband is not
 implemented yet.
 
 ## Test chat
@@ -173,4 +174,6 @@ the selected ore, minimum and grouping controls. Each ore row shows
 its asteroid count, best, average and minimum percentages.
 
 The server administrator must first [load the staging database](../flyboy-import/README.md)
-into Skynet. There are no scan submission controls yet.
+into Skynet. There is intentionally no manual scan submission form, even
+when simulating a game login. Scan submissions are tested against
+disposable databases and will come from the future VO plugin.

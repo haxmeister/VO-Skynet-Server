@@ -94,8 +94,8 @@ ok(!alliance($a, 'create', name => ' ')->{ok}, 'blank alliance name rejected');
 my $ito = alliance($a, 'create', name => 'ITO');
 ok($ito->{ok}, 'alliance created');
 is($ito->{alliance}{role}, 'administrator', 'founder becomes administrator');
-is_deeply($ito->{alliance}{permissions}, ['asteroid_read', 'invite'], 'administrator has all implemented permissions');
-is_deeply($ito->{members}, [{ id => $aid, name => 'Founder Pilot!', role => 'administrator', permissions => ['asteroid_read', 'invite'] }],
+is_deeply($ito->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite'], 'administrator has all implemented permissions');
+is_deeply($ito->{members}, [{ id => $aid, name => 'Founder Pilot!', role => 'administrator', permissions => ['asteroid_read', 'asteroid_write', 'invite'] }],
     'founder is the initial member');
 ok(!alliance($a, 'create', name => 'Other')->{ok}, 'character cannot create a second alliance');
 ok(!alliance($a, 'leave')->{ok}, 'administrator cannot orphan alliance');
@@ -147,7 +147,7 @@ ok($competing, 'unaffiliated character can receive competing invitations');
 my $joined = alliance($b, 'accept', invitation_id => $second);
 is($joined->{alliance}{id}, $ito->{alliance}{id}, 'accepting joins invite alliance');
 is($joined->{alliance}{role}, 'member', 'ordinary member, not administrator');
-is_deeply($joined->{alliance}{permissions}, ['asteroid_read'], 'new member has default asteroid read permission only');
+is_deeply($joined->{alliance}{permissions}, ['asteroid_read', 'asteroid_write'], 'new member has default asteroid permissions only');
 is(scalar @{ $joined->{members} }, 2, 'both alliance members visible');
 is_deeply(alliance($b, 'invitations')->{invitations}, [], 'joining clears outstanding invitations');
 ok(!alliance($b, 'accept', invitation_id => $competing)->{ok}, 'cannot join competing alliance');
@@ -177,11 +177,11 @@ ok(!alliance($a, 'permission_grant', target_character_id => $bid)->{ok}, 'permis
 
 my $granted = alliance($a, 'permission_grant', %grant);
 ok($granted->{ok}, 'administrator grants invite permission');
-is_deeply((grep { $_->{id} == $bid } @{ $granted->{members} })[0]{permissions}, ['asteroid_read', 'invite'],
+is_deeply((grep { $_->{id} == $bid } @{ $granted->{members} })[0]{permissions}, ['asteroid_read', 'asteroid_write', 'invite'],
     'grant result includes updated member permissions');
 ok(alliance($a, 'permission_grant', %grant)->{ok}, 'repeated grant is idempotent');
-is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'invite'], 'game connection reads current grant');
-is_deeply(alliance($desktop, 'status')->{alliance}{permissions}, ['asteroid_read', 'invite'], 'desktop sees same grant');
+is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite'], 'game connection reads current grant');
+is_deeply(alliance($desktop, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite'], 'desktop sees same grant');
 ok(!alliance($b, 'permission_grant', target_character_id => $aid, permission => 'invite')->{ok}, 'delegated member cannot grant');
 ok(!alliance($b, 'permission_revoke', %grant)->{ok}, 'delegated member cannot revoke');
 ok(!alliance($b, 'remove', target_character_id => $aid)->{ok}, 'invite permission does not grant removal');
@@ -197,7 +197,7 @@ is(alliance($alt, 'invitations')->{invitations}[0]{invited_by}, 'Member Pilot', 
 
 my $revoked = alliance($a, 'permission_revoke', %grant);
 ok($revoked->{ok}, 'administrator revokes invite permission');
-is_deeply((grep { $_->{id} == $bid } @{ $revoked->{members} })[0]{permissions}, ['asteroid_read'], 'revoke returns changed roster');
+is_deeply((grep { $_->{id} == $bid } @{ $revoked->{members} })[0]{permissions}, ['asteroid_read', 'asteroid_write'], 'revoke returns changed roster');
 ok(!alliance($b, 'invite', target_character_id => $b_alt_id)->{ok}, 'revocation takes effect without reconnecting');
 # Existing invitations were authorized when issued, so revocation affects only future invitations.
 is(alliance($alt, 'invitations')->{invitations}[0]{id}, $delegated->{invitation}{id}, 'issued invitation remains valid');
@@ -213,19 +213,19 @@ ok(!alliance($desktop, 'status')->{alliance}, 'desktop sees same removal without
 
 my $rejoin = alliance($a, 'invite', target_character_id => $bid)->{invitation}{id};
 ok(alliance($b, 'accept', invitation_id => $rejoin)->{ok}, 'removed member may rejoin');
-is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read'], 'rejoining does not restore removed grants');
+is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write'], 'rejoining does not restore removed grants');
 ok(alliance($b, 'leave')->{ok}, 'member leaves again');
 my $invited_again = alliance($c, 'invite', target_character_id => $bid)->{invitation}{id};
 ok(alliance($desktop, 'accept', invitation_id => $invited_again)->{ok},
     'desktop can accept without affecting game character selection');
 is(alliance($b, 'status')->{alliance}{id}, $other->{alliance}{id}, 'game session sees new alliance');
-is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read'], 'grant did not carry into another alliance');
+is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write'], 'grant did not carry into another alliance');
 ok(alliance($c, 'permission_grant', %grant)->{ok}, 'new alliance administrator grants permission');
 ok(alliance($b, 'leave')->{ok}, 'ordinary member can leave');
 ok(!alliance($desktop, 'status')->{alliance}, 'desktop sees departure');
 my $return_other = alliance($c, 'invite', target_character_id => $bid)->{invitation}{id};
 ok(alliance($b, 'accept', invitation_id => $return_other)->{ok}, 'member rejoins second alliance');
-is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read'], 'leaving clears grants in the same alliance');
+is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write'], 'leaving clears grants in the same alliance');
 ok(alliance($b, 'leave')->{ok}, 'leave second alliance');
 my $persist = alliance($a, 'invite', target_character_id => $bid)->{invitation}{id};
 ok($persist, 'pending invitation created before restart');
@@ -233,7 +233,7 @@ $server->stop;
 
 # Verify migration and persistence without changing the application database.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 7, 'version 2 migrated to version 7');
+is($dbh->selectrow_array('PRAGMA user_version'), 8, 'version 2 migrated to version 8');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 42, 'old counter unchanged');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM alliance_permissions'), 0, 'departed and removed grants deleted from database');
 $dbh->disconnect;
@@ -251,7 +251,7 @@ $server->stop;
 start_server();
 my $persisted_member = connect_peer();
 ok(login($persisted_member, 'Member', 'Member Pilot')->{ok}, 'member logs in after restart');
-is_deeply(alliance($persisted_member, 'status')->{alliance}{permissions}, ['asteroid_read', 'invite'], 'delegated permission survives server restart');
+is_deeply(alliance($persisted_member, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'invite'], 'delegated permission survives server restart');
 ok(alliance($persisted_member, 'invite', target_character_id => $alt_id)->{ok}, 'persisted grant authorizes new invitation');
 $server->stop;
 done_testing;
