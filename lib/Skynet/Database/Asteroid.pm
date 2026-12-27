@@ -9,30 +9,62 @@ use constant PAGE_SIZE => 50;
 my @ores = Skynet::Protocol::ore_types();
 my %ore = map { $_ => 1 } @ores;
 
-# Create separate tables for the public historical Flyboy records.
+# Store every asteroid in the same schema, public or owned by an alliance.
 sub create_schema ($class, $dbh) {
     $dbh->do(q{
-        CREATE TABLE flyboy_asteroids (
+        CREATE TABLE asteroids (
+            id INTEGER PRIMARY KEY,
             sector INTEGER NOT NULL CHECK (sector > 0),
             object_id INTEGER NOT NULL CHECK (object_id > 0),
-            PRIMARY KEY (sector, object_id)
-        ) WITHOUT ROWID
+            alliance_id INTEGER REFERENCES alliances (id)
+        )
+    });
+    # NULL means public. Each alliance has its own independent discoveries.
+    $dbh->do(q{
+        CREATE UNIQUE INDEX asteroid_public_key ON asteroids (sector, object_id)
+        WHERE alliance_id IS NULL
     });
     $dbh->do(q{
-        CREATE TABLE flyboy_ores (
-            sector INTEGER NOT NULL,
-            object_id INTEGER NOT NULL,
+        CREATE UNIQUE INDEX asteroid_alliance_key ON asteroids (alliance_id, sector, object_id)
+        WHERE alliance_id IS NOT NULL
+    });
+    $dbh->do(q{
+        CREATE TABLE asteroid_ores (
+            asteroid_id INTEGER NOT NULL REFERENCES asteroids (id) ON DELETE CASCADE,
             ore TEXT NOT NULL,
             percentage REAL NOT NULL CHECK (percentage BETWEEN 0 AND 100),
-            PRIMARY KEY (sector, object_id, ore),
-            FOREIGN KEY (sector, object_id)
-                REFERENCES flyboy_asteroids (sector, object_id)
+            PRIMARY KEY (asteroid_id, ore)
         ) WITHOUT ROWID
     });
     $dbh->do(q{
-        CREATE INDEX flyboy_ore_search
-        ON flyboy_ores (ore, percentage DESC, sector, object_id)
+        CREATE INDEX asteroid_ore_search
+        ON asteroid_ores (ore, percentage DESC, asteroid_id)
     });
+}
+
+# Move a version 5 database's Flyboy records into the ordinary public records.
+# The worker runs this whole migration inside one transaction.
+sub migrate_v5 ($class, $dbh) {
+    $class->create_schema($dbh);
+    $dbh->do(q{
+        INSERT INTO asteroids (sector, object_id)
+        SELECT sector, object_id FROM flyboy_asteroids
+    });
+    $dbh->do(q{
+        INSERT INTO asteroid_ores (asteroid_id, ore, percentage)
+        SELECT a.id, f.ore, f.percentage
+        FROM flyboy_ores AS f
+        JOIN asteroids AS a
+            ON a.sector = f.sector AND a.object_id = f.object_id
+            AND a.alliance_id IS NULL
+    });
+    die "Asteroid migration count mismatch\n"
+        unless $dbh->selectrow_array('SELECT count(*) FROM asteroids')
+            == $dbh->selectrow_array('SELECT count(*) FROM flyboy_asteroids')
+        && $dbh->selectrow_array('SELECT count(*) FROM asteroid_ores')
+            == $dbh->selectrow_array('SELECT count(*) FROM flyboy_ores');
+    $dbh->do('DROP TABLE flyboy_ores');
+    $dbh->do('DROP TABLE flyboy_asteroids');
 }
 
 # Keep the worker's existing database handle for asteroid operations.
@@ -52,7 +84,7 @@ sub _valid_percentage ($value) {
         && $value =~ /\A[0-9]{1,3}(?:\.[0-9]{1,15})?\z/ && $value <= 100;
 }
 
-# Import a verified staging database once, in a single transaction.
+# Seed an empty public database with the staging records in one transaction.
 # The source is opened read-only; an invalid row rolls back the whole import.
 sub import_flyboy ($self, $path) {
     die "Invalid Flyboy staging file path\n"
@@ -74,23 +106,24 @@ sub import_flyboy ($self, $path) {
         die "Flyboy staging integrity check failed\n" unless $integrity eq 'ok';
         $dbh->begin_work;
         # Take the write lock before checking whether an import already exists.
-        $dbh->do('UPDATE flyboy_asteroids SET sector = sector WHERE 0');
-        die "Flyboy data already imported\n"
-            if $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM flyboy_asteroids)');
+        $dbh->do('UPDATE asteroids SET sector = sector WHERE 0');
+        die "Public asteroid data already exists; refusing to overwrite it\n"
+            if $dbh->selectrow_array('SELECT EXISTS(SELECT 1 FROM asteroids WHERE alliance_id IS NULL)');
         my $read = $source->prepare('SELECT * FROM roids');
         $read->execute;
-        my $asteroid = $dbh->prepare('INSERT INTO flyboy_asteroids VALUES (?, ?)');
-        my $ore = $dbh->prepare('INSERT INTO flyboy_ores VALUES (?, ?, ?, ?)');
+        my $asteroid = $dbh->prepare('INSERT INTO asteroids (sector, object_id) VALUES (?, ?)');
+        my $ore = $dbh->prepare('INSERT INTO asteroid_ores (asteroid_id, ore, percentage) VALUES (?, ?, ?)');
         while (my $row = $read->fetchrow_arrayref) {
             my ($sector, $object, @values) = @$row;
             die "Invalid Flyboy asteroid key\n"
                 unless _valid_id($sector) && _valid_id($object);
             $asteroid->execute($sector, $object);
+            my $id = $dbh->sqlite_last_insert_rowid;
             ++$rows;
             for my $i (0 .. $#ores) {
                 next unless defined $values[$i];
                 die "Invalid Flyboy ore percentage\n" unless _valid_percentage($values[$i]);
-                $ore->execute($sector, $object, $ores[$i], 0 + $values[$i]);
+                $ore->execute($id, $ores[$i], 0 + $values[$i]);
                 ++$percentages;
             }
         }
@@ -126,19 +159,20 @@ sub search ($self, $params) {
             || $offset !~ /\A(?:0|[1-9][0-9]{0,8})\z/);
     $offset //= 0;
 
-    my (@where, @bind, $sql, $order);
+    my @where = ('a.alliance_id IS NULL');
+    my (@bind, $sql, $order);
     if (defined $name) {
-        $sql = 'SELECT sector, object_id FROM flyboy_ores';
-        push @where, 'ore = ?', 'percentage >= ?';
+        $sql = 'SELECT a.id, a.sector, a.object_id FROM asteroid_ores AS o JOIN asteroids AS a ON a.id = o.asteroid_id';
+        push @where, 'o.ore = ?', 'o.percentage >= ?';
         push @bind, $name, 0 + $minimum;
-        $order = 'percentage DESC, sector, object_id';
+        $order = 'o.percentage DESC, a.sector, a.object_id';
     }
     else {
-        $sql = 'SELECT sector, object_id FROM flyboy_asteroids';
-        $order = 'sector, object_id';
+        $sql = 'SELECT a.id, a.sector, a.object_id FROM asteroids AS a';
+        $order = 'a.sector, a.object_id';
     }
     if (defined $sector) {
-        push @where, 'sector = ?';
+        push @where, 'a.sector = ?';
         push @bind, 0 + $sector;
     }
     $sql .= ' WHERE ' . join(' AND ', @where)
@@ -148,10 +182,10 @@ sub search ($self, $params) {
     my $more = @$matches > PAGE_SIZE;
     pop @$matches if $more;
     my $composition = $dbh->prepare(
-        'SELECT ore, percentage FROM flyboy_ores WHERE sector = ? AND object_id = ?'
+        'SELECT ore, percentage FROM asteroid_ores WHERE asteroid_id = ?'
     );
     for my $match (@$matches) {
-        $composition->execute($match->{sector}, $match->{object_id});
+        $composition->execute(delete $match->{id});
         my %values;
         while (my ($ore, $percentage) = $composition->fetchrow_array) {
             $values{$ore} = 0 + $percentage;
@@ -162,7 +196,7 @@ sub search ($self, $params) {
     }
     return { ok => 1, result => {
         asteroids => $matches, offset => 0 + $offset,
-        next_offset => $more ? $offset + PAGE_SIZE : undef, source => 'Flyboy (ITO)',
+        next_offset => $more ? $offset + PAGE_SIZE : undef, scope => 'public',
     } };
 }
 

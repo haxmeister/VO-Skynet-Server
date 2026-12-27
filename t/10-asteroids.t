@@ -70,7 +70,7 @@ like($output, qr/Imported 58 asteroids and 59 ore percentages/, 'reports row and
 is(bytes($staging), $original, 'source staging file unchanged');
 $worker = Skynet::Database::Worker->new($database);
 ok(!eval { $worker->import_flyboy($staging); 1 }, 'refuses a second import');
-like($@, qr/already imported/, 'repeat import diagnostic');
+like($@, qr/Public asteroid data already exists/, 'repeat import diagnostic');
 $worker->close;
 
 my $server = Skynet::Server->new(port => 0, database_path => $database);
@@ -100,7 +100,7 @@ sub rpc ($action, %fields) {
 my $page = rpc('asteroid.search', ore => 'Xithricite', minimum => 80);
 is($page->{action}, 'asteroid.search_result', 'public RPC returns matching action');
 ok($page->{ok}, 'search works without login');
-is($page->{source}, 'Flyboy (ITO)', 'credit to original contributors');
+is($page->{scope}, 'public', 'records are ordinary public data');
 is(scalar @{ $page->{asteroids} }, 50, 'bounded first page');
 is($page->{next_offset}, 50, 'next page offset provided');
 is_deeply($page->{asteroids}[0], { sector => 6, object_id => 1, ores => { Xithricite => 99.5, Aquean => 0.5 } },
@@ -138,10 +138,10 @@ close $peer;
 $server->stop;
 
 my $inspect = DBI->connect("dbi:SQLite:dbname=$database", '', '', { RaiseError => 1, PrintError => 0 });
-is($inspect->selectrow_array('PRAGMA user_version'), 5, 'version 4 migrated to version 5');
+is($inspect->selectrow_array('PRAGMA user_version'), 6, 'version 4 migrated to version 6');
 is($inspect->selectrow_array('SELECT username FROM players WHERE id = 1'), 'pilot', 'existing account preserved');
-is($inspect->selectrow_array('SELECT count(*) FROM flyboy_asteroids'), 58, 'all rows persisted without duplicates');
-is($inspect->selectrow_array('SELECT count(*) FROM flyboy_ores'), 59, 'only recorded ore values persisted');
+is($inspect->selectrow_array('SELECT count(*) FROM asteroids'), 58, 'all rows persisted without duplicates');
+is($inspect->selectrow_array('SELECT count(*) FROM asteroid_ores'), 59, 'only recorded ore values persisted');
 is_deeply($inspect->selectall_arrayref('PRAGMA foreign_key_check'), [], 'ore foreign keys intact');
 $inspect->disconnect;
 done_testing;

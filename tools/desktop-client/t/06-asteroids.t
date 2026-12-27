@@ -15,7 +15,7 @@ is($search->summary, 'Searching...', 'pending state shown');
 ok(!defined($search->page('next')), 'paging blocked during search');
 $query->{ore} = 'Ferric';
 ok($search->finish({
-    ok => 1, source => 'Flyboy (ITO)', offset => 0, next_offset => 50,
+    ok => 1, scope => 'public', offset => 0, next_offset => 50,
     asteroids => [
         { sector => 5, object_id => 2, ores => { Xithricite => 90, Aquean => 10 } },
         { sector => 6, object_id => 3, ores => {} },
@@ -25,13 +25,13 @@ is_deeply([$search->rows], [
     'Sector 5 | Object 2 | Xithricite 90%, Aquean 10%',
     'Sector 6 | Object 3 | No recorded ore data',
 ], 'results render composition and missing data');
-like($search->summary, qr/Flyboy \(ITO\).*Xithricite >= 80%.*Showing 1-2/,
-    'summary uses original filters, source and page range');
+like($search->summary, qr/Public data.*Xithricite >= 80%.*Showing 1-2/,
+    'summary uses original filters, public scope and page range');
 is_deeply($search->page('next'), { ore => 'Xithricite', minimum => 80, offset => 50 },
     'next page reuses original filters');
 ok(!defined($search->page('previous')), 'first page has no previous');
 ok($search->begin($search->page('next')), 'next page requested');
-ok($search->finish({ ok => 1, source => 'Flyboy (ITO)', offset => 50, next_offset => undef,
+ok($search->finish({ ok => 1, scope => 'public', offset => 50, next_offset => undef,
     asteroids => [{ sector => 5, object_id => 55, ores => { Xithricite => 80 } }] }), 'second page received');
 like($search->summary, qr/Showing 51-51/, 'page range updated');
 is_deeply($search->page('previous'), { ore => 'Xithricite', minimum => 80, offset => 0 }, 'previous page available');
@@ -40,7 +40,7 @@ $search->begin({ sector => 999 });
 $search->finish({ ok => 0, error => 'Invalid search' });
 like($search->summary, qr/Xithricite/, 'failed search does not mislabel previous results');
 $search->begin({ sector => 999 });
-$search->finish({ ok => 1, source => 'Flyboy (ITO)', offset => 0, asteroids => [] });
+$search->finish({ ok => 1, scope => 'public', offset => 0, asteroids => [] });
 like($search->summary, qr/Sector 999.*No matches/, 'empty results labelled clearly');
 is_deeply([$search->rows], [], 'empty result has no stale rows');
 $search->begin({ sector => 6 });

@@ -31,7 +31,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 5) {
+    elsif ($version < 1 || $version > 6) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -73,10 +73,15 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 4');
         $dbh->commit;
     }
-    if ($version < 5) {
+    if ($version < 6) {
         $dbh->begin_work;
-        Skynet::Database::Asteroid->create_schema($dbh);
-        $dbh->do('PRAGMA user_version = 5');
+        if ($version == 5) {
+            Skynet::Database::Asteroid->migrate_v5($dbh);
+        }
+        else {
+            Skynet::Database::Asteroid->create_schema($dbh);
+        }
+        $dbh->do('PRAGMA user_version = 6');
         $dbh->commit;
     }
     # Check that the expected row exists before reporting readiness.
@@ -91,8 +96,8 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
     $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
-    $dbh->selectrow_array('SELECT sector, object_id FROM flyboy_asteroids LIMIT 0');
-    $dbh->selectrow_array('SELECT sector, object_id, ore, percentage FROM flyboy_ores LIMIT 0');
+    $dbh->selectrow_array('SELECT id, sector, object_id, alliance_id FROM asteroids LIMIT 0');
+    $dbh->selectrow_array('SELECT asteroid_id, ore, percentage FROM asteroid_ores LIMIT 0');
     return $self;
 }
 

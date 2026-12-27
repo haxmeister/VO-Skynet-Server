@@ -61,9 +61,11 @@ perl bin/skynet-db-worker --database skynet.sqlite3 --import-flyboy flyboy-stagi
 ```
 
 Use the same database path you normally use for the server. This loads the
-data into the historical asteroid tables and refuses to replace an earlier
-import. Restart Skynet and open the Asteroids tab to search. Keep both the
-original SQL backup and staging copy.
+data into the ordinary public asteroid records and refuses to overwrite
+any existing public records. If you already imported the backup in schema
+version 5, just restart Skynet; the migration preserves it automatically.
+Do not run the import again. Open the Asteroids tab to search. Keep both
+the original SQL backup and staging copy.
 
 ## Tests
 

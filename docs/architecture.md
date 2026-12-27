@@ -44,22 +44,52 @@ or remove members. The worker checks grants on every invitation. Clear
 grants when membership ends. Invitations already issued remain valid
 after revocation. Add further permissions in later milestones.
 
-The historical Flyboy asteroid data will be imported into the **public** asteroid database, with credit to ITO and the original contributors. This supersedes the earlier idea of making that data exclusive to ITO. New alliance discoveries are private to that alliance by default; unaffiliated characters can contribute to the public data. Design for voluntary publication of alliance data later.
+The Flyboy backup seeds the ordinary **public** asteroid data, with credit
+to ITO and the original contributors. It does not remain a separate or
+protected dataset. Asteroid compositions may change in the game.
 
-Collect scans automatically when the game API permits it. Validate scans, avoid duplicate asteroid records, track contributions, and protect valid records from bad updates. Preserve the original Flyboy backup during migration. Verify the imported data before using it. Do not put the raw database backup, credentials, or private alliance data in this public repository.
+Use these rules when accepting scans:
+
+- If the asteroid already has a public record, any authenticated character
+  can update that public record, regardless of alliance membership.
+- A newly discovered asteroid scanned by an alliance member belongs to
+  that alliance by default. Regular alliance members can contribute scans.
+- If another alliance independently discovers the same asteroid, it can
+  have its own private record. Do not reveal or change another alliance's
+  data.
+- If the scanning character has no alliance, a new discovery is public.
+- A valid new scan updates the existing record's composition, rather than
+  creating another record or retaining outdated ore values. Do not replace
+  valid data with an incomplete or invalid scan. The server determines the
+  scope from trusted membership and existing public records, not from a
+  client-supplied alliance ID.
+
+Public searches show public records only. When alliance searches are
+added, prefer the public record if the same asteroid is also known
+privately. Voluntary publication of private data and the handling of data
+when an alliance disbands are later decisions.
+
+Collect scans automatically when the game API permits it. Preserve the
+original Flyboy backup during migration. Verify the imported data before
+using it. Do not put the raw database backup, credentials, or private
+alliance data in this public repository.
 
 The original backup has been reviewed and converted into a separate,
 verified SQLite staging file. See [historical Flyboy data](flyboy-data.md)
 and the [offline conversion tool](../tools/flyboy-import/README.md).
 The staging file is not the live Skynet database. Import it using the
-worker's offline `--import-flyboy` mode with the server stopped. Schema
-version 5 keeps the historical data in `flyboy_asteroids` and `flyboy_ores`.
-The original sector/object ID pair identifies a row. Each recorded ore
-percentage gets its own row; missing percentages have no ore row. Asteroids
-with no recorded ore are retained. The ore search index supports sorting
-by percentage. Import once in a transaction and refuse to replace existing
-records. Public searches need no login and return up to 50 results per
-page. No scan submissions or private alliance data are implemented yet.
+worker's offline `--import-flyboy` mode with the server stopped, before
+other public data is added.
+
+Schema version 6 has ordinary `asteroids` and `asteroid_ores` tables.
+An asteroid record is identified by sector, object ID, and scope. A NULL
+`alliance_id` means public; a non-NULL value means alliance-owned. Each
+recorded ore percentage gets its own row; missing percentages have no
+ore row. Asteroids with no recorded ore are retained. The ore search index
+supports sorting by percentage. Version 5 imports are automatically moved
+into the public scope, preserving all data. Public searches need no login
+and return up to 50 results per page. Scan submission and alliance-private
+search RPCs have not been implemented yet.
 
 ## Processes
 
@@ -100,8 +130,9 @@ schema contained only a development counter. Version 2 adds players and
 characters via an in-place migration that preserves the counter. Version 3 adds alliances, a nullable alliance ID on each character,
 and persistent invitations while preserving existing data. Version 4 adds
 named permission grants, retaining all previous data and administrator
-authority without granting new powers to regular members. Version 5 adds the
-historical Flyboy asteroid tables. Password hashing and
+authority without granting new powers to regular members. Version 6
+unifies public and alliance-owned asteroid records, migrating any version
+5 historical data into ordinary public records. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 

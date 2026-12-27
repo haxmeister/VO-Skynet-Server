@@ -4,7 +4,7 @@ use v5.36;
 use parent 'Skynet::RPC::Handler';
 use Scalar::Util qw(weaken);
 
-# Search public historical data through the worker without requiring a login.
+# Search public asteroid data through the worker without requiring a login.
 sub rpc_search ($self, $client, $message) {
     my %params = map { $_ => $message->{$_} }
         grep { exists $message->{$_} } qw(sector ore minimum offset);

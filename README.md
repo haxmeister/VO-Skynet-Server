@@ -72,10 +72,10 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 4 Skynet databases are migrated to version 5
-automatically, preserving the counter, accounts, characters, alliances, invitations and
-permission grants. Version 5 adds the historical asteroid tables, initially
-empty. Existing members do not receive extra permissions during migration.
+database. Version 1 through 5 Skynet databases are migrated to version 6
+automatically, preserving the counter, accounts, characters, alliances,
+invitations, permission grants, and any imported asteroid data. Version 6
+uses the same asteroid tables for public and alliance-owned records. Existing members do not receive extra permissions during migration.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
 
@@ -237,9 +237,11 @@ Chat is still limited to loopback development listeners.
 
 ## Public asteroid searches
 
-The historical Flyboy data is public, with credit to ITO and the original
-contributors. You can search it without logging in. First convert the
-original SQL backup using the [conversion instructions](tools/flyboy-import/README.md).
+All public asteroid records can be searched without logging in. The initial
+data comes from Flyboy, with credit to ITO and the original contributors.
+If you already imported Flyboy, the version 6 migration moves those records
+into the ordinary public tables automatically; do not import again. Otherwise,
+first convert the original SQL backup using the [conversion instructions](tools/flyboy-import/README.md).
 Keep that staging file and the original backup outside Git.
 
 Stop Skynet, back up your existing Skynet database, then run this from the
@@ -249,9 +251,9 @@ repository root (adjust the paths if necessary):
 perl bin/skynet-db-worker --database skynet.sqlite3 --import-flyboy flyboy-staging.sqlite3
 ```
 
-This upgrades an existing Skynet database if needed, then loads the historical
-records in one transaction. The source is read-only. A completed import cannot
-be repeated, and failed imports leave no partial records. Start Skynet normally
+This upgrades an existing Skynet database if needed, then seeds the public
+records in one transaction. The source is read-only. The importer refuses
+to replace existing public records, and failed imports leave no partial records. Start Skynet normally
 using the same database path.
 
 Use the **Asteroids** tab in the desktop client, or send a search RPC:
@@ -264,7 +266,7 @@ The optional fields are `sector` (numeric sector ID), `ore` (exact ore name),
 `minimum` (0-100, defaults to 0 when an ore is chosen), and `offset` (defaults
 to 0). Supply a sector, an ore, or both. A minimum requires an ore type.
 
-The reply is `asteroid.search_result` with `ok`, a source label, an
+The reply is `asteroid.search_result` with `ok`, `scope: "public"`, an
 `asteroids` array, the `offset` and `next_offset` (null on the last page).
 Each asteroid contains `sector`, `object_id`, and an `ores` object with only
 its recorded percentages. An empty object means no ore data was recorded.
@@ -273,8 +275,10 @@ searches list them in object ID order. Each page contains at most 50 asteroids;
 use `next_offset` with the same filters to fetch the next page. The desktop
 client handles paging for you.
 
-Only old Flyboy data is searchable for now; no scan submission or alliance
-data is exposed. See [historical data review](docs/flyboy-data.md).
+The search treats all public records the same, regardless of their origin.
+The future scan RPC will update existing public records for everyone and
+keep new alliance discoveries private by default. Scan submission and private
+searches are not available yet. See [historical data review](docs/flyboy-data.md).
 
 ## Tests
 

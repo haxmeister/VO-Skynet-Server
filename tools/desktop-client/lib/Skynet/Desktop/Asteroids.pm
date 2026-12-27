@@ -52,7 +52,7 @@ sub summary ($self) {
     my $count = @{ $result->{asteroids} };
     my $range = $count ? 'Showing ' . ($result->{offset} + 1) . '-' . ($result->{offset} + $count)
         : 'No matches';
-    return join(' | ', $result->{source}, @filters, $range);
+    return join(' | ', 'Public data', @filters, $range);
 }
 
 # Format each asteroid as literal text with the recorded composition.
