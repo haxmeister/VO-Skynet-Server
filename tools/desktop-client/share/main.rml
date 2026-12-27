@@ -15,6 +15,7 @@
         <button id="tab-account" class="tab">Account</button>
         <button id="tab-alliance" class="tab">Alliance</button>
         <button id="tab-chat" class="tab">Chat</button>
+        <button id="tab-asteroids" class="tab">Asteroids</button>
     </div>
     <div id="feedback"></div>
     <div id="page-area">
@@ -122,6 +123,26 @@
                         <span id="target-choice-container" class="choice"><select id="target-choice"><option value="">Choose character</option></select></span>
                         <button id="alliance-invite" class="primary">Invite</button>
                     </div>
+                </div>
+            </div>
+        </div>
+        <div id="page-asteroids" class="page">
+            <div id="asteroid-offline" class="notice">Connect to the server to search public asteroid data.</div>
+            <div id="asteroid-panel">
+                <div class="section">
+                    <div class="heading">Public asteroid search</div>
+                    <div class="controls">
+                        <div class="field"><label for="asteroid-sector">Sector ID (optional)</label><input id="asteroid-sector" type="text" maxlength="10" placeholder="e.g. 8243"/></div>
+                        <div class="field"><label for="asteroid-ore">Ore (optional)</label><span id="asteroid-ore-container"><select id="asteroid-ore"><option value="">Any ore</option></select></span></div>
+                        <div class="field"><label for="asteroid-minimum">Minimum %</label><input id="asteroid-minimum" type="text" maxlength="8" placeholder="0"/></div>
+                    </div>
+                    <button id="asteroid-search" class="primary">Search</button>
+                </div>
+                <div id="asteroid-summary" class="notice"></div>
+                <div id="asteroid-results"></div>
+                <div class="controls">
+                    <button id="asteroid-previous">Previous</button>
+                    <button id="asteroid-next">Next</button>
                 </div>
             </div>
         </div>

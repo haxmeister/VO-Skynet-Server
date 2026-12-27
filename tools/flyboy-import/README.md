@@ -49,8 +49,21 @@ LIMIT 20;
 ```
 
 Keep the original backup. This copy is **not** a Skynet database and
-cannot be opened by the Skynet server. The final tables, indexes and
-search RPC will be added in a later step.
+cannot be opened directly by the Skynet server.
+
+## Load the staging file into Skynet
+
+Stop the server and back up your Skynet database first. From the repository
+root:
+
+```sh
+perl bin/skynet-db-worker --database skynet.sqlite3 --import-flyboy flyboy-staging.sqlite3
+```
+
+Use the same database path you normally use for the server. This loads the
+data into the historical asteroid tables and refuses to replace an earlier
+import. Restart Skynet and open the Asteroids tab to search. Keep both the
+original SQL backup and staging copy.
 
 ## Tests
 

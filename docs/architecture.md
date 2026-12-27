@@ -51,8 +51,15 @@ Collect scans automatically when the game API permits it. Validate scans, avoid 
 The original backup has been reviewed and converted into a separate,
 verified SQLite staging file. See [historical Flyboy data](flyboy-data.md)
 and the [offline conversion tool](../tools/flyboy-import/README.md).
-The staging file is not the live Skynet database; preserve the original
-sector/object ID pairs and missing percentages during later migration.
+The staging file is not the live Skynet database. Import it using the
+worker's offline `--import-flyboy` mode with the server stopped. Schema
+version 5 keeps the historical data in `flyboy_asteroids` and `flyboy_ores`.
+The original sector/object ID pair identifies a row. Each recorded ore
+percentage gets its own row; missing percentages have no ore row. Asteroids
+with no recorded ore are retained. The ore search index supports sorting
+by percentage. Import once in a transaction and refuse to replace existing
+records. Public searches need no login and return up to 50 results per
+page. No scan submissions or private alliance data are implemented yet.
 
 ## Processes
 
@@ -93,8 +100,8 @@ schema contained only a development counter. Version 2 adds players and
 characters via an in-place migration that preserves the counter. Version 3 adds alliances, a nullable alliance ID on each character,
 and persistent invitations while preserving existing data. Version 4 adds
 named permission grants, retaining all previous data and administrator
-authority without granting new powers to regular members. The schema does
-not yet include asteroid data. Password hashing and
+authority without granting new powers to regular members. Version 5 adds the
+historical Flyboy asteroid tables. Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
 
@@ -129,6 +136,7 @@ lib/
             Worker.pm
             Account.pm
             Alliance.pm
+            Asteroid.pm
 t/
 tools/
     desktop-client/
@@ -153,6 +161,7 @@ LICENSE
 | Skynet::Database::Worker | SQLite connection, schema setup, and operation dispatch, in the database process. |
 | Skynet::Database::Account | Account and character SQL and password verification, in the database process. |
 | Skynet::Database::Alliance | Alliance membership, invitations and authorization checks in the database process. |
+| Skynet::Database::Asteroid | Offline historical data import and public asteroid searches in the database process. |
 
 Begin each named function with a short comment that explains its purpose. Keep comments clear and update them when the function changes.
 

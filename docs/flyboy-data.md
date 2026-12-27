@@ -50,8 +50,9 @@ separate SQLite file, retaining its table layout. The copy passed
 SQLite's integrity check. Every field of every row was compared with
 the original dump; all 54,508 rows matched. The copy is about 2.7 MiB.
 
-This copy is for inspection only. The Skynet database schema and live
-server are unchanged. Historical data will be public and credited to
-ITO and the original contributors. The next milestone should make
-that verified data searchable through the database worker and desktop
-client. New alliance scans are a separate later step.
+The staging copy is for inspection and offline import, not direct use by
+the server. Loading the staging file into a test Skynet database produced
+54,508 asteroid records and 87,070 recorded ore values. Historical data
+is public, credited to ITO and the original contributors. It can be
+searched through the database worker and desktop client. New alliance
+scans are a separate later step.

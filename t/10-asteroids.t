@@ -1,0 +1,147 @@
+use v5.36;
+use Test::More;
+use File::Temp qw(tempdir);
+use IO::Socket::INET;
+use IO::Select;
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use DBI;
+use Skynet::Database::Worker;
+use Skynet::Protocol;
+use Skynet::Server;
+
+my $dir = tempdir(CLEANUP => 1);
+my $database = "$dir/skynet.sqlite3";
+my $staging = "$dir/flyboy.sqlite3";
+
+# Make a small version 4 database with an existing counter and account.
+my $old = DBI->connect("dbi:SQLite:dbname=$database", '', '', { RaiseError => 1, PrintError => 0 });
+$old->do('CREATE TABLE development_counter (id INTEGER PRIMARY KEY, value INTEGER NOT NULL)');
+$old->do('INSERT INTO development_counter VALUES (1, 42)');
+Skynet::Database::Account->create_schema($old);
+Skynet::Database::Alliance->create_schema($old);
+Skynet::Database::Alliance->create_permissions_schema($old);
+$old->do(q{INSERT INTO players (id, username, password_hash) VALUES (1, 'pilot', 'test-only')});
+$old->do('PRAGMA application_id = 0x534B594E');
+$old->do('PRAGMA user_version = 4');
+$old->disconnect;
+
+# Build the same staging table shape as the offline converter.
+sub staging_db ($path) {
+    my $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
+    $db->do('CREATE TABLE roids (sector INTEGER, objectId INTEGER, '
+        . join(', ', map { "$_ REAL" } grep { $_ ne 'Sammic' } Skynet::Protocol::ore_types())
+        . ', Sammic TEXT, PRIMARY KEY (sector, objectId))');
+    return $db;
+}
+my $source = staging_db($staging);
+my $insert = $source->prepare(
+    'INSERT INTO roids (sector, objectId, Xithricite, Aquean, Sammic) VALUES (?, ?, ?, ?, ?)'
+);
+for my $id (1..55) {
+    $insert->execute(5, $id, 80 + ($id % 3), undef, undef);
+}
+$insert->execute(6, 1, 99.5, 0.5, undef);
+$insert->execute(6, 2, undef, 67.1, '0.5');
+$insert->execute(6, 3, undef, undef, undef);
+$source->disconnect;
+
+# Read a file exactly as bytes to verify that import never changes its source.
+sub bytes ($path) {
+    open my $fh, '<:raw', $path or die $!;
+    return do { local $/; <$fh> };
+}
+my $original = bytes($staging);
+my $worker = Skynet::Database::Worker->new($database);
+my $bad_source = staging_db("$dir/bad.sqlite3");
+$bad_source->do('INSERT INTO roids (sector, objectId, Aquean) VALUES (1, 1, 90), (1, 2, 101)');
+$bad_source->disconnect;
+ok(!eval { $worker->import_flyboy("$dir/bad.sqlite3"); 1 }, 'invalid staging row rejects whole import');
+like($@, qr/Invalid Flyboy ore percentage/, 'invalid percentage diagnostic');
+is_deeply($worker->execute({ id => 1, operation => 'asteroid.search', params => { sector => 1 } })->{result}{asteroids},
+    [], 'no partial data after invalid import');
+$worker->close;
+
+# Invoke the real offline worker executable just as the administrator will.
+open my $pipe, '-|', $^X, 'bin/skynet-db-worker', '--database', $database, '--import-flyboy', $staging
+    or BAIL_OUT("Could not launch import: $!");
+my $output = do { local $/; <$pipe> };
+ok(close($pipe), 'offline import command succeeds');
+like($output, qr/Imported 58 asteroids and 59 ore percentages/, 'reports row and percentage counts');
+is(bytes($staging), $original, 'source staging file unchanged');
+$worker = Skynet::Database::Worker->new($database);
+ok(!eval { $worker->import_flyboy($staging); 1 }, 'refuses a second import');
+like($@, qr/already imported/, 'repeat import diagnostic');
+$worker->close;
+
+my $server = Skynet::Server->new(port => 0, database_path => $database);
+my $port = $server->start;
+my $peer = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
+    Proto => 'tcp', Timeout => 3) or BAIL_OUT("Cannot connect: $!");
+my $select = IO::Select->new($peer);
+my $input = '';
+
+# Submit an RPC over TCP and wait for one complete reply from the event loop.
+sub rpc ($action, %fields) {
+    my $message = Skynet::Protocol::encode({ action => $action, %fields }) . "\n";
+    syswrite($peer, $message) == length($message) or BAIL_OUT('Could not send RPC');
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 4;
+    until ($input =~ /\n/) {
+        BAIL_OUT('RPC did not finish') if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
+        $server->loop->run_once(20);
+        if ($select->can_read(0)) {
+            my $n = sysread($peer, my $chunk, 65536);
+            BAIL_OUT('Connection closed') unless $n;
+            $input .= $chunk;
+        }
+    }
+    $input =~ s/\A([^\n]*)\n//;
+    return Skynet::Protocol::decode($1);
+}
+my $page = rpc('asteroid.search', ore => 'Xithricite', minimum => 80);
+is($page->{action}, 'asteroid.search_result', 'public RPC returns matching action');
+ok($page->{ok}, 'search works without login');
+is($page->{source}, 'Flyboy (ITO)', 'credit to original contributors');
+is(scalar @{ $page->{asteroids} }, 50, 'bounded first page');
+is($page->{next_offset}, 50, 'next page offset provided');
+is_deeply($page->{asteroids}[0], { sector => 6, object_id => 1, ores => { Xithricite => 99.5, Aquean => 0.5 } },
+    'richest result first and all recorded ores returned');
+my $next = rpc('asteroid.search', ore => 'Xithricite', minimum => 80, offset => $page->{next_offset});
+is(scalar @{ $next->{asteroids} }, 6, 'remaining results on second page');
+ok(!defined $next->{next_offset}, 'last page has no continuation');
+my %seen;
+$seen{$_->{sector} . ':' . $_->{object_id}}++ for @{ $page->{asteroids} }, @{ $next->{asteroids} };
+is(scalar keys %seen, 56, 'pages do not overlap or omit equal percentages');
+ok(!(grep { $_ != 1 } values %seen), 'every matching asteroid listed once');
+is_deeply(rpc('asteroid.search', sector => 6)->{asteroids}, [
+    { sector => 6, object_id => 1, ores => { Aquean => 0.5, Xithricite => 99.5 } },
+    { sector => 6, object_id => 2, ores => { Aquean => 67.1, Sammic => 0.5 } },
+    { sector => 6, object_id => 3, ores => {} },
+], 'sector search keeps empty records and converts Sammic to numeric percentage');
+is_deeply(rpc('asteroid.search', sector => 6, ore => 'Xithricite', minimum => 99)->{asteroids},
+    [$page->{asteroids}[0]], 'combined filters work');
+is_deeply(rpc('asteroid.search', sector => 6, ore => 'Xithricite', minimum => 100)->{asteroids}, [],
+    'missing values and lower percentages do not match');
+is_deeply(rpc('asteroid.search', ore => 'Sammic', minimum => 0.5)->{asteroids}, [
+    { sector => 6, object_id => 2, ores => { Aquean => 67.1, Sammic => 0.5 } }
+], 'Sammic searchable as a number');
+is_deeply(rpc('asteroid.search', sector => 999)->{asteroids}, [], 'unknown sector returns empty results');
+is_deeply(rpc('asteroid.search', ore => 'Xithricite', offset => 100)->{asteroids}, [], 'out-of-range page is empty');
+for my $query ({}, {sector=>0}, {sector=>'1 OR 1=1'}, {ore=>'bad'}, {sector=>5, minimum=>10},
+               {ore=>'Xithricite', minimum=>101}, {ore=>'Xithricite', minimum=>-1},
+               {ore=>'Xithricite', minimum=>[]}, {sector=>5, offset=>-1}, {sector=>undef}) {
+    my $reply = rpc('asteroid.search', %$query);
+    ok(!$reply->{ok} && $reply->{error}, 'invalid search rejected');
+}
+is(rpc('system.counter_read')->{value}, 42, 'v4 counter preserved');
+is_deeply(rpc('system.ping'), { action => 'system.pong' }, 'server remains responsive');
+close $peer;
+$server->stop;
+
+my $inspect = DBI->connect("dbi:SQLite:dbname=$database", '', '', { RaiseError => 1, PrintError => 0 });
+is($inspect->selectrow_array('PRAGMA user_version'), 5, 'version 4 migrated to version 5');
+is($inspect->selectrow_array('SELECT username FROM players WHERE id = 1'), 'pilot', 'existing account preserved');
+is($inspect->selectrow_array('SELECT count(*) FROM flyboy_asteroids'), 58, 'all rows persisted without duplicates');
+is($inspect->selectrow_array('SELECT count(*) FROM flyboy_ores'), 59, 'only recorded ore values persisted');
+is_deeply($inspect->selectall_arrayref('PRAGMA foreign_key_check'), [], 'ore foreign keys intact');
+$inspect->disconnect;
+done_testing;

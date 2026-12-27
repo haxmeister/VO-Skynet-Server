@@ -59,7 +59,7 @@ sub set_visible ($doc, $id, $visible, $display = 'block') {
 
 # Show one page at a time and highlight its tab.
 sub show_page ($doc, $page) {
-    for my $name (qw(server account alliance chat)) {
+    for my $name (qw(server account alliance chat asteroids)) {
         my $active = $name eq $page;
         set_visible($doc, "page-$name", $active);
         $doc->get_element_by_id("tab-$name")->set_attribute('class', $active ? 'tab active' : 'tab');
@@ -121,6 +121,8 @@ sub visible_controls (%state) {
         'character-switch-controls' => $player && !$locked && $state{character_count},
         'character-empty' => $player && $state{characters_known} && !$state{character_count},
         'character-locked' => $locked,
+        'asteroid-offline' => !$connected,
+        'asteroid-panel' => $connected,
         'chat-unavailable' => !$character,
         'chat-panel' => $character,
         'chat-alliance' => $alliance,

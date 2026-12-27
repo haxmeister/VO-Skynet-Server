@@ -35,8 +35,8 @@ button.tab {
     color: #a1b3c3;
     background-color: #172c3c;
     border-color: #355268;
-    min-width: 86px;
-    padding: 10px 20px;
+    min-width: 74px;
+    padding: 10px 14px;
     margin-right: 4px;
     margin-bottom: 0px;
 }
@@ -122,3 +122,17 @@ scrollbarvertical slidertrack { width: 14px; background-color: #1c455d; }
 scrollbarvertical sliderbar { width: 12px; min-height: 18px; background-color: #71b5d6; }
 scrollbarvertical sliderbar:hover { background-color: #a1d9f0; }
 scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0px; height: 0px; }
+
+#asteroid-panel, #asteroid-previous, #asteroid-next { display: none; }
+#asteroid-sector { width: 130px; }
+#asteroid-ore { width: 170px; }
+#asteroid-minimum { width: 95px; }
+#asteroid-results {
+    display: block;
+    height: 320px;
+    overflow-y: scroll;
+    overflow-x: hidden;
+    background-color: #0a1520;
+    border: 1px #355268;
+    padding: 10px;
+}

@@ -7,18 +7,27 @@ use Getopt::Long qw(GetOptions);
 use Skynet::Protocol;
 use Skynet::Database::Worker;
 
-# The server owns terminal Ctrl+C handling. EOF is the normal worker shutdown.
-$SIG{INT} = 'IGNORE';
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 STDOUT->autoflush(1);
 
 umask 0077; # Protect newly created database and sidecar files.
 my $database_path = 'skynet.sqlite3';
-GetOptions('database=s' => \$database_path)
-    or die "Usage: $0 [--database PATH]\n";
+my $import_flyboy;
+GetOptions('database=s' => \$database_path, 'import-flyboy=s' => \$import_flyboy)
+    or die "Usage: $0 [--database PATH] [--import-flyboy STAGING_FILE]\n";
 die "Invalid database path\n" if @ARGV || !length($database_path);
+# The server owns terminal Ctrl+C handling; offline imports can be interrupted.
+$SIG{INT} = 'IGNORE' unless defined $import_flyboy;
 my $worker = Skynet::Database::Worker->new($database_path);
+
+# Offline import is intentionally not available over the worker's RPC pipe.
+if (defined $import_flyboy) {
+    my $result = $worker->import_flyboy($import_flyboy);
+    $worker->close;
+    say "Imported $result->{asteroids} asteroids and $result->{percentages} ore percentages.";
+    exit 0;
+}
 
 # Wait for one request, run it synchronously, and send one JSON response.
 while (defined(my $line = <STDIN>)) {

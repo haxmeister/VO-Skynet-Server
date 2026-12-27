@@ -6,6 +6,7 @@ use DBD::SQLite 1.76;
 use DBD::SQLite::Constants qw(DBD_SQLITE_STRING_MODE_UNICODE_STRICT);
 use Skynet::Database::Account;
 use Skynet::Database::Alliance;
+use Skynet::Database::Asteroid;
 
 # Open the SQLite database and initialize its small development schema.
 sub new ($class, $path) {
@@ -30,7 +31,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 4) {
+    elsif ($version < 1 || $version > 5) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -72,10 +73,17 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 4');
         $dbh->commit;
     }
+    if ($version < 5) {
+        $dbh->begin_work;
+        Skynet::Database::Asteroid->create_schema($dbh);
+        $dbh->do('PRAGMA user_version = 5');
+        $dbh->commit;
+    }
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
         dbh => $dbh, accounts => Skynet::Database::Account->new($dbh),
         alliances => Skynet::Database::Alliance->new($dbh),
+        asteroids => Skynet::Database::Asteroid->new($dbh),
     }, $class;
     $self->_counter;
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
@@ -83,7 +91,14 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
     $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
+    $dbh->selectrow_array('SELECT sector, object_id FROM flyboy_asteroids LIMIT 0');
+    $dbh->selectrow_array('SELECT sector, object_id, ore, percentage FROM flyboy_ores LIMIT 0');
     return $self;
+}
+
+# Load historical data in offline worker mode, never through an RPC.
+sub import_flyboy ($self, $path) {
+    return $self->{asteroids}->import_flyboy($path);
 }
 
 # Read the single diagnostic counter from SQLite.
@@ -137,6 +152,7 @@ sub execute ($self, $request) {
 
     # Resolve only the operations explicitly supported by each worker module.
     my %methods = (
+        'asteroid.search' => ['asteroids', 'search'],
         'account.register' => ['accounts', 'register'],
         'account.login' => ['accounts', 'login'],
         'account.character_list' => ['accounts', 'character_list'],

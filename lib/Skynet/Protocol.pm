@@ -5,6 +5,12 @@ use JSON::PP;
 
 use constant MAX_FRAME => 65_536;
 
+# List the ore names accepted by the asteroid search protocol.
+sub ore_types () {
+    return qw(Aquean Silicate Carbonic Ferric Ishik VanAzek Xithricite
+        Lanthanic Denic Pyronic Apicene Pentric Heliocene Sammic);
+}
+
 my $json = JSON::PP->new->utf8->max_depth(32);
 
 # Turn a Perl message hash into UTF-8 JSON bytes without a line delimiter.

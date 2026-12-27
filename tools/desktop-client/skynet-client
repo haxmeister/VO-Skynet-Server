@@ -13,6 +13,7 @@ use RmlUi::Application;
 use Skynet::Protocol;
 use Skynet::Desktop::Connection;
 use Skynet::Desktop::Chat;
+use Skynet::Desktop::Asteroids;
 use Skynet::Desktop::View qw(replace_text replace_log replace_choices set_visible show_page visible_controls character_rows member_rows has_permission bind_chat_send);
 
 my $host = '127.0.0.1';
@@ -47,6 +48,8 @@ my $chat = Skynet::Desktop::Chat->new;
 my $chat_channel = 'public';
 my ($chat_dirty, $clear_chat_input) = (1, 0);
 my ($chat_pending, $chat_sent);
+my $asteroids = Skynet::Desktop::Asteroids->new;
+my $asteroid_dirty = 1;
 
 # Record a bounded set of protocol messages for the inspector.
 sub log_message ($text) {
@@ -133,6 +136,13 @@ sub receive_message ($message, $bytes) {
         return;
     }
     log_message('IN  ' . decode('UTF-8', $bytes));
+    if ($action eq 'asteroid.search_result') {
+        if ($asteroids->finish($message)) {
+            $asteroid_dirty = 1;
+            set_feedback($message->{ok} ? 'Search complete.' : ($message->{error} // 'Search failed'), !$message->{ok});
+        }
+        return;
+    }
     if ($action eq 'chat.send_result') {
         if ($message->{ok}) {
             $chat_sent = $chat_pending;
@@ -253,6 +263,8 @@ sub connect_server () {
             on_close => sub ($connection) {
                 # Reflect a local or remote disconnect.
                 clear_identity();
+                $asteroids->clear;
+                $asteroid_dirty = 1;
                 set_status('Disconnected');
                 set_feedback('Disconnected.') unless $feedback_error;
             },
@@ -272,6 +284,8 @@ sub disconnect_server () {
     $client->close if $client && !$client->is_closed;
     $client = undef;
     clear_identity();
+    $asteroids->clear;
+    $asteroid_dirty = 1;
     set_status('Disconnected');
 }
 
@@ -301,6 +315,20 @@ sub send_rpc ($action = "system.ping", %fields) {
     $display{text} = '[chat text]' if $action eq 'chat.send';
     log_message('OUT ' . decode('UTF-8', Skynet::Protocol::encode(\%display)));
     return 1;
+}
+
+# Send one public asteroid query at a time, using the same filters for paging.
+sub search_asteroids ($query) {
+    unless ($asteroids->begin($query)) {
+        set_feedback('Please wait for the current search to finish.');
+        return;
+    }
+    unless (send_rpc('asteroid.search', %$query)) {
+        $asteroids->finish({ ok => 0 });
+        return;
+    }
+    $asteroid_dirty = 1;
+    set_feedback('Searching...');
 }
 
 # Send automatic refreshes in order without replacing the displayed operation result.
@@ -413,15 +441,17 @@ my $ok = eval {
     my $doc = $app->load_document("$FindBin::Bin/share/main.rml");
     my $context = $app->context;
     replace_text($doc->get_element_by_id('address'), "$host:$port");
-    for my $name (qw(tab-server tab-account tab-alliance tab-chat connect disconnect ping database-ping counter-read counter-increment
+    for my $name (qw(tab-server tab-account tab-alliance tab-chat tab-asteroids connect disconnect ping database-ping counter-read counter-increment
                      register login logout character-list character-select
                      alliance-create alliance-status alliance-leave alliance-find alliance-invite alliance-remove
-                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh)) {
+                     alliance-invitations alliance-accept alliance-decline permission-grant permission-revoke chat-public chat-alliance chat-refresh asteroid-search asteroid-previous asteroid-next)) {
         $doc->get_element_by_id($name)->add_event_listener(click => sub {
             # Queue the action until RmlUi finishes dispatching this event.
             $requested = $name;
         });
     }
+    replace_choices($doc, 'asteroid-ore', 'Any ore',
+        [map { { id => $_, name => $_ } } Skynet::Protocol::ore_types()]);
     bind_chat_send($doc, sub { $requested = 'chat-send' });
     if ($simulate_game) {
         replace_text($doc->get_element_by_id('login'), 'Game Login');
@@ -461,7 +491,7 @@ my $ok = eval {
         if (defined $requested) {
             my $action = $requested;
             undef $requested;
-            if ($action =~ /\Atab-(server|account|alliance|chat)\z/) {
+            if ($action =~ /\Atab-(server|account|alliance|chat|asteroids)\z/) {
                 my $next = $1;
                 if ($next ne $page) {
                     $page = $next;
@@ -540,6 +570,19 @@ my $ok = eval {
                     $chat_input->focus;
                 }
             }
+            if ($action eq 'asteroid-search') {
+                my %query;
+                for my $field (qw(sector ore minimum)) {
+                    my $value = $doc->get_element_by_id("asteroid-$field")->get_attribute('value') // '';
+                    $value =~ s/\A\s+|\s+\z//g;
+                    $query{$field} = $value if length $value;
+                }
+                search_asteroids(\%query);
+            }
+            if ($action eq 'asteroid-previous' || $action eq 'asteroid-next') {
+                my $query = $asteroids->page($action eq 'asteroid-next' ? 'next' : 'previous');
+                search_asteroids($query) if $query;
+            }
             send_rpc('alliance.invitations') if $action eq 'alliance-invitations';
             if ($action eq 'alliance-accept' || $action eq 'alliance-decline') {
                 my $id = selected_id($doc, 'invitation-choice');
@@ -563,6 +606,16 @@ my $ok = eval {
         if ($dirty) {
             render_state($doc);
             $dirty = 0;
+        }
+
+        if ($asteroid_dirty) {
+            replace_text($doc->get_element_by_id('asteroid-summary'), $asteroids->summary);
+            my $results = $doc->get_element_by_id('asteroid-results');
+            replace_log($results, $asteroids->rows);
+            $results->set_scroll_offset(0, 0);
+            set_visible($doc, 'asteroid-previous', scalar($asteroids->page('previous')), 'inline-block');
+            set_visible($doc, 'asteroid-next', scalar($asteroids->page('next')), 'inline-block');
+            $asteroid_dirty = 0;
         }
 
         $context->update or die "RmlUi update failed\n";

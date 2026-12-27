@@ -140,3 +140,16 @@ The network and layout tests do not require RmlUi or a display. The native RmlUi
 ```sh
 prove -lvr tools/desktop-client/t
 ```
+
+## Asteroids
+
+Connect to Skynet and open the Asteroids tab. You do not need an account.
+Enter a numeric sector ID, choose an ore type, or combine the two. Leave
+the minimum percentage empty to use 0, or enter a value from 0 to 100
+when filtering by ore. Click Search. Use Previous and Next to move between
+pages of up to 50 asteroids. The rows list the recorded ore percentages;
+a missing ore is not treated as zero. The data comes from the original
+Flyboy backup and is credited to ITO and its contributors.
+
+The server administrator must first [load the staging database](../flyboy-import/README.md)
+into Skynet. There are no scan submission controls yet.

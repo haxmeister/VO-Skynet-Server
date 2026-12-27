@@ -57,10 +57,10 @@ is($log->child(0)->get_inner_rml, serialized($messages[1]), 'refreshed nested JS
 my $main = $ctx->load_document("$FindBin::Bin/../share/main.rml");
 ok($main, 'desktop RML and stylesheet loaded') or BAIL_OUT('Desktop document could not be loaded');
 $main->show;
-for my $page (qw(server account alliance chat server)) {
+for my $page (qw(server account alliance chat asteroids server)) {
     show_page($main, $page);
     ok($ctx->update, "$page layout updated");
-    for my $name (qw(server account alliance chat)) {
+    for my $name (qw(server account alliance chat asteroids)) {
         is($main->get_element_by_id("page-$name")->get_property('display'),
             $name eq $page ? 'block' : 'none', "$page: $name display property");
     }

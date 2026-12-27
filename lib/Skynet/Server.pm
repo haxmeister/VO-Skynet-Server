@@ -19,6 +19,7 @@ use Skynet::RPC::System;
 use Skynet::RPC::Account;
 use Skynet::RPC::Alliance;
 use Skynet::RPC::Chat;
+use Skynet::RPC::Asteroid;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -51,6 +52,7 @@ sub new ($class, %option) {
         account => Skynet::RPC::Account->new(server => $self),
         alliance => Skynet::RPC::Alliance->new(server => $self),
         chat => Skynet::RPC::Chat->new(server => $self),
+        asteroid => Skynet::RPC::Asteroid->new(server => $self),
     );
     return $self;
 }
