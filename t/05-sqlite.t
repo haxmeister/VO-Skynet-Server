@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frames take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -63,15 +66,15 @@ my $peer = IO::Socket::INET->new(
 ) or BAIL_OUT("Could not connect: $!");
 my $select = IO::Select->new($peer);
 my $input = '';
-syswrite($peer, qq({"action":"system.counter_increment"}\n{"action":"system.ping"}\n));
+syswrite($peer, frame_message({ action => "system.counter_increment" }) . frame_message({ action => "system.ping" }));
 ok(wait_until(sub {
     if ($select->can_read(0)) {
         my $n = sysread($peer, my $bytes, 4096);
         $input .= $bytes if $n;
     }
-    return $input =~ /\n.*\n/s;
+    return has_frames($input, 2);
 }), 'server and locked SQLite worker both answered');
-my @messages = map { Skynet::Protocol::decode($_) } grep { length } split /\n/, $input;
+my @messages = map { take_message(\$input) } 1..2;
 is_deeply($messages[0], { action => 'system.pong' }, 'network ping bypasses locked SQLite write');
 is_deeply($messages[1], { action => 'system.counter_increment_result', ok => 0,
     error => 'Database operation failed' }, 'lock failure returned without exposing SQL errors');

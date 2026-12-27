@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frames take_message);
 use POSIX qw(SIGKILL);
 use IO::Socket::INET;
 use IO::Select;
@@ -137,16 +140,15 @@ my $peer = IO::Socket::INET->new(
 ) or die "Could not connect: $!";
 my $select = IO::Select->new($peer);
 my $input = '';
-syswrite($peer, "{\"action\":\"system.database_ping\"}\n{\"action\":\"system.ping\"}\n");
+syswrite($peer, frame_message({ action => "system.database_ping" }) . frame_message({ action => "system.ping" }));
 ok(wait_until($server->loop, sub {
     if ($select->can_read(0)) {
         my $n = sysread($peer, my $bytes, 4096);
         $input .= $bytes if $n;
     }
-    return $input =~ /\n.*\n/s;
+    return has_frames($input, 2);
 }), 'network and worker replies both arrive');
-my @actions = map { Skynet::Protocol::decode($_)->{action} }
-    grep { length } split /\n/, $input;
+my @actions = map { take_message(\$input)->{action} } 1..2;
 is_deeply(\@actions, ['system.pong', 'system.database_pong'],
     'network ping bypasses slow database worker');
 close $peer;

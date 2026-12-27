@@ -1,6 +1,9 @@
 use v5.36;
 use utf8;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -31,7 +34,7 @@ sub connect_peer () {
 
 # Write one or more JSON messages together to exercise request ordering.
 sub send_messages ($peer, @messages) {
-    my $bytes = join '', map { Skynet::Protocol::encode($_) . "\n" } @messages;
+    my $bytes = join '', map { frame_message($_) } @messages;
     my $written = syswrite($peer->{socket}, $bytes);
     die 'Could not send test messages' unless defined($written) && $written == length($bytes);
 }
@@ -39,7 +42,7 @@ sub send_messages ($peer, @messages) {
 # Drive the event loop and receive one complete reply with a bounded wait.
 sub receive ($peer) {
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 4;
-    while ($peer->{input} !~ /\n/) {
+    while (!has_frame($peer->{input})) {
         die "Timed out waiting for account response\n" if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         $server->loop->run_once(20);
         if ($peer->{select}->can_read(0)) {
@@ -48,8 +51,7 @@ sub receive ($peer) {
             $peer->{input} .= $bytes;
         }
     }
-    $peer->{input} =~ s/\A([^\n]*)\n//;
-    return Skynet::Protocol::decode($1);
+    return take_message(\$peer->{input});
 }
 
 # Send an account RPC and verify its response action.

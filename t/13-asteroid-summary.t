@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -54,10 +57,10 @@ sub peer () {
 
 # Send a request over the actual protocol and wait for the matching response.
 sub call ($peer,$action,%params) {
-    my $bytes = Skynet::Protocol::encode({ action=>$action,%params }) . "\n";
+    my $bytes = frame_message({ action=>$action,%params });
     syswrite($peer->{socket},$bytes)==length($bytes) or die 'send failed';
     my $deadline = clock_gettime(CLOCK_MONOTONIC)+4;
-    until ($peer->{input}=~/\n/) {
+    until (has_frame($peer->{input})) {
         BAIL_OUT("Timeout for $action") if clock_gettime(CLOCK_MONOTONIC)>=$deadline;
         $server->loop->run_once(20);
         if ($peer->{select}->can_read(0)) {
@@ -66,8 +69,7 @@ sub call ($peer,$action,%params) {
             $peer->{input}.=$buf;
         }
     }
-    $peer->{input}=~s/\A([^\n]*)\n//;
-    my $reply=Skynet::Protocol::decode($1);
+    my $reply= take_message(\$peer->{input});
     is($reply->{action},$action.'_result',"$action result");
     return $reply;
 }

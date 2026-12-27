@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -41,7 +44,7 @@ sub peer () {
 
 # Send a complete RPC line.
 sub send_rpc ($peer, $action, %params) {
-    my $bytes = Skynet::Protocol::encode({ action => $action, %params }) . "\n";
+    my $bytes = frame_message({ action => $action, %params });
     syswrite($peer->{socket}, $bytes) == length($bytes) or BAIL_OUT('Send failed');
 }
 
@@ -56,13 +59,12 @@ sub read_peer ($peer) {
 # Receive a complete JSON message while pumping the real server.
 sub receive ($peer) {
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 4;
-    until ($peer->{input} =~ /\n/) {
+    until (has_frame($peer->{input})) {
         BAIL_OUT('Timed out waiting for message') if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         $server->loop->run_once(10);
         read_peer($peer);
     }
-    $peer->{input} =~ s/\A([^\n]*)\n//;
-    return Skynet::Protocol::decode($1);
+    return take_message(\$peer->{input});
 }
 
 # Wait for the requested result, retaining any preceding sighting events.

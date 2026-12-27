@@ -3,7 +3,7 @@ package Skynet::Desktop::Connection;
 use v5.36;
 use parent 'Linux::Event::IO::Sock::Stream';
 use Skynet::Protocol;
-use Linux::Event::Framer 'Delimiter', "\n",
+use Linux::Event::Framer 'U32BE',
     max_frame => Skynet::Protocol::MAX_FRAME;
 
 # Send a message using the same encoding and framing as the server.

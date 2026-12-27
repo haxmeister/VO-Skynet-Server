@@ -3,8 +3,9 @@
 See the [Skynet client API](../../docs/api.md) for the complete RPC and event reference.
 
 This development tool uses the same TCP and JSON protocol as the game client
-will use. It can connect, disconnect, send a server or database ping, and display incoming and
-outgoing JSON. It can also register and log in to a development account
+uses: U32BE-framed JSON. Restart the updated server before connecting
+with the updated desktop client. It can connect, disconnect, send a
+server or database ping, and display incoming and outgoing JSON. It can also register and log in to a development account
 and choose from the characters already linked by game login.
 
 Install RmlUi 0.06 or later on your graphical desktop, in addition to the

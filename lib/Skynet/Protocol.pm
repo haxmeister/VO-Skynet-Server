@@ -15,7 +15,7 @@ sub ore_types () {
 
 my $json = JSON::PP->new->utf8->max_depth(32);
 
-# Turn a Perl message hash into UTF-8 JSON bytes without a line delimiter.
+# Turn a Perl message hash into UTF-8 JSON bytes without a frame prefix.
 sub encode ($message) {
     die "Expected a JSON object\n" unless ref($message) eq 'HASH';
     return $json->encode($message);

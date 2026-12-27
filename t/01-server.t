@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_bytes);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -54,7 +57,7 @@ ok(!exists $two->data->{test}, 'state changes do not cross connections');
 ok(!defined $one->data->{player}, 'connections start unauthenticated');
 
 # Malformed input must not stop the server or other clients.
-is(syswrite($first, "hello\n"), 6, 'raw input sent');
+is(syswrite($first, frame_bytes('hello')), 9, 'malformed framed input sent');
 $server->loop->run_once(50);
 is($server->connection_count, 2, 'both clients remain active after input');
 

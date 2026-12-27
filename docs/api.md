@@ -16,12 +16,19 @@ server supports today, not a list of planned features.
 
 Connect to the server over TCP. The default address is `127.0.0.1:6736`.
 For local testing, start the server with `perl bin/skynet-server` and
-connect with `nc 127.0.0.1 6736`.
+run `perl tools/skynet-ping` in another terminal.
 
-Each message is a single UTF-8 JSON object followed by a newline (LF).
-Send the examples below as one line each, with a newline at the end.
-A TCP read may contain part of a message or several messages. Buffer
-incoming bytes until a newline arrives before decoding the JSON.
+Each message uses U32BE framing: a four-byte unsigned big-endian length
+(network byte order), followed by exactly that many UTF-8 JSON bytes.
+The length counts the payload only, not the four header bytes. There
+is no delimiter. A TCP read may contain part of a header, part of a
+payload, or several messages. Wait for the entire frame before decoding.
+
+The JSON examples below show only the payload. For example,
+`{"action":"system.ping"}` is 24 bytes and starts with the header
+`00 00 00 18` in hexadecimal. Do not send the hexadecimal text itself.
+Old newline-delimited clients are not compatible with this wire format;
+update the server and all clients together.
 
 The object must have an `action` field naming the RPC. Other fields
 depend on the action. For example:
@@ -36,13 +43,14 @@ The reply:
 {"action":"system.pong"}
 ```
 
-- The maximum incoming frame size is 65,536 bytes, excluding the newline.
-  An oversized frame closes that connection.
+- The maximum payload size is 65,536 bytes in either direction,
+  excluding the four-byte prefix. A larger incoming length closes
+  that connection immediately. Oversized outgoing messages are rejected.
 - Invalid JSON, non-object JSON and unknown actions are ignored. They
   do not produce an error reply.
 - JSON object field order does not matter. The JSON parser allows up to
-  32 levels of nesting. Escape literal newlines in
-  strings as JSON requires.
+  32 levels of nesting. JSON whitespace between values can include
+  newlines; literal newlines inside strings must still be escaped.
 
 ### Replies and errors
 

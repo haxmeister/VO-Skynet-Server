@@ -1,6 +1,9 @@
 use v5.36;
 use utf8;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -23,7 +26,7 @@ sub peer () {
 
 # Send a framed RPC without waiting for a response.
 sub send_rpc ($peer, $action, %fields) {
-    my $bytes = Skynet::Protocol::encode({ action => $action, %fields }) . "\n";
+    my $bytes = frame_message({ action => $action, %fields });
     syswrite($peer->{socket}, $bytes) == length($bytes) or BAIL_OUT('Send failed');
 }
 
@@ -38,13 +41,12 @@ sub read_peer ($peer) {
 # Read the next complete server frame.
 sub receive ($peer) {
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 4;
-    while ($peer->{input} !~ /\n/) {
+    while (!has_frame($peer->{input})) {
         BAIL_OUT('Timed out waiting for server message') if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         $server->loop->run_once(10);
         read_peer($peer);
     }
-    $peer->{input} =~ s/\A([^\n]*)\n//;
-    return Skynet::Protocol::decode($1);
+    return take_message(\$peer->{input});
 }
 
 # Call an RPC that returns a single ordinary response.

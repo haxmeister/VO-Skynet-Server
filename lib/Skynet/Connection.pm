@@ -3,7 +3,7 @@ package Skynet::Connection;
 use v5.36;
 use parent 'Linux::Event::IO::Sock::Stream';
 use Skynet::Protocol;
-use Linux::Event::Framer 'Delimiter', "\n",
+use Linux::Event::Framer 'U32BE',
     max_frame => Skynet::Protocol::MAX_FRAME;
 
 # Cap queued output so a slow client cannot grow the queue without limit.
@@ -26,7 +26,7 @@ sub character ($self) { $self->data->{character} }
 # Report whether this connection has an authenticated account.
 sub authenticated ($self) { defined $self->player }
 
-# Encode a message and let the native framer append its line delimiter.
+# Encode a message and let the native framer prepend its payload byte length.
 sub send_message ($self, $message) {
     return $self->send(Skynet::Protocol::encode($message));
 }
@@ -66,7 +66,7 @@ Skynet::Connection - An accepted Skynet network connection
 
 A subclass of Linux::Event's Stream. The server assigns a unique connection ID
 and a separate state hash to each accepted Stream. The native framer splits
-incoming UTF-8 JSON at newline boundaries. Invalid JSON and unknown actions
+incoming UTF-8 JSON using a four-byte big-endian payload length. Invalid JSON and unknown actions
 are ignored. Oversized frames close the connection.
 
 =head2 id
@@ -75,6 +75,6 @@ Returns the ID assigned by the server, or undef before acceptance.
 
 =head2 send_message($message)
 
-Sends a Perl hash reference as a JSON message with a newline at the end.
+Sends a Perl hash reference as a JSON message with a four-byte big-endian payload length.
 
 =cut

@@ -65,6 +65,13 @@ sub check_shutdown ($signal) {
     ok(wait_for_output($select, \$output, qr/Connection 1 opened/),
         'client is registered');
 
+    # The manual ping tool speaks framed TCP to the real foreground server.
+    open my $ping, '-|', $^X, "$FindBin::Bin/../tools/skynet-ping", '--port', $port
+        or BAIL_OUT("Could not run ping tool: $!");
+    my $ping_result = do { local $/; <$ping> };
+    ok(close($ping), 'manual ping tool exited successfully');
+    like($ping_result, qr/system\.pong received: PASS/, 'manual ping tool received pong');
+
     is(kill($signal, $child), 1, "sent $signal");
     ok(wait_for_output($select, \$output, qr/Server stopped/),
         'foreground server reports clean shutdown') or diag($output);

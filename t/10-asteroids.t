@@ -1,5 +1,8 @@
 use v5.36;
 use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use IO::Select;
@@ -85,10 +88,10 @@ my $input = '';
 
 # Submit an RPC over TCP and wait for one complete reply from the event loop.
 sub rpc ($action, %fields) {
-    my $message = Skynet::Protocol::encode({ action => $action, %fields }) . "\n";
+    my $message = frame_message({ action => $action, %fields });
     syswrite($peer, $message) == length($message) or BAIL_OUT('Could not send RPC');
     my $deadline = clock_gettime(CLOCK_MONOTONIC) + 4;
-    until ($input =~ /\n/) {
+    until (has_frame($input)) {
         BAIL_OUT('RPC did not finish') if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
         $server->loop->run_once(20);
         if ($select->can_read(0)) {
@@ -97,8 +100,7 @@ sub rpc ($action, %fields) {
             $input .= $chunk;
         }
     }
-    $input =~ s/\A([^\n]*)\n//;
-    return Skynet::Protocol::decode($1);
+    return take_message(\$input);
 }
 my $page = rpc('asteroid.search', ore => 'Xithricite', minimum => 80);
 is($page->{action}, 'asteroid.search_result', 'public RPC returns matching action');

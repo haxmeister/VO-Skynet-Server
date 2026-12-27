@@ -22,8 +22,8 @@ if they are not already installed.
 ## Current milestone
 
 The server currently accepts TCP connections, tracks them, and closes them
-when they disconnect or the server stops. Native newline framing carries UTF-8
-JSON messages. The categorized RPC router supports `system.ping`. The
+when they disconnect or the server stops. Native U32BE framing carries UTF-8 JSON messages, using a four-byte
+big-endian payload length. The categorized RPC router supports `system.ping`. The
 standalone database worker accepts asynchronous requests over private pipes.
 It owns all SQLite reads and writes. A development counter tests persistent
 storage. Development accounts support registration, login, logout and
@@ -48,18 +48,20 @@ To select a different local port or database file, run:
 perl bin/skynet-server --port 6767 --database skynet.sqlite3
 ```
 
-In another terminal, connect with a TCP client such as `nc` (if installed):
+In another terminal, test the connection:
 
 ```sh
-nc 127.0.0.1 6767
+perl tools/skynet-ping --port 6767
 ```
 
-Enter `{"action":"system.ping"}` and press Enter. The server should reply
-with `{"action":"system.pong"}`. Unknown actions and malformed JSON are
-ignored. Frames over 65,536 bytes close the connection. Press Ctrl+C in
-the server terminal to stop it.
+Omit `--port` when using the default port 6736. This tool sends a framed
+`system.ping` request and checks for `system.pong`. Plain JSON lines sent
+through `nc` no longer work. Update the server and clients together.
+Unknown actions and malformed JSON are ignored. Incoming payload lengths
+over 65,536 bytes close the connection. Press Ctrl+C in the server
+terminal to stop it.
 
-Send `{"action":"system.database_ping"}` to test IPC; the response is
+Use the desktop client's Database Ping to test IPC; the response is
 `system.database_pong` with `ok: 1`. The worker starts and stops with the server.
 
 The following test actions allow you to check storage from either client:
@@ -120,12 +122,8 @@ perl tools/desktop-client/skynet-client --simulate-game
 
 Connect, enter the account credentials and a name in **Current game
 character**, then click **Game Login**. The simulator sends the same
-account login RPC as the future VO plugin. You can also use
-`nc 127.0.0.1 6736` and enter a JSON line using your test account:
-
-```json
-{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
-```
+account login RPC as the future VO plugin. The simulator keeps its
+connection open so it remains logged in while you test the desktop.
 
 Click **Refresh** in the logged-in desktop client, choose the character in
 the list, and click **Select**. See the

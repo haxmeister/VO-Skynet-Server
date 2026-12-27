@@ -1,0 +1,24 @@
+name: Server and desktop protocol
+on:
+  push:
+    branches: [feature/server-foundation]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential cpanminus libargon2-dev
+      - name: Install server dependencies
+        run: |
+          cpanm --mirror https://cpan.metacpan.org --mirror-only --notest -L "$HOME/skynet-perl5" --installdeps .
+          echo "PERL5LIB=$HOME/skynet-perl5/lib/perl5" >> "$GITHUB_ENV"
+      - name: Test the server
+        run: prove -lr t
+      - name: Test desktop client (headless)
+        run: prove -lr tools/desktop-client/t
