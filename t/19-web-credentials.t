@@ -62,6 +62,15 @@ sub managed ($game_username, $game_pass, $web_username, $web_pass) {
     });
 }
 
+ok(game_login('Legacy', $game_password)->{ok}, 'local login accepts unmanaged credentials');
+for my $flag (0, '0') {
+    is($accounts->login({
+        username => 'Legacy', password => $game_password, managed_only => $flag,
+    })->{result}{player}{id}, $id, 'false managed-only flag preserves local login');
+}
+is($accounts->login({
+    username => 'Legacy', password => $game_password, managed_only => 1,
+})->{error}, 'Invalid username or password', 'public login denies unmanaged credentials');
 ok(!web_login('Legacy', $game_password)->{ok}, 'legacy game password grants no website access');
 ok(!provision($id, 'Legacy', $game_password)->{ok}, 'cannot use game password for website');
 ok(!provision(999, 'Missing', $web_password)->{ok}, 'cannot provision a nonexistent player');
@@ -70,6 +79,9 @@ is_deeply(web_login('LEGACY', $web_password), {
     ok => 1, result => { player_id => $id, username => 'Legacy' },
 }, 'website login is case-insensitive and returns ownership, not hashes or characters');
 ok(game_login('Legacy', $game_password)->{ok}, 'game password still works');
+is($accounts->login({
+    username => 'LEGACY', password => $game_password, managed_only => 1,
+})->{result}{player}{id}, $id, 'public login accepts newly provisioned account');
 ok(!game_login('Legacy', $web_password)->{ok}, 'website password cannot authenticate game account');
 ok(!web_login('Legacy', $game_password)->{ok}, 'game password cannot authenticate website account');
 ok(!provision($id, 'Changed', 'replacement website password')->{ok},

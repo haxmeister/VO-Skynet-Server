@@ -219,14 +219,13 @@ sub change_game_credentials ($self, $params) {
 
 # Verify game credentials and attach the current game character when supplied.
 sub login ($self, $params) {
-    my $player = $self->{dbh}->selectrow_hashref(
-        q{SELECT p.id, p.username, p.password_hash FROM players p
-          WHERE p.username = ?
-            AND (? = 0 OR EXISTS (
-                SELECT 1 FROM player_web_credentials w WHERE w.player_id = p.id
-            ))},
-        undef, $params->{username}, ($params->{managed_only} ? 1 : 0),
-    );
+    # Choose the managed-account restriction in Perl, not via a bound
+    # integer comparison: SQLite may receive DBI parameters as text.
+    my $sql = 'SELECT p.id, p.username, p.password_hash FROM players p WHERE p.username = ?';
+    $sql .= q{ AND EXISTS (
+        SELECT 1 FROM player_web_credentials w WHERE w.player_id = p.id
+    )} if $params->{managed_only};
+    my $player = $self->{dbh}->selectrow_hashref($sql, undef, $params->{username});
     # Verify a dummy hash for unknown accounts as well.
     my $hash = $player ? $player->{password_hash}
         : ($self->{dummy_hash} //= $self->_hash_password('unknown development account'));
