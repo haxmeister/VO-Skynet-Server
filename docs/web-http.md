@@ -128,5 +128,6 @@ are small-community development defaults; tune them after load tests.
 
 Configure real HTTPS on the VPS and test the website through that proxy.
 Test the proxy's header replacement and
-timeouts as well as cookie behavior in a browser. Remote game login
-remains disabled.
+timeouts as well as cookie behavior in a browser. Public game login is
+supported for website-linked accounts. The game connection is separate
+from HTTPS and is not encrypted.

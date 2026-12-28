@@ -220,8 +220,12 @@ sub change_game_credentials ($self, $params) {
 # Verify game credentials and attach the current game character when supplied.
 sub login ($self, $params) {
     my $player = $self->{dbh}->selectrow_hashref(
-        'SELECT id, username, password_hash FROM players WHERE username = ?',
-        undef, $params->{username},
+        q{SELECT p.id, p.username, p.password_hash FROM players p
+          WHERE p.username = ?
+            AND (? = 0 OR EXISTS (
+                SELECT 1 FROM player_web_credentials w WHERE w.player_id = p.id
+            ))},
+        undef, $params->{username}, ($params->{managed_only} ? 1 : 0),
     );
     # Verify a dummy hash for unknown accounts as well.
     my $hash = $player ? $player->{password_hash}

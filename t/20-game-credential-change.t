@@ -45,7 +45,7 @@ my ($web_hash) = $seed->selectrow_array(
 );
 $worker->close;
 
-my $server = Skynet::Server->new(port => 0, database_path => $path);
+my $server = Skynet::Server->new(host => '0.0.0.0', port => 0, database_path => $path);
 $server->start;
 
 # Pump the event loop while waiting for a bounded test condition.
@@ -186,6 +186,12 @@ is($new->{character}{id}, $char, 'new credentials preserve character ID');
 is_deeply(call($replacement, 'account.character_list')->{characters},
     [{ id => $char, player_id => $alice, name => 'Pilot' }], 'character ownership preserved');
 is($server->active_character($char)->alliance_id, 5, 'alliance membership preserved');
+ok(call($replacement, 'alliance.status')->{ok}, 'public managed login can use alliance RPCs');
+my $visible = call($replacement, 'asteroid.summary', scope => 'visible');
+is($visible->{scope}, 'visible', 'public managed login can request authorized alliance asteroid data');
+is($visible->{alliance_id}, 5, 'visible scope uses trusted alliance');
+my $foreign = call($other, 'asteroid.summary', scope => 'visible', player_id => $alice, character_id => $char);
+is($foreign->{scope}, 'public', 'remote caller cannot forge another alliance identity');
 
 # Force the caller to time out while a real SQLite write waits for a lock.
 # Settlement must still revoke the session after the delayed commit.

@@ -68,4 +68,6 @@ and logs.
 
 Existing game-only development accounts are not automatically given
 website ownership. A trusted provisioning step is still required.
-Remote game authentication is still disabled.
+Public game authentication requires a linked website account. Only the
+game credentials are sent on the TCP connection; website credentials
+remain on HTTPS.

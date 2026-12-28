@@ -220,12 +220,30 @@ is_deeply(login($again, 'Alice')->{player}, $player, 'account persists across re
 is_deeply(call($again, 'character_list')->{characters}, [$first, $second], 'characters persist across restart');
 $server->stop;
 
-# Authentication over non-loopback listeners remains deliberately disabled.
+# Public listeners authenticate only accounts with website ownership.
 start_server('0.0.0.0');
 my $remote = connect_peer();
-ok(!login($remote, 'Alice')->{ok}, 'account login rejected on non-loopback listener');
 ok(!call($remote, 'register', username => 'Another', password => $password)->{ok},
-    'account registration also disabled');
+    'game registration disabled on public listener');
+my $unmanaged = call($remote, 'login', username => 'Bob', password => $password, managed_only => 0);
+is($unmanaged->{error}, 'Invalid username or password', 'unmanaged account cannot bypass public login policy');
+ok(!login($remote, 'Alice', 'separate website test password')->{ok},
+    'website password cannot authenticate on public game port');
+ok(!login($remote, 'Alice', 'x' x 257)->{ok}, 'oversized public password rejected');
+ok(!status($remote)->{player}, 'failed public logins leave connection unauthenticated');
+ok(!call($remote, 'character_list')->{ok}, 'public character list still requires authentication');
+is_deeply(login($remote, 'Alice')->{player}, $player, 'website-linked account logs in publicly');
+is_deeply(call($remote, 'character_list')->{characters}, [$first, $second],
+    'public login retains authenticated character access');
+ok(call($remote, 'logout')->{ok}, 'public logout works');
+ok(!status($remote)->{player}, 'public logout clears identity');
+for my $action (qw(system.database_ping system.counter_read system.counter_increment)) {
+    send_messages($remote, { action => $action });
+    my $reply = receive($remote);
+    is($reply->{error}, 'Development diagnostics require a loopback listener', "$action denied publicly");
+}
+send_messages($remote, { action => 'system.ping' });
+is_deeply(receive($remote), { action => 'system.pong' }, 'public system ping remains available');
 $server->stop;
 
 done_testing;

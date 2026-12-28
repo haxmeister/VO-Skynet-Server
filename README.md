@@ -101,14 +101,17 @@ printf '%s\n' '{"id":1,"operation":"system.ping","params":{}}' | perl bin/skynet
 
 For a graphical test tool, see the [desktop client](tools/desktop-client/README.md).
 
-Do not expose this development listener to the public internet.
+## Accounts and alliances
 
-## Development accounts and alliances
+A loopback listener (127.0.0.1 or ::1) allows local test accounts and
+development diagnostics. On a public listener, players must create
+their accounts through the separate HTTPS account website. Only
+website-linked game accounts can log in on a public listener.
+Authenticated game RPCs have the same permission checks in both modes.
 
-**Local testing only.** Account, alliance and chat actions are enabled
-only with a listener on `127.0.0.1` or `::1`. Use a disposable test
-password, not a VO password or a password used anywhere else. The
-transport is still plain TCP and character ownership is not verified.
+The game transport is plain TCP, not TLS. Use separate game credentials
+and do not reuse a website or VO password. Character ownership is not
+verified.
 
 The database now supports separate website and game credentials for the
 same player. Website passwords must differ from game passwords. Website
@@ -122,8 +125,9 @@ credential changes. The optional [account HTTP API](docs/web-http.md)
 listens only on loopback behind a trusted HTTPS proxy. It is off by default.
 The [player account website](docs/web-http.md#account-website) provides
 signup, login, account details, game credential changes and logout.
-Production HTTPS configuration and remote game authentication are not
-ready. The existing development restrictions still apply.
+The server supports managed-account login on a public TCP listener.
+Game login does not use the HTTPS proxy. Remote login attempts are limited
+per username and across the server.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

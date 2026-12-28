@@ -4,6 +4,11 @@ use v5.36;
 use parent 'Skynet::RPC::Handler';
 use Skynet::Player;
 use Skynet::Character;
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+
+use constant REMOTE_LOGIN_WINDOW => 60;
+use constant REMOTE_LOGIN_TOTAL => 60;
+use constant REMOTE_LOGIN_NAME => 10;
 
 # Validate the username and password without logging either credential.
 sub _credentials ($self, $client, $action, $message) {
@@ -30,6 +35,23 @@ sub rpc_register ($self, $client, $message) {
     });
 }
 
+# Bound remote password hashing work across connections and case variants.
+# The overall limit also bounds the number of stored username counters.
+sub _allow_remote_login ($self, $username, $now = clock_gettime(CLOCK_MONOTONIC)) {
+    my $window = $self->{remote_login_window};
+    if (!$window || $now >= $window->{until}) {
+        $window = $self->{remote_login_window} = {
+            until => $now + REMOTE_LOGIN_WINDOW, total => 0, names => {},
+        };
+    }
+    my $name = lc($username);
+    return 0 if $window->{total} >= REMOTE_LOGIN_TOTAL
+        || ($window->{names}{$name} // 0) >= REMOTE_LOGIN_NAME;
+    ++$window->{total};
+    ++$window->{names}{$name};
+    return 1;
+}
+
 # Authenticate an account and optionally attach the current game character.
 sub rpc_login ($self, $client, $message) {
     my $action = 'account.login';
@@ -45,6 +67,16 @@ sub rpc_login ($self, $client, $message) {
             return $self->_reply($client, $action, ok => 0, error => 'Missing game character name');
         }
         $params->{character_name} = $name;
+    }
+    unless ($self->{server}->development_accounts) {
+        return $self->_reply($client, $action, ok => 0, error => 'Invalid username or password')
+            if length($params->{password}) > 256;
+        return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')
+            if $client->data->{identity_pending};
+        return $self->_reply($client, $action, ok => 0, error => 'Too many login attempts; retry later')
+            unless $self->_allow_remote_login($params->{username});
+        # Never accept this flag from the wire: only the listener decides.
+        $params->{managed_only} = 1;
     }
     $self->_request($client, $action, $params, sub ($target, $result) {
         return $self->_set_identity($target, $result);

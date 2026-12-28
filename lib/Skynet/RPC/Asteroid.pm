@@ -39,7 +39,7 @@ sub _public_request ($self, $client, $action, $message, @fields) {
         grep { exists $message->{$_} } @fields;
     my ($player, $character, $alliance);
     if (defined($params{scope}) && !ref($params{scope}) && $params{scope} eq 'visible'
-        && $self->{server}->development_accounts && $client->authenticated && $client->character
+        && $client->authenticated && $client->character
         && !$client->data->{identity_pending}) {
         $alliance = $self->{server}->alliance_id($client);
         if (defined $alliance) {

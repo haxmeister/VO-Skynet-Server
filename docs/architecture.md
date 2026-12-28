@@ -312,8 +312,8 @@ security, request timeouts and abuse controls. Website passwords must never
 travel over the game connection. The game connection currently uses
 plain TCP; interception can still expose game credentials and messages.
 This design limits the damage to account ownership, but does not encrypt
-the game connection. The website and remote authentication are not yet
-implemented.
+the game connection. Public game listeners accept only website-linked
+accounts. Game registration and test diagnostics remain local-only.
 
 ## Connections, players, and characters
 
@@ -347,7 +347,7 @@ The server must use the authenticated player and selected character instead of t
 
 ## Protocol and RPC
 
-Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; do not enable remote login until the remaining authentication design is implemented. Development account RPCs are limited to explicitly loopback listeners and use disposable test passwords. For these local tests, any nonempty password is accepted; production password requirements remain open. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; Public listeners accept only game credentials for accounts linked to a website account. The worker checks that link before authenticating. Game registration and test diagnostics are limited to explicitly loopback listeners. For local tests, any nonempty password is accepted. The website requires new passwords of 10 to 256 characters. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
 
 Actions use a category and method name, such as:
 

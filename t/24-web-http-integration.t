@@ -12,7 +12,7 @@ use Skynet::Server;
 
 my $dir = tempdir(CLEANUP => 1);
 my $path = "$dir/http.sqlite3";
-my $server = Skynet::Server->new(port => 0, web_port => 0,
+my $server = Skynet::Server->new(host => '0.0.0.0', port => 0, web_port => 0,
     web_origin => 'https://skynet.test', database_path => $path);
 $server->start;
 ok($server->web_port > 0, 'optional HTTP listener started');
@@ -130,7 +130,7 @@ ok(wait_until(sub {
     return has_frame($input);
 }), 'game login replied') or BAIL_OUT('No game login result');
 my $logged_in = take_message(\$input);
-is($logged_in->{player}{id}, $id, 'same persistent player authenticated on game port');
+is($logged_in->{player}{id}, $id, 'website signup authenticates on the public game listener');
 
 my $changed = request('POST', '/api/account/game-credentials', {
     web_password => $signup->{web_password}, game_username => 'NewPilot',

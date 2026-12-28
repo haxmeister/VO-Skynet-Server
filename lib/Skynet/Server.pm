@@ -119,7 +119,7 @@ sub _stop_web ($self) {
     $self->loop->run_once(20) until $done;
 }
 
-# Permit development account RPCs only on an explicitly loopback listener.
+# Permit development registration and diagnostics only on a loopback listener.
 sub development_accounts ($self) {
     return $self->{host} eq '127.0.0.1' || $self->{host} eq '::1';
 }

@@ -82,16 +82,21 @@ only one identity request in flight on a connection. Wait for its result before
 sending the next such request. Logout can invalidate a pending
 identity reply.
 
-### Development security
+### Account security
 
-The server currently uses plain TCP, not TLS. Account, alliance, chat,
-presence, sighting and asteroid scan RPCs are enabled only when the server listens on
-`127.0.0.1` or `::1`. The same restriction applies to reading alliance-private
-asteroid data. Public searches and system RPCs do not require login.
+The game server uses plain TCP, not TLS. When it listens on a public
+address, only accounts linked to a website login may authenticate. The
+existing character and alliance permission checks apply to all players.
+Public asteroid searches and system.ping do not require login.
 
-Use disposable local test passwords. Do not use a VO password or a
-password used elsewhere. Do not expose the development server to the
-public internet. The game character identity is not yet verified by VO.
+Account registration and test diagnostics on the game port are limited
+to listeners on `127.0.0.1` or `::1`. Remote login is limited to
+10 attempts per username and 60 attempts total per 60-second window.
+
+Use a different game password from your website password, your VO
+password, and any other service. The game connection is not encrypted:
+someone who intercepts it can read game credentials and messages.
+The game character identity is not yet verified by VO.
 
 Account login and registration on this connection use game credentials
 only. Website credentials have a separate database login. There is no
@@ -99,8 +104,8 @@ website signup, login or credential-change RPC on the game connection.
 The private server method for changing game credentials disconnects all of
 that player's game and desktop sessions on success. Clients must reconnect
 using the new game credentials. The private website backend uses a separate
-session token that the game connection never receives. The planned HTTPS
-account website is not yet available.
+session token that the game connection never receives. Account management
+uses the separate HTTPS website.
 
 The server holds the account and selected character on each connection.
 Do not send a claimed sender identity, account ID, alliance ID or
@@ -108,8 +113,8 @@ permissions to authorize an action. The server checks its own state.
 
 ## System
 
-No login is required. The counter operations are temporary development
-tests, not features of the game client.
+No login is required for system.ping. The database ping and counter
+operations are local development tests, only available on loopback listeners.
 
 ### system.ping
 
@@ -168,7 +173,7 @@ the server restarts.
 
 ## Accounts and characters
 
-Account RPCs are local-development only. A player is the Skynet account.
+A player is the Skynet account.
 A character is a VO character linked to that account. A player may have
 multiple characters, each with its own alliance membership. The same
 account can log in on multiple connections at once.
@@ -180,7 +185,9 @@ when none is selected.
 
 ### account.register
 
-Create an account and log in immediately. You must not already be logged in.
+Create a test account and log in immediately on a loopback listener.
+Players on public listeners must register on the HTTPS website instead.
+You must not already be logged in.
 
 | Field | Meaning |
 | --- | --- |
@@ -201,7 +208,9 @@ in responses. Registration does not create a game character.
 ### account.login
 
 Log in on this connection. You must not already be logged in. Supply
-the same `username` and `password` fields as registration.
+the game username and game password. On a public listener the account
+must also have website credentials and the game password must be at most
+256 characters. Never send website credentials here.
 
 Optional `character_name`: the nonempty current character name supplied
 by the game. Skynet does not impose its own character naming rules.

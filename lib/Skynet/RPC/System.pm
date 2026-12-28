@@ -18,6 +18,9 @@ sub rpc_ping ($self, $client, $message) {
 
 # Test the worker through the same asynchronous API used by future queries.
 sub rpc_database_ping ($self, $client, $message) {
+    return $client->send_message({ action => 'system.database_pong', ok => 0,
+        error => 'Development diagnostics require a loopback listener' })
+        unless $self->{server}->development_accounts;
     my $database = $self->{server}->database or return;
     my $target = $client;
     weaken($target);
@@ -44,6 +47,9 @@ sub rpc_counter_increment ($self, $client, $message) {
 
 # Send a fixed counter operation to the worker and reply to its requester.
 sub _counter_request ($self, $client, $operation) {
+    return $client->send_message({ action => $operation . '_result', ok => 0,
+        error => 'Development diagnostics require a loopback listener' })
+        unless $self->{server}->development_accounts;
     my $database = $self->{server}->database or return;
     my $target = $client;
     weaken($target);

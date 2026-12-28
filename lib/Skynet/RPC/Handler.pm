@@ -15,10 +15,10 @@ sub _reply ($self, $client, $action, %reply) {
     $client->send_message({ action => $action . '_result', %reply });
 }
 
-# Reject development identity operations outside the loopback development listener.
+# Keep development registration local. Other operations use the existing identity checks.
 sub _enabled ($self, $client, $action) {
     my $server = $self->{server};
-    unless ($server->development_accounts) {
+    if ($action eq 'account.register' && !$server->development_accounts) {
         $self->_reply($client, $action, ok => 0, error => 'Development accounts require a loopback listener');
         return 0;
     }
