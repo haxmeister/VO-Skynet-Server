@@ -87,8 +87,8 @@ is($style->{status}, 200, 'real listener serves stylesheet');
 like($style->{head}, qr/^content-type: text\/css/im, 'stylesheet MIME type on wire');
 
 my $signup = {
-    web_username => 'WebPilot', web_password => 'website account password',
-    game_username => 'GamePilot', game_password => 'separate game password',
+    web_username => 'WebPilot', web_password => 'WebTest123',
+    game_username => 'GamePilot', game_password => 'GameTst123',
 };
 is(request('POST', '/api/account/register', $signup, Origin => 'https://intergalactic-trade.org')->{status},
     403, 'real listener rejects cross-origin signup');
@@ -134,7 +134,7 @@ is($logged_in->{player}{id}, $id, 'same persistent player authenticated on game 
 
 my $changed = request('POST', '/api/account/game-credentials', {
     web_password => $signup->{web_password}, game_username => 'NewPilot',
-    game_password => 'replacement game password',
+    game_password => 'NextTst123',
 }, Cookie => $cookie);
 is($changed->{status}, 200, 'HTTP credential change successful');
 ok(!$server->connection_count, 'game session revoked before HTTP success');

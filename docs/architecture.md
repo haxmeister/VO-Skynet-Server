@@ -288,7 +288,7 @@ escape revocation.
 The private website account backend (`Skynet::Web::Accounts`) now runs in
 the main process. It uses the same asynchronous database worker for signup,
 website login and account details. It owns random, short-lived website
-sessions in memory. New credentials must have passwords of 15 to 256
+sessions in memory. New credentials must have passwords of 10 to 256
 characters; the development game RPC is unchanged. Account details and
 credential changes derive their player ID from the verified website session.
 A successful credential change also replaces the requesting website session

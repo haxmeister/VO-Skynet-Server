@@ -165,7 +165,7 @@ sub _failure ($tx, $action, $reply) {
     return _error($tx, 403, 'Website authentication failed') if $error eq 'Website authentication failed';
     return _error($tx, 409, 'Unable to use those account credentials')
         if $error =~ /(?:already in use|already exist|could not be changed)/;
-    return _error($tx, 400, 'Use valid usernames and different passwords of 15-256 characters');
+    return _error($tx, 400, 'Use valid usernames and different passwords of 10-256 characters');
 }
 
 # Deliver a newly-issued token only through Set-Cookie. Revoke it if the

@@ -6,7 +6,7 @@ use Digest::SHA qw(sha256_hex);
 use Scalar::Util qw(weaken);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
-use constant MIN_PASSWORD => 15;
+use constant MIN_PASSWORD => 10;
 use constant MAX_PASSWORD => 256;
 
 # Keep website sessions in the main process; only the worker hashes or verifies passwords.
@@ -115,7 +115,7 @@ sub register ($self, $params, $callback) {
         @$params{qw(web_username web_password game_username game_password)};
     return $callback->(_error('Use usernames of 3-32 letters, numbers or underscores'))
         unless _valid_username($web_user) && _valid_username($game_user);
-    return $callback->(_error('New passwords must contain 15-256 characters'))
+    return $callback->(_error('New passwords must contain 10-256 characters'))
         unless _valid_password($web_pass, MIN_PASSWORD) && _valid_password($game_pass, MIN_PASSWORD);
     return $callback->(_error('Website and game passwords must be different'))
         if $web_pass eq $game_pass;
@@ -172,7 +172,7 @@ sub change_game_credentials ($self, $token, $params, $callback) {
         @$params{qw(web_password game_username game_password)};
     return $callback->(_error('Invalid account credentials'))
         unless _valid_password($web_pass) && _valid_username($game_user);
-    return $callback->(_error('New passwords must contain 15-256 characters'))
+    return $callback->(_error('New passwords must contain 10-256 characters'))
         unless _valid_password($game_pass, MIN_PASSWORD);
     return $callback->(_error('Website and game passwords must be different'))
         if $web_pass eq $game_pass;

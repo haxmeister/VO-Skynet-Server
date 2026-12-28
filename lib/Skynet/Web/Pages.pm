@@ -40,21 +40,21 @@ my $html = <<'HTML';
     </section>
     <section id="register" class="panel wide" aria-labelledby="register-title" hidden>
       <h1 id="register-title" tabindex="-1">Create an account</h1>
-      <p>Choose two separate logins for one Skynet account. Usernames must have 3–32 letters, numbers or underscores. New passwords must have 15–256 characters.</p>
+      <p>Choose two separate logins for one Skynet account. Usernames must have 3–32 letters, numbers or underscores. New passwords must have 10–256 characters.</p>
       <form id="register-form" method="post" action="/api/account/register">
         <div class="credentials">
           <fieldset>
             <legend>Website login</legend>
             <p>Use this only on the secure account website. Never enter it in the game. Keep it safe: website password recovery is not available yet.</p>
             <label>Website username<input name="web_username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
-            <label>Website password<input name="web_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
-            <label>Confirm website password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+            <label>Website password<input name="web_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+            <label>Confirm website password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
           </fieldset>
           <fieldset>
             <legend>Game login</legend>
             <p>Use this login in the Skynet game plugin. It must have a different password.</p>
             <label>Game username<input name="game_username" autocomplete="off" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
-            <label>Game password<input name="game_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+            <label>Game password<input name="game_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
           </fieldset>
         </div>
         <p class="warning">Do not reuse your Vendetta Online password or a password from another service. The game connection is not encrypted.</p>
@@ -79,7 +79,7 @@ my $html = <<'HTML';
       <form id="change-form" method="post" action="/api/account/game-credentials">
         <label>Current website password<input name="web_password" type="password" autocomplete="current-password" required maxlength="256"></label>
         <label>Game username<input name="game_username" autocomplete="off" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
-        <label>New game password<input name="game_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+        <label>New game password<input name="game_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
         <p class="warning">Use a different password from your website or Vendetta Online login.</p>
         <button type="submit">Save game credentials</button>
       </form>

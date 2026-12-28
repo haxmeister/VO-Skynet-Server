@@ -49,6 +49,25 @@ sub details ($token, $id = 7) {
     return $reply;
 }
 
+# Managed signup validates both new passwords before dispatch to the worker.
+my %signup = (
+    web_username => 'WebOwner', web_password => 'WebTest123',
+    game_username => 'Pilot', game_password => 'GameTst123',
+);
+for my $field (qw(web_password game_password)) {
+    my $reply;
+    $service->register({ %signup, $field => 'x' x 9 }, sub ($result) { $reply = $result });
+    is($reply->{error}, 'New passwords must contain 10-256 characters', "$field rejects 9 characters");
+    ok(!defined($server->database->take), "$field rejected before worker dispatch");
+}
+my $signup_reply;
+$service->register(\%signup, sub ($result) { $signup_reply = $result });
+my ($signup_op, $signup_params, $signup_cb) = @{ $server->database->take };
+is($signup_op, 'private.account.register_managed', 'both 10-character passwords admitted');
+is_deeply($signup_params, \%signup, 'both passwords forwarded intact');
+$signup_cb->({ ok => 1, result => { player_id => 7, username => 'WebOwner' } });
+ok($signup_reply->{ok}, 'signup result returned');
+
 my $first = login();
 ok($first->{ok}, 'website login makes a session');
 like($first->{session_token}, qr/\A[0-9a-f]{64}\z/, 'opaque 256-bit hex token');
@@ -86,14 +105,18 @@ $cb->({ ok => 1, result => { player_id => 7 } });
 ok(!$late->{ok}, 'late details discarded after logout');
 
 # The trusted session, not a caller-supplied player ID, authorizes rotation.
-sub rotate ($token, $cb) {
+sub rotate ($token, $cb, $game_password = 'NextTst123') {
     $service->change_game_credentials($token, {
         player_id => 999, web_password => 'website test password',
-        game_username => 'PilotNew', game_password => 'different game password',
+        game_username => 'PilotNew', game_password => $game_password,
     }, $cb);
 }
 $token = login()->{session_token};
 my $changed;
+rotate($token, sub ($reply) { $changed = $reply }, 'x' x 9);
+is($changed->{error}, 'New passwords must contain 10-256 characters', 'replacement rejects 9 characters');
+ok(!defined($server->database->take), 'short replacement not dispatched');
+$changed = undef;
 rotate($token, sub ($reply) { $changed = $reply });
 ($op, $params, $cb) = @{ $server->database->take };
 is($op, 'rotate', 'rotation uses trusted server entry point');

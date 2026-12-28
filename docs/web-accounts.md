@@ -26,7 +26,7 @@ inside event dispatch.
 
 Registration fields are `web_username`, `web_password`, `game_username`
 and `game_password`. The usernames may match, but the passwords must be
-different. New passwords must be 15 to 256 characters long. Usernames
+different. New passwords must be 10 to 256 characters long. Usernames
 contain 3 to 32 ASCII letters, digits or underscores. These rules do not
 change the local-only development game RPC.
 

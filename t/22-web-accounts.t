@@ -30,9 +30,9 @@ sub web_call ($method, @args) {
     wait_until(sub { $reply }) or BAIL_OUT("No $method response");
     return $reply;
 }
-my $web_pass = 'website owner passphrase';
-my $game_pass = 'separate game passphrase';
-my $next_pass = 'replacement game passphrase';
+my $web_pass = 'WebTest123';
+my $game_pass = 'GameTst123';
+my $next_pass = 'NextTst123';
 
 sub signup (%overrides) {
     return web_call('register', {
@@ -40,12 +40,12 @@ sub signup (%overrides) {
         game_username => 'GamePilot', game_password => $game_pass, %overrides,
     });
 }
-ok(!signup(web_password => 'short')->{ok}, 'short website password rejected');
-ok(!signup(game_password => 'short')->{ok}, 'short game password rejected');
+ok(!signup(web_password => 'x' x 9)->{ok}, 'short website password rejected');
+ok(!signup(game_password => 'x' x 9)->{ok}, 'short game password rejected');
 ok(!signup(game_password => $web_pass)->{ok}, 'same passwords rejected');
 ok(!signup(web_password => 'x' x 257)->{ok}, 'oversized password rejected');
 my $registered = signup();
-ok($registered->{ok}, 'website signup provisions both credentials');
+ok($registered->{ok}, 'website signup accepts both 10-character passwords');
 my $id = $registered->{result}{player_id};
 ok($id, 'new permanent player ID returned');
 ok(!exists $registered->{session_token}, 'signup requires a separate login');
@@ -112,9 +112,9 @@ sub rotate ($session, %overrides) {
 ok(!rotate(undef)->{ok}, 'unauthenticated credential change rejected');
 ok(!rotate($token, web_password => $game_pass)->{ok}, 'wrong website password rejected');
 ok(!rotate($token, game_password => $web_pass)->{ok}, 'website password cannot become game password');
-ok(!rotate($token, game_password => 'short')->{ok}, 'short replacement password rejected');
+ok(!rotate($token, game_password => 'x' x 9)->{ok}, 'short replacement password rejected');
 my $rotation = rotate($token, player_id => $other->{result}{player_id});
-ok($rotation->{ok}, 'website owner changed game credentials');
+ok($rotation->{ok}, 'website owner changed game credentials to a 10-character password');
 is($rotation->{result}{player_id}, $id, 'forged caller ID cannot target another account');
 ok(!$server->connection_count, 'old game session disconnected');
 ok(!web_call('details', $token)->{ok}, 'old web session token revoked');
