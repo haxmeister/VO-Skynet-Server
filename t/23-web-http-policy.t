@@ -1,0 +1,156 @@
+use v5.36;
+use Test::More;
+use Skynet::Protocol;
+use Skynet::Web::HTTP;
+
+# Use the public request/transaction method shapes without loading the
+# native HTTP stack. The integration test exercises the real listener.
+{
+    package Local::Request;
+    sub new ($class, %args) { bless \%args, $class }
+    sub method ($self) { $self->{method} }
+    sub target ($self) { $self->{target} }
+    sub body ($self) { $self->{body} }
+    sub header_values ($self, $name) {
+        return [map { $_->[1] } grep { lc($_->[0]) eq lc($name) } @{ $self->{headers} }];
+    }
+}
+{
+    package Local::Transaction;
+    sub new ($class) { bless {}, $class }
+    sub is_terminal ($self) { !!$self->{terminal} }
+    sub is_complete ($self) { !!$self->{complete} }
+    sub on_finish ($self, $cb) { $self->{finish} = $cb }
+    sub respond ($self, %reply) {
+        $self->{reply} = \%reply;
+        $self->{terminal} = $self->{complete} = 1;
+        $self->{finish}->($self) if $self->{finish};
+    }
+    sub disconnect ($self) {
+        $self->{terminal} = 1;
+        $self->{finish}->($self) if $self->{finish};
+    }
+}
+{
+    package Local::Accounts;
+    sub new ($class) { bless { calls => [], logouts => [] }, $class }
+    sub register ($self, $params, $cb) {
+        push @{ $self->{calls} }, ['register', $params];
+        $cb->({ ok => 1, result => { player_id => 7, username => $params->{web_username} } });
+    }
+    sub login ($self, $params, $cb) {
+        push @{ $self->{calls} }, ['login', $params];
+        if ($self->{delay}) { $self->{pending} = $cb; return }
+        $cb->({ ok => 1, result => { player_id => 7, username => 'Owner' },
+            session_token => 'a' x 64 });
+    }
+    sub details ($self, $token, $cb) {
+        push @{ $self->{calls} }, ['details', $token];
+        $cb->({ ok => 1, result => { player_id => 7, web_username => 'Owner', game_username => 'Pilot' } });
+    }
+    sub change_game_credentials ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['change', $token, $params];
+        $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
+    }
+    sub logout ($self, $token) { push @{ $self->{logouts} }, $token; return { ok => 1 } }
+}
+
+my $now = 100;
+my $accounts = Local::Accounts->new;
+my $http = Skynet::Web::HTTP->new(accounts => $accounts, origin => 'https://skynet.test', clock => sub { $now });
+
+sub request (%opt) {
+    my $method = delete($opt{method}) // 'POST';
+    my $path = delete($opt{path}) // '/api/account/login';
+    my $body = delete($opt{body}) // Skynet::Protocol::encode({ username => 'Owner', password => 'test site password' });
+    my %head = (
+        Host => 'skynet.test', 'X-Forwarded-Proto' => 'https',
+        'X-Real-IP' => '192.0.2.1', Origin => 'https://skynet.test',
+        'X-Skynet-CSRF' => '1', 'Content-Type' => 'application/json',
+        %{ delete($opt{headers}) // {} },
+    );
+    my @headers = map { [$_, $head{$_}] } grep { defined $head{$_} } keys %head;
+    push @headers, @{ delete($opt{extra_headers}) // [] };
+    my $req = Local::Request->new(method => $method, target => $path, body => $body, headers => \@headers);
+    my $tx = Local::Transaction->new;
+    $http->handle($tx, $req);
+    return $tx;
+}
+sub status ($tx) { $tx->{reply}{status} }
+sub headers ($tx, $name) {
+    return [map { $_->[1] } grep { lc($_->[0]) eq lc($name) } @{ $tx->{reply}{headers} }];
+}
+
+is(status(request(headers => { Host => 'evil.test' })), 403, 'wrong host rejected');
+is(status(request(headers => { 'X-Forwarded-Proto' => 'http' })), 403, 'non-HTTPS proxy scheme rejected');
+is(status(request(headers => { 'X-Real-IP' => 'not an ip' })), 403, 'invalid proxy address rejected');
+is(status(request(headers => { Origin => 'https://intergalactic-trade.org' })), 403, 'sibling site origin rejected');
+is(status(request(headers => { Origin => undef })), 403, 'missing origin rejected');
+is(status(request(headers => { Origin => 'null' })), 403, 'null origin rejected');
+is(status(request(extra_headers => [['Origin', 'https://skynet.test']])), 403, 'duplicate origin rejected');
+is(status(request(headers => { 'X-Skynet-CSRF' => undef })), 403, 'missing CSRF header rejected');
+is(status(request(path => '/api/account/login?password=secret')), 404, 'query target refused');
+is(status(request(method => 'OPTIONS')), 405, 'CORS preflight not enabled');
+is(status(request(headers => { 'Content-Type' => 'text/plain' })), 415, 'non-JSON rejected');
+is(status(request(headers => { 'Content-Encoding' => 'gzip' })), 415, 'compressed request rejected');
+is(status(request(body => '{')), 400, 'malformed JSON rejected');
+is(status(request(body => '[]')), 400, 'JSON array rejected');
+is(status(request(body => 'x' x 8193)), 413, 'oversized body rejected');
+is(status(request(body => '{"username":"Owner","password":"test","player_id":9}')), 400, 'unexpected account ID rejected');
+is(status(request(headers => { Cookie => '__Host-skynet_session=bad' })), 400, 'malformed cookie rejected');
+is(status(request(headers => { Cookie => '__Host-skynet_session=' . ('a' x 64) . '; __Host-skynet_session=' . ('b' x 64) })), 400, 'duplicate session cookie rejected');
+is(scalar @{ $accounts->{calls} }, 0, 'rejected requests never reach account service');
+
+my $login = request();
+is(status($login), 200, 'valid login');
+is_deeply(Skynet::Protocol::decode($login->{reply}{body}),
+    { ok => 1, result => { player_id => 7, web_username => 'Owner' } }, 'safe account JSON only');
+my $cookie = headers($login, 'set-cookie')->[0];
+like($cookie, qr/\A__Host-skynet_session=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict\z/, 'secure host-only cookie');
+is_deeply(headers($login, 'cache-control'), ['no-store'], 'account responses not cached');
+is_deeply(headers($login, 'access-control-allow-origin'), [], 'no CORS header');
+my $old = '__Host-skynet_session=' . ('a' x 64);
+
+is(status(request(method => 'GET', path => '/api/account', body => '', headers => { Origin => undef })), 401, 'no cookie cannot read details');
+my $details = request(method => 'GET', path => '/api/account', body => '', headers => { Cookie => $old, Origin => undef });
+is(status($details), 200, 'same-origin GET accepts session cookie');
+is_deeply(Skynet::Protocol::decode($details->{reply}{body})->{result},
+    { player_id => 7, web_username => 'Owner', game_username => 'Pilot' }, 'safe details');
+
+my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
+    body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');
+is(status($change), 200, 'change accepted with cookie and same origin');
+like(headers($change, 'set-cookie')->[0], qr/\A__Host-skynet_session=b{64};/, 'rotation replaces session cookie');
+is_deeply(Skynet::Protocol::decode($change->{reply}{body})->{result},
+    { player_id => 7, game_username => 'NewPilot' }, 'new game name, no session token');
+my $logout = request(path => '/api/account/logout', headers => { Cookie => $old }, body => '{}');
+is(status($logout), 200, 'logout succeeds');
+like(headers($logout, 'set-cookie')->[0], qr/Max-Age=0\z/, 'logout clears cookie');
+
+# Case variants and IP changes cannot bypass the username limit.
+# The first login above already charged one username attempt.
+for (1..7) {
+    is(status(request(headers => { 'X-Real-IP' => '192.0.2.2' },
+        body => '{"username":"OWNER","password":"test"}')), 200, 'login within fixed window');
+}
+is(status(request(headers => { 'X-Real-IP' => '192.0.2.3' })), 429, 'username limit spans addresses and case');
+$now += 60;
+is(status(request()), 200, 'limit expires');
+for (1..3) {
+    is(status(request(path => '/api/account/register', body => '{"web_username":"Owner"}')), 201, 'signup within rate limit');
+}
+is(status(request(path => '/api/account/register', body => '{"web_username":"Owner"}')), 429, 'signup rate limit enforced');
+
+# A late successful login must not leave a usable orphan session after disconnect.
+$accounts->{delay} = 1;
+my $pending = request(body => '{"username":"Other","password":"test"}');
+ok(!$pending->{reply}, 'adapter can wait for asynchronous response');
+$pending->disconnect;
+$accounts->{pending}->({ ok => 1, result => { player_id => 8, username => 'Other' }, session_token => 'c' x 64 });
+is($accounts->{logouts}[-1], 'c' x 64, 'undelivered session revoked');
+ok(!$pending->{reply}, 'closed transaction receives no response');
+
+$http->stop;
+is(status(request()), 503, 'shutdown stops admitting requests');
+
+done_testing;

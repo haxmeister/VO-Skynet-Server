@@ -1,8 +1,9 @@
 # Website account backend
 
 This is the private account service for the future Skynet website. It runs
-in the Skynet main process. It does not open a network listener or an SQLite
-connection. It uses the existing database worker.
+in the Skynet main process. It does not itself open a network listener or an SQLite
+connection. It uses the existing database worker. The optional
+[HTTP adapter](web-http.md) connects browser requests to this backend.
 
 Do not expose these methods on the game RPC interface.
 
@@ -32,7 +33,7 @@ change the local-only development game RPC.
 Login fields are `username` and `password`, for website credentials only.
 A successful login includes a private top-level `session_token` in the
 reply, separate from the safe `result` account fields. This is for the
-future HTTP cookie adapter. Never send a token in the JSON response body,
+HTTP cookie adapter. Never send a token in the JSON response body,
 a URL or a log.
 
 Changing game credentials takes `web_password`, `game_username` and
@@ -58,18 +59,12 @@ or a character, and website logout does not disconnect the game.
 
 ## Before deployment
 
-The HTTP listener and web pages are not implemented yet. Do not expose
-the backend to the public internet until the HTTP layer provides:
-
-- HTTPS, with the account web listener restricted to a trusted local proxy.
-- Host-only, Secure, HttpOnly, SameSite cookies. Rotate or remove the
-  previous cookie and session on sign-in, reauthentication and sign-out.
-- CSRF protections for state-changing requests, including login and signup.
-- Request size limits and abuse controls for login, signup and credential
-  changes.
-- A check against common or compromised passwords before accepting new
-  credentials.
-- No passwords or tokens in application or proxy logs.
+The optional HTTP adapter is implemented, but the web pages and public
+HTTPS proxy are not configured yet. The adapter sets host-only Secure,
+HttpOnly and SameSite cookies, requires same-origin JSON requests for
+changes, caps request sizes, and limits account requests. Before public
+access, configure and verify the trusted proxy, its connection timeouts
+and logs, and add a check against common or compromised passwords.
 
 Existing game-only development accounts are not automatically given
 website ownership. A trusted provisioning step is still required.

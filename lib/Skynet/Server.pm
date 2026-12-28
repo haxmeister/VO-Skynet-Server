@@ -15,6 +15,7 @@ use Linux::Event::Kernel::Signal;
 use Skynet::Connection;
 use Skynet::Database;
 use Skynet::Web::Accounts;
+use Skynet::Web::HTTP;
 use Skynet::RPC;
 use Skynet::RPC::System;
 use Skynet::RPC::Account;
@@ -33,6 +34,12 @@ sub new ($class, %option) {
     my $port = delete($option{port}) // 6736;
     my $worker = delete($option{worker}) // "bin/skynet-db-worker";
     my $database_path = delete($option{database_path}) // 'skynet.sqlite3';
+    my $web_port = delete $option{web_port};
+    my $web_origin = delete $option{web_origin};
+    croak 'web_port must be an integer from 0 to 65535'
+        if defined($web_port) && (ref($web_port) || $web_port !~ /\A[0-9]{1,5}\z/ || $web_port > 65535);
+    croak 'web_origin requires web_port' if defined($web_origin) && !defined($web_port);
+    $web_origin //= 'https://skynet.intergalactic-trade.org' if defined $web_port;
     croak 'database_path must be a nonempty string'
         if ref($database_path) || !length($database_path);
     croak 'host must be a nonempty string'
@@ -54,6 +61,8 @@ sub new ($class, %option) {
         worker       => $worker,
         database_path => $database_path,
         database     => undef,
+        web_port_option => $web_port,
+        web_origin => $web_origin,
     }, $class;
     $self->{rpc} = Skynet::RPC->new(
         system => Skynet::RPC::System->new(server => $self),
@@ -78,6 +87,37 @@ sub database ($self) { $self->{database} }
 
 # Return the private account backend for the future website.
 sub web_accounts ($self) { $self->{web_accounts} }
+
+# Return the optional loopback web listener's actual port.
+sub web_port ($self) { $self->{http_server} ? $self->{http_server}->port : undef }
+
+# Start the HTTP service only when explicitly enabled. It shares our event
+# loop and account backend, but is never exposed on the game port.
+sub _start_web ($self) {
+    return unless defined $self->{web_port_option};
+    require Linux::Event::HTTP::Server;
+    Linux::Event::HTTP::Server->VERSION('0.005');
+    my $adapter = Skynet::Web::HTTP->new(accounts => $self->web_accounts, origin => $self->{web_origin});
+    $self->{http_adapter} = $adapter;
+    $self->{http_server} = Linux::Event::HTTP::Server->new(
+        loop => $self->loop, host => '127.0.0.1', port => $self->{web_port_option},
+        http1 => { max_buffered_body_bytes => Skynet::Web::HTTP::MAX_BODY,
+            max_head_size => 8192, max_headers => 32 },
+        on_request => sub ($tx, $req) { $adapter->handle($tx, $req) },
+        on_error => sub ($tx, $error, @details) { warn "Account HTTP transaction failed\n" },
+    );
+}
+
+# Stop accepting HTTP requests and let the server retire its accepted sockets.
+# Called outside event dispatch, before shutting down the database worker.
+sub _stop_web ($self) {
+    my $adapter = delete $self->{http_adapter};
+    $adapter->stop if $adapter;
+    my $http = delete $self->{http_server} or return;
+    my $done;
+    $http->shutdown(grace => 0.05, on_complete => sub ($server) { $done = 1 });
+    $self->loop->run_once(20) until $done;
+}
 
 # Permit development account RPCs only on an explicitly loopback listener.
 sub development_accounts ($self) {
@@ -336,6 +376,7 @@ sub start ($self) {
                 warn "Listener error: $error\n";
             },
         );
+        $self->_start_web;
         1;
     };
     unless ($started) {
@@ -346,6 +387,7 @@ sub start ($self) {
 
     say "Database worker started (PID " . $self->database->pid . ")";
     say "Listening on $self->{host} port " . $self->port;
+    say "Account HTTP listening on 127.0.0.1 port " . $self->web_port if defined $self->web_port;
     return $self->port;
 }
 
@@ -381,9 +423,10 @@ sub _disconnected ($self, $client) {
 
 # Close the listener and all active connections, then stop the event loop.
 sub stop ($self) {
-    $self->web_accounts->clear_sessions;
     my $listener = delete $self->{listener};
     $listener->close if $listener;
+    $self->_stop_web;
+    $self->web_accounts->clear_sessions;
 
     # Take a list first: closing a Stream removes it from the registry.
     for my $client (values %{ $self->{connections} }) {

@@ -1,0 +1,151 @@
+use v5.36;
+use Test::More;
+use File::Temp qw(tempdir);
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
+use IO::Socket::INET;
+use IO::Select;
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Skynet::Protocol;
+use Skynet::Server;
+
+my $dir = tempdir(CLEANUP => 1);
+my $path = "$dir/http.sqlite3";
+my $server = Skynet::Server->new(port => 0, web_port => 0,
+    web_origin => 'https://skynet.test', database_path => $path);
+$server->start;
+ok($server->web_port > 0, 'optional HTTP listener started');
+isnt($server->port, $server->web_port, 'HTTP and game listener ports are separate');
+
+sub wait_until ($condition) {
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 6;
+    while (!$condition->()) {
+        return 0 if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
+        $server->loop->run_once(10);
+    }
+    return 1;
+}
+
+sub peer ($port) {
+    my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
+        Proto => 'tcp', Timeout => 3) or BAIL_OUT("Connect failed: $!");
+    return $socket;
+}
+
+# Send actual HTTP/1.1 bytes. TLS is terminated at the future reverse proxy;
+# these fixture headers represent the proxy's overwritten values.
+sub request ($method, $target, $fields = undef, %overrides) {
+    my $sock = peer($server->web_port);
+    my $body = defined($fields) ? Skynet::Protocol::encode($fields) : '';
+    my %headers = (
+        Host => 'skynet.test', Connection => 'close',
+        'X-Forwarded-Proto' => 'https', 'X-Real-IP' => '192.0.2.1',
+        'Content-Type' => 'application/json', 'Content-Length' => length($body),
+        Origin => 'https://skynet.test', 'X-Skynet-CSRF' => '1',
+        %overrides,
+    );
+    my $wire = "$method $target HTTP/1.1\r\n" .
+        join('', map { "$_: $headers{$_}\r\n" } grep { defined $headers{$_} } keys %headers) .
+        "\r\n" . $body;
+    is(syswrite($sock, $wire), length($wire), 'complete HTTP request sent');
+    my $select = IO::Select->new($sock);
+    my $input = '';
+    my $eof = 0;
+    wait_until(sub {
+        if (!$eof && $select->can_read(0)) {
+            my $n = sysread($sock, my $bytes, 8192);
+            BAIL_OUT('HTTP read failed') unless defined $n;
+            if ($n) { $input .= $bytes }
+            else { $eof = 1 }
+        }
+        return $eof;
+    }) or BAIL_OUT('HTTP request did not finish');
+    close $sock;
+    my ($head, $json) = split /\r\n\r\n/, $input, 2;
+    my ($status) = $head =~ /\AHTTP\/1\.[01] ([0-9]{3})/;
+    BAIL_OUT('Malformed HTTP response') unless defined($status) && defined($json);
+    my ($cookie) = $head =~ /^set-cookie:\s*([^;\r\n]+);/im;
+    my $response = eval { Skynet::Protocol::decode($json) } or BAIL_OUT('Expected JSON response');
+    return { status => 0 + $status, head => $head, cookie => $cookie, body => $response };
+}
+
+my $signup = {
+    web_username => 'WebPilot', web_password => 'website account password',
+    game_username => 'GamePilot', game_password => 'separate game password',
+};
+is(request('POST', '/api/account/register', $signup, Origin => 'https://intergalactic-trade.org')->{status},
+    403, 'real listener rejects cross-origin signup');
+my $created = request('POST', '/api/account/register', $signup);
+is($created->{status}, 201, 'real HTTP signup');
+ok($created->{body}{ok}, 'managed account created');
+my $id = $created->{body}{result}{player_id};
+ok($id, 'persistent account ID returned');
+ok(!defined($created->{cookie}), 'signup does not log in');
+
+my $login = request('POST', '/api/account/login', {
+    username => 'WebPilot', password => $signup->{web_password},
+});
+is($login->{status}, 200, 'website authentication over HTTP');
+my $cookie = $login->{cookie};
+like($cookie, qr/\A__Host-skynet_session=[0-9a-f]{64}\z/, 'opaque cookie returned');
+like($login->{head}, qr/^set-cookie:.*; Secure; HttpOnly; SameSite=Strict\r?$/im, 'secure cookie flags on wire');
+ok(!exists($login->{body}{session_token}), 'session token not in HTTP JSON');
+is(request('GET', '/api/account', undef, Origin => undef)->{status}, 401, 'unauthenticated details denied');
+my $details = request('GET', '/api/account', undef, Cookie => $cookie, Origin => undef);
+is_deeply($details->{body}{result}, {
+    player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot',
+}, 'HTTP details from real database');
+
+# Log in through the existing game listener using the credentials created
+# by the private web API. Rotation must revoke that connection.
+my $game = peer($server->port);
+my $frame = frame_message({ action => 'account.login',
+    username => 'GamePilot', password => $signup->{game_password}, character_name => 'Pilot' });
+is(syswrite($game, $frame), length($frame), 'game login sent');
+my $select = IO::Select->new($game);
+my $input = '';
+ok(wait_until(sub {
+    if ($select->can_read(0)) {
+        my $n = sysread($game, my $bytes, 4096);
+        BAIL_OUT('Unexpected game disconnect') unless $n;
+        $input .= $bytes;
+    }
+    return has_frame($input);
+}), 'game login replied') or BAIL_OUT('No game login result');
+my $logged_in = take_message(\$input);
+is($logged_in->{player}{id}, $id, 'same persistent player authenticated on game port');
+
+my $changed = request('POST', '/api/account/game-credentials', {
+    web_password => $signup->{web_password}, game_username => 'NewPilot',
+    game_password => 'replacement game password',
+}, Cookie => $cookie);
+is($changed->{status}, 200, 'HTTP credential change successful');
+ok(!$server->connection_count, 'game session revoked before HTTP success');
+my $replacement = $changed->{cookie};
+ok(defined($replacement) && $replacement ne $cookie, 'website cookie rotated');
+is(request('GET', '/api/account', undef, Cookie => $cookie)->{status}, 401, 'old website cookie rejected');
+is(request('GET', '/api/account', undef, Cookie => $replacement)->{body}{result}{game_username},
+    'NewPilot', 'new cookie owns updated account');
+my $logout = request('POST', '/api/account/logout', {}, Cookie => $replacement);
+is($logout->{status}, 200, 'HTTP logout succeeded');
+like($logout->{head}, qr/^set-cookie:.*Max-Age=0\r?$/im, 'logout clears browser cookie');
+is(request('GET', '/api/account', undef, Cookie => $replacement)->{status}, 401, 'logged-out token invalid');
+
+close $game;
+# Keep one incomplete HTTP transaction open: server shutdown must retire it.
+my $stalled = peer($server->web_port);
+my $partial = "POST /api/account/login HTTP/1.1\r\nHost: skynet.test\r\nContent-Length: 20\r\n\r\nx";
+syswrite($stalled, $partial);
+$server->loop->run_once(10);
+$server->stop;
+ok(!defined($server->web_port), 'HTTP listener stopped');
+ok(IO::Select->new($stalled)->can_read(2), 'incomplete HTTP connection closed on shutdown');
+close $stalled;
+
+my $plain = Skynet::Server->new(port => 0, database_path => "$dir/plain.sqlite3");
+$plain->start;
+ok(!defined($plain->web_port), 'web listener disabled by default');
+$plain->stop;
+
+done_testing;

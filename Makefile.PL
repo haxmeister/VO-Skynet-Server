@@ -9,6 +9,7 @@ WriteMakefile(
     MIN_PERL_VERSION => '5.036000',
     PREREQ_PM        => {
         'Linux::Event' => '0.122',
+        'Linux::Event::HTTP' => '0.005',
         'JSON::PP'     => 0,
         'Digest::SHA'  => 0,
         'DBI'          => 0,

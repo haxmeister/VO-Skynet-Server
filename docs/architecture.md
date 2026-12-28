@@ -295,12 +295,19 @@ A successful credential change also replaces the requesting website session
 token. See [the website account backend](web-accounts.md) for the internal
 API and remaining deployment requirements.
 
-Next, add the HTTP transport and pages on the Skynet VPS. Point
-`skynet.intergalactic-trade.org` to the VPS and link to it from the ITO
-website. Keep the site and game interfaces separate. Before public access,
-require HTTPS, secure cookies, CSRF defenses, request size limits, password
-blocklist checks and login/signup rate limits. Website passwords must
-never travel over the game connection. The game connection currently uses
+The optional HTTP account adapter uses Linux::Event::HTTP on the same loop
+and listens only on 127.0.0.1. It is disabled by default. The HTTPS reverse
+proxy must preserve the expected Host and overwrite X-Forwarded-Proto and
+X-Real-IP. The adapter requires exact same-origin JSON writes with a custom
+header, uses host-only Secure HttpOnly SameSite cookies, and limits body
+sizes and account requests. See [the account HTTP API](web-http.md).
+
+Next, build the website pages and configure the HTTPS proxy on the Skynet
+VPS. Point `skynet.intergalactic-trade.org` to the VPS and link to it from
+the ITO website. Keep the site and game interfaces separate. Before public
+access, finish password blocklist checks and validate the reverse proxy's
+security, request timeouts and abuse controls. Website passwords must never
+travel over the game connection. The game connection currently uses
 plain TCP; interception can still expose game credentials and messages.
 This design limits the damage to account ownership, but does not encrypt
 the game connection. The website and remote authentication are not yet

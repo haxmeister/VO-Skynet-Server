@@ -12,11 +12,12 @@ implemented RPC and event for the desktop and game clients.
 - Linux
 - Perl 5.36 or later
 - Linux::Event 0.122 or later
+- Linux::Event::HTTP 0.005 or later (for the optional account HTTP listener)
 - JSON::PP (included with Perl)
 - DBI and DBD::SQLite 1.76 or later (used only by the worker)
 - Crypt::Argon2 0.010 or later (used only by the worker)
 
-Install the server dependencies with `cpanm Linux::Event DBI DBD::SQLite Crypt::Argon2`
+Install the server dependencies with `cpanm Linux::Event Linux::Event::HTTP DBI DBD::SQLite Crypt::Argon2`
 if they are not already installed.
 
 ## Current milestone
@@ -117,9 +118,11 @@ password and closes all game and desktop sessions for the player after a
 successful change. Website ownership and character IDs are unchanged.
 The private [website account backend](docs/web-accounts.md) now supports
 signup, website login, expiring sessions, account details, logout, and game
-credential changes. It is not listening for HTTP requests yet. The HTTPS
-account website and remote game authentication are not implemented.
-The existing development restrictions still apply.
+credential changes. The optional [account HTTP API](docs/web-http.md)
+listens only on loopback behind a trusted HTTPS proxy. It is off by default.
+The website pages, production proxy configuration, and remote game
+authentication are not implemented. The existing development restrictions
+still apply.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance
