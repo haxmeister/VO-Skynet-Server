@@ -164,6 +164,19 @@ sub login_web ($self, $params) {
     return { ok => 1, result => $account };
 }
 
+# Read account details for the trusted website session's player ID.
+# Never return a password or a hash.
+sub web_details ($self, $params) {
+    my $account = $self->{dbh}->selectrow_hashref(q{
+        SELECT p.id AS player_id, p.username AS game_username,
+               w.username AS web_username
+        FROM players p JOIN player_web_credentials w ON w.player_id = p.id
+        WHERE p.id = ?
+    }, undef, $params->{player_id});
+    return { ok => 0, error => 'Website account not found' } unless $account;
+    return { ok => 1, result => $account };
+}
+
 # Change only the game credentials for a website-owned player.
 # The trusted caller supplies the authenticated website player ID.
 # Recheck the current website password before allowing the change.

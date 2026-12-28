@@ -211,7 +211,10 @@ sub execute ($self, $request) {
         'asteroid.search' => ['asteroids', 'search'],
         'asteroid.summary' => ['asteroids', 'summary'],
         'asteroid.scan' => ['asteroids', 'scan'],
-        # Trusted main-process operation; no corresponding game RPC.
+        # Trusted main-process operations; no corresponding game RPCs.
+        'private.account.register_managed' => ['accounts', 'register_managed'],
+        'private.account.login_web' => ['accounts', 'login_web'],
+        'private.account.web_details' => ['accounts', 'web_details'],
         'private.account.change_game_credentials' => ['accounts', 'change_game_credentials'],
         'account.register' => ['accounts', 'register'],
         'account.login' => ['accounts', 'login'],

@@ -115,8 +115,11 @@ login and account setup are private database operations, not game RPCs.
 The private server credential-change method checks the current website
 password and closes all game and desktop sessions for the player after a
 successful change. Website ownership and character IDs are unchanged.
-The HTTPS account website and remote game authentication are not implemented
-yet. The existing development restrictions still apply.
+The private [website account backend](docs/web-accounts.md) now supports
+signup, website login, expiring sessions, account details, logout, and game
+credential changes. It is not listening for HTTP requests yet. The HTTPS
+account website and remote game authentication are not implemented.
+The existing development restrictions still apply.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

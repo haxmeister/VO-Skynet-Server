@@ -285,11 +285,21 @@ submitted before the change may still finish; it cannot be undone. The
 worker handles requests and replies in order, so an earlier login cannot
 escape revocation.
 
-Next, build the HTTPS account service and pages on the Skynet VPS. Point
+The private website account backend (`Skynet::Web::Accounts`) now runs in
+the main process. It uses the same asynchronous database worker for signup,
+website login and account details. It owns random, short-lived website
+sessions in memory. New credentials must have passwords of 15 to 256
+characters; the development game RPC is unchanged. Account details and
+credential changes derive their player ID from the verified website session.
+A successful credential change also replaces the requesting website session
+token. See [the website account backend](web-accounts.md) for the internal
+API and remaining deployment requirements.
+
+Next, add the HTTP transport and pages on the Skynet VPS. Point
 `skynet.intergalactic-trade.org` to the VPS and link to it from the ITO
-website. Keep the site and game interfaces separate. The account service
-must require a verified website session and take its player ID from that
-session, not from a browser-supplied account ID. Website passwords must
+website. Keep the site and game interfaces separate. Before public access,
+require HTTPS, secure cookies, CSRF defenses, request size limits, password
+blocklist checks and login/signup rate limits. Website passwords must
 never travel over the game connection. The game connection currently uses
 plain TCP; interception can still expose game credentials and messages.
 This design limits the damage to account ownership, but does not encrypt

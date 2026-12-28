@@ -14,6 +14,7 @@ use Linux::Event::IO::Sock::Listener;
 use Linux::Event::Kernel::Signal;
 use Skynet::Connection;
 use Skynet::Database;
+use Skynet::Web::Accounts;
 use Skynet::RPC;
 use Skynet::RPC::System;
 use Skynet::RPC::Account;
@@ -65,6 +66,7 @@ sub new ($class, %option) {
         standing => Skynet::RPC::Standing->new(server => $self),
         warranty => Skynet::RPC::Warranty->new(server => $self),
     );
+    $self->{web_accounts} = Skynet::Web::Accounts->new(server => $self);
     return $self;
 }
 
@@ -73,6 +75,9 @@ sub loop ($self) { $self->{loop} }
 
 # Return the asynchronous database interface while the server is running.
 sub database ($self) { $self->{database} }
+
+# Return the private account backend for the future website.
+sub web_accounts ($self) { $self->{web_accounts} }
 
 # Permit development account RPCs only on an explicitly loopback listener.
 sub development_accounts ($self) {
@@ -376,6 +381,7 @@ sub _disconnected ($self, $client) {
 
 # Close the listener and all active connections, then stop the event loop.
 sub stop ($self) {
+    $self->web_accounts->clear_sessions;
     my $listener = delete $self->{listener};
     $listener->close if $listener;
 

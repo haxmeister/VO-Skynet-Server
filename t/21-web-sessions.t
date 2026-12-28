@@ -1,0 +1,127 @@
+use v5.36;
+use Test::More;
+use Skynet::Web::Accounts;
+
+# A controllable worker lets us exercise the main-process session logic without
+# network sockets, SQLite, password hashing, or sleeps.
+{
+    package Local::Database;
+    sub new ($class) { bless { pending => [] }, $class }
+    sub request ($self, $operation, $params, $cb) {
+        push @{ $self->{pending} }, [$operation, $params, $cb];
+        return scalar @{ $self->{pending} };
+    }
+    sub take ($self) { shift @{ $self->{pending} } }
+}
+{
+    package Local::Server;
+    sub new ($class) { bless { db => Local::Database->new }, $class }
+    sub database ($self) { $self->{db} }
+    sub change_game_credentials ($self, $params, $cb) {
+        $self->database->request('rotate', $params, $cb);
+    }
+}
+
+my $now = 100;
+my $server = Local::Server->new;
+my $service = Skynet::Web::Accounts->new(server => $server, idle_timeout => 10,
+    lifetime => 30, max_sessions => 2, clock => sub { $now });
+
+sub login ($id = 7) {
+    my $reply;
+    $service->login({ username => 'WebOwner', password => 'website test password' },
+        sub ($result) { $reply = $result });
+    my ($op, $params, $cb) = @{ $server->database->take };
+    is($op, 'private.account.login_web', 'login uses private worker operation');
+    $cb->({ ok => 1, result => { player_id => $id, username => 'WebOwner' } });
+    return $reply;
+}
+
+sub details ($token, $id = 7) {
+    my $reply;
+    $service->details($token, sub ($result) { $reply = $result });
+    if (!$reply) {
+        my ($op, $params, $cb) = @{ $server->database->take };
+        is($op, 'private.account.web_details', 'details uses private worker operation');
+        is_deeply($params, { player_id => $id }, 'details derives player ID from session');
+        $cb->({ ok => 1, result => { player_id => $id, game_username => 'Pilot', web_username => 'WebOwner' } });
+    }
+    return $reply;
+}
+
+my $first = login();
+ok($first->{ok}, 'website login makes a session');
+like($first->{session_token}, qr/\A[0-9a-f]{64}\z/, 'opaque 256-bit hex token');
+ok(!exists $first->{result}{session_token}, 'cookie token separate from account result');
+my $token = $first->{session_token};
+my $second = login(8);
+isnt($second->{session_token}, $token, 'separate sessions have distinct tokens');
+ok(!login()->{ok}, 'session capacity refuses a new login without evicting active sessions');
+ok(details($token)->{ok}, 'first session still valid');
+ok(details($second->{session_token}, 8)->{ok}, 'second session still valid');
+ok(!details('0' x 64)->{ok}, 'forged token rejected');
+ok(!details([])->{ok}, 'non-string token rejected');
+ok($service->logout($second->{session_token})->{ok}, 'logout succeeds');
+ok(!details($second->{session_token})->{ok}, 'logged-out session denied');
+ok(details($token)->{ok}, 'logout leaves other session valid');
+
+# Increment time within the idle limit, but do not extend the absolute lifetime.
+for (109, 118, 127) {
+    $now = $_;
+    ok(details($token)->{ok}, 'activity refreshes inactivity timeout');
+}
+$now = 130;
+ok(!details($token)->{ok}, 'absolute expiry despite activity');
+$token = login()->{session_token};
+$now = 140;
+ok(!details($token)->{ok}, 'idle expiry at the limit');
+
+# A response arriving after logout cannot return private details.
+$token = login()->{session_token};
+my $late;
+$service->details($token, sub ($reply) { $late = $reply });
+my ($op, $params, $cb) = @{ $server->database->take };
+$service->logout($token);
+$cb->({ ok => 1, result => { player_id => 7 } });
+ok(!$late->{ok}, 'late details discarded after logout');
+
+# The trusted session, not a caller-supplied player ID, authorizes rotation.
+sub rotate ($token, $cb) {
+    $service->change_game_credentials($token, {
+        player_id => 999, web_password => 'website test password',
+        game_username => 'PilotNew', game_password => 'different game password',
+    }, $cb);
+}
+$token = login()->{session_token};
+my $changed;
+rotate($token, sub ($reply) { $changed = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'rotate', 'rotation uses trusted server entry point');
+is($params->{player_id}, 7, 'forged player ID ignored');
+$cb->({ ok => 0, error => 'Website authentication failed' });
+ok(!$changed->{ok}, 'failed reauthentication does not rotate token');
+ok(details($token)->{ok}, 'old web token remains valid on failed change');
+
+$changed = undef;
+rotate($token, sub ($reply) { $changed = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { player_id => 7, username => 'PilotNew' } });
+ok($changed->{ok}, 'successful credential change returned');
+my $replacement = $changed->{session_token};
+ok(defined($replacement) && $replacement ne $token, 'successful reauthentication issues fresh token');
+ok(!details($token)->{ok}, 'old token invalidated');
+ok(details($replacement)->{ok}, 'new token still owns same account');
+
+$changed = undef;
+rotate($replacement, sub ($reply) { $changed = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+$service->logout($replacement);
+$cb->({ ok => 1, result => { player_id => 7, username => 'PilotNew' } });
+ok($changed->{ok}, 'committed change still reports success after logout');
+ok(!defined($changed->{session_token}), 'late change cannot recreate logged-out session');
+
+$token = login()->{session_token};
+$service->clear_sessions;
+ok(!details($token)->{ok}, 'server shutdown clears sessions');
+
+done_testing;

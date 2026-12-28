@@ -10,6 +10,7 @@ WriteMakefile(
     PREREQ_PM        => {
         'Linux::Event' => '0.122',
         'JSON::PP'     => 0,
+        'Digest::SHA'  => 0,
         'DBI'          => 0,
         'DBD::SQLite'  => '1.76',
         'Crypt::Argon2' => '0.010',

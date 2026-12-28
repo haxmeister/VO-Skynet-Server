@@ -1,0 +1,210 @@
+package Skynet::Web::Accounts;
+
+use v5.36;
+use Carp qw(croak);
+use Digest::SHA qw(sha256_hex);
+use Scalar::Util qw(weaken);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+
+use constant MIN_PASSWORD => 15;
+use constant MAX_PASSWORD => 256;
+
+# Keep website sessions in the main process; only the worker hashes or verifies passwords.
+sub new ($class, %option) {
+    my $server = delete $option{server} or croak 'server is required';
+    my $idle = delete($option{idle_timeout}) // 1800;
+    my $lifetime = delete($option{lifetime}) // 43_200;
+    my $max = delete($option{max_sessions}) // 1024;
+    my $clock = delete($option{clock}) // sub { clock_gettime(CLOCK_MONOTONIC) };
+    croak 'Unknown web account options' if %option;
+    croak 'Invalid session limits'
+        unless $idle > 0 && $lifetime >= $idle && $max =~ /\A[1-9][0-9]*\z/;
+    croak 'clock must be a code reference' unless ref($clock) eq 'CODE';
+    my $self = bless {
+        server => $server, idle => $idle, lifetime => $lifetime,
+        max_sessions => $max, clock => $clock, sessions => {},
+    }, $class;
+    weaken($self->{server});
+    return $self;
+}
+
+# Validate user input before sending work to the database process.
+sub _valid_username ($username) {
+    return defined($username) && !ref($username) && $username =~ /\A[A-Za-z0-9_]{3,32}\z/;
+}
+
+# Allow old website passwords on login, but enforce length limits on new ones.
+sub _valid_password ($password, $minimum = 1) {
+    return defined($password) && !ref($password)
+        && length($password) >= $minimum && length($password) <= MAX_PASSWORD;
+}
+
+# Return a consistent result envelope to the private caller.
+sub _error ($message) { return { ok => 0, error => $message } }
+
+# Generate a 256-bit opaque token with the kernel random source.
+sub _random_token () {
+    open my $random, '<:raw', '/dev/urandom' or die "Cannot open random source\n";
+    my $bytes = '';
+    while (length($bytes) < 32) {
+        my $n = read($random, my $chunk, 32 - length($bytes));
+        die "Cannot read random source\n" unless $n;
+        $bytes .= $chunk;
+    }
+    close $random;
+    return unpack('H*', $bytes);
+}
+
+# Accept only the exact token format that we issue.
+sub _token_key ($token) {
+    return unless defined($token) && !ref($token) && $token =~ /\A[0-9a-f]{64}\z/;
+    return sha256_hex($token);
+}
+
+# Enforce both inactivity and absolute expiry on the server.
+sub _expired ($self, $session, $now) {
+    return $now - $session->{last_seen} >= $self->{idle}
+        || $now - $session->{created_at} >= $self->{lifetime};
+}
+
+# Look up an active session, optionally counting an incoming request as activity.
+sub _session ($self, $token, $touch = 1) {
+    my $key = _token_key($token) or return;
+    my $session = $self->{sessions}{$key} or return;
+    my $now = $self->{clock}->();
+    if ($self->_expired($session, $now)) {
+        delete $self->{sessions}{$key};
+        return;
+    }
+    $session->{last_seen} = $now if $touch;
+    return $session;
+}
+
+# Issue a new session after authentication; retain only its token hash.
+sub _issue ($self, $player_id) {
+    my $now = $self->{clock}->();
+    for my $key (keys %{ $self->{sessions} }) {
+        delete $self->{sessions}{$key}
+            if $self->_expired($self->{sessions}{$key}, $now);
+    }
+    return if keys(%{ $self->{sessions} }) >= $self->{max_sessions};
+    my ($token, $key);
+    do {
+        $token = _random_token();
+        $key = _token_key($token);
+    } while exists $self->{sessions}{$key};
+    $self->{sessions}{$key} = {
+        player_id => $player_id, created_at => $now, last_seen => $now,
+    };
+    return $token;
+}
+
+# Send only explicitly supported private operations to the single database worker.
+sub _request ($self, $operation, $params, $callback) {
+    my $server = $self->{server};
+    my $db = $server ? $server->database : undef;
+    return $callback->(_error('Database unavailable')) unless $db;
+    return $db->request($operation, $params, $callback);
+}
+
+# Create a new account with both sets of credentials. Signup does not log in.
+sub register ($self, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my ($web_user, $web_pass, $game_user, $game_pass) =
+        @$params{qw(web_username web_password game_username game_password)};
+    return $callback->(_error('Use usernames of 3-32 letters, numbers or underscores'))
+        unless _valid_username($web_user) && _valid_username($game_user);
+    return $callback->(_error('New passwords must contain 15-256 characters'))
+        unless _valid_password($web_pass, MIN_PASSWORD) && _valid_password($game_pass, MIN_PASSWORD);
+    return $callback->(_error('Website and game passwords must be different'))
+        if $web_pass eq $game_pass;
+    return $self->_request('private.account.register_managed', {
+        web_username => $web_user, web_password => $web_pass,
+        game_username => $game_user, game_password => $game_pass,
+    }, $callback);
+}
+
+# Verify website credentials in the worker and create a fresh website session.
+# session_token is private output for the future HTTP cookie adapter, not JSON.
+sub login ($self, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my ($username, $password) = @$params{qw(username password)};
+    return $callback->(_error('Invalid username or password'))
+        unless _valid_username($username) && _valid_password($password);
+    return $self->_request('private.account.login_web', {
+        username => $username, password => $password,
+    }, sub ($reply) {
+        return $callback->($reply) unless $reply->{ok};
+        my $account = $reply->{result};
+        my $token = eval { $self->_issue($account->{player_id}) };
+        return $callback->(_error('Website session unavailable')) unless defined $token;
+        return $callback->({
+            ok => 1, result => $account, session_token => $token,
+        });
+    });
+}
+
+# Read only the account that owns this session, ignoring any browser-supplied ID.
+sub details ($self, $token, $callback) {
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    return $self->_request('private.account.web_details', {
+        player_id => $session->{player_id},
+    }, sub ($reply) {
+        my $current = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $current && $current == $session;
+        return $callback->($reply);
+    });
+}
+
+# Authorize game credential changes using the website session and current password.
+# A successful reauthentication replaces the requesting website session token.
+sub change_game_credentials ($self, $token, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    my ($web_pass, $game_user, $game_pass) =
+        @$params{qw(web_password game_username game_password)};
+    return $callback->(_error('Invalid account credentials'))
+        unless _valid_password($web_pass) && _valid_username($game_user);
+    return $callback->(_error('New passwords must contain 15-256 characters'))
+        unless _valid_password($game_pass, MIN_PASSWORD);
+    return $callback->(_error('Website and game passwords must be different'))
+        if $web_pass eq $game_pass;
+    my $server = $self->{server}
+        or return $callback->(_error('Server unavailable'));
+    return $server->change_game_credentials({
+        player_id => $session->{player_id}, web_password => $web_pass,
+        game_username => $game_user, game_password => $game_pass,
+    }, sub ($reply) {
+        return $callback->($reply) unless $reply->{ok};
+        # Never recreate a session that expired or logged out during the change.
+        my $current = $self->_session($token, 0);
+        my $new_token;
+        if ($current && $current == $session) {
+            $self->logout($token);
+            $new_token = eval { $self->_issue($session->{player_id}) };
+        }
+        return $callback->({ %$reply, session_token => $new_token });
+    });
+}
+
+# End a session without affecting any game connection or other web session.
+sub logout ($self, $token) {
+    my $key = _token_key($token);
+    delete $self->{sessions}{$key} if defined $key;
+    return { ok => 1 };
+}
+
+# End all website sessions when the server stops.
+sub clear_sessions ($self) {
+    $self->{sessions} = {};
+    return;
+}
+
+1;

@@ -1,0 +1,142 @@
+use v5.36;
+use Test::More;
+use File::Temp qw(tempdir);
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Skynet::TestWire qw(frame_message has_frame take_message);
+use IO::Socket::INET;
+use IO::Select;
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Skynet::Server;
+
+my $dir = tempdir(CLEANUP => 1);
+my $path = "$dir/web.sqlite3";
+my $server = Skynet::Server->new(port => 0, database_path => $path);
+$server->start;
+my $web = $server->web_accounts;
+
+# Drive the real worker until a callback or socket response is available.
+sub wait_until ($condition) {
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 5;
+    while (!$condition->()) {
+        return 0 if clock_gettime(CLOCK_MONOTONIC) >= $deadline;
+        $server->loop->run_once(10);
+    }
+    return 1;
+}
+sub web_call ($method, @args) {
+    my $reply;
+    $web->$method(@args, sub ($result) { $reply = $result });
+    wait_until(sub { $reply }) or BAIL_OUT("No $method response");
+    return $reply;
+}
+my $web_pass = 'website owner passphrase';
+my $game_pass = 'separate game passphrase';
+my $next_pass = 'replacement game passphrase';
+
+sub signup (%overrides) {
+    return web_call('register', {
+        web_username => 'WebOwner', web_password => $web_pass,
+        game_username => 'GamePilot', game_password => $game_pass, %overrides,
+    });
+}
+ok(!signup(web_password => 'short')->{ok}, 'short website password rejected');
+ok(!signup(game_password => 'short')->{ok}, 'short game password rejected');
+ok(!signup(game_password => $web_pass)->{ok}, 'same passwords rejected');
+ok(!signup(web_password => 'x' x 257)->{ok}, 'oversized password rejected');
+my $registered = signup();
+ok($registered->{ok}, 'website signup provisions both credentials');
+my $id = $registered->{result}{player_id};
+ok($id, 'new permanent player ID returned');
+ok(!exists $registered->{session_token}, 'signup requires a separate login');
+ok(!signup(web_username => 'AnotherWeb')->{ok}, 'duplicate game username rejected');
+ok(!signup(game_username => 'AnotherGame', web_username => 'WEBOWNER')->{ok},
+    'duplicate website username rejected');
+
+ok(!web_call('login', { username => 'GamePilot', password => $game_pass })->{ok},
+    'game credentials do not log into the website');
+ok(!web_call('login', { username => 'WebOwner', password => $game_pass })->{ok},
+    'game password does not authorize website owner');
+my $logged_in = web_call('login', { username => 'webowner', password => $web_pass });
+ok($logged_in->{ok}, 'website credentials accepted');
+is($logged_in->{result}{player_id}, $id, 'website owner has correct player ID');
+my $token = $logged_in->{session_token};
+is_deeply(web_call('details', $token), {
+    ok => 1, result => { player_id => $id, game_username => 'GamePilot', web_username => 'WebOwner' },
+}, 'website details show both usernames and no sensitive data');
+ok(!web_call('details', undef)->{ok}, 'no session cannot read details');
+
+my $other = signup(web_username => 'OtherWeb', game_username => 'OtherGame',
+    web_password => 'other website passphrase', game_password => 'other game passphrase');
+ok($other->{ok}, 'another account created');
+
+# The game port cannot dispatch private account actions.
+my $socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $server->port,
+    Proto => 'tcp', Timeout => 3) or BAIL_OUT("Connect failed: $!");
+my $select = IO::Select->new($socket);
+my $input = '';
+sub send_messages (@messages) {
+    my $bytes = join '', map { frame_message($_) } @messages;
+    my $written = syswrite($socket, $bytes);
+    die "Cannot send test messages" unless defined($written) && $written == length($bytes);
+}
+sub receive () {
+    wait_until(sub {
+        if ($select->can_read(0)) {
+            my $n = sysread($socket, my $bytes, 4096);
+            BAIL_OUT('Unexpected game disconnect') unless $n;
+            $input .= $bytes;
+        }
+        return has_frame($input);
+    }) or BAIL_OUT('No game reply');
+    return take_message(\$input);
+}
+
+send_messages(
+    { action => 'account.login_web', username => 'WebOwner', password => $web_pass },
+    { action => 'private.account.login_web', username => 'WebOwner', password => $web_pass },
+    { action => 'private.account.web_details', player_id => $id },
+    { action => 'private.account.register_managed', web_username => 'Fake' },
+    { action => 'system.ping' },
+);
+is_deeply(receive(), { action => 'system.pong' }, 'website operations are not game RPCs');
+send_messages({ action => 'account.login', username => 'GamePilot', password => $game_pass });
+is(receive()->{player}{id}, $id, 'game login uses account created by website');
+
+sub rotate ($session, %overrides) {
+    return web_call('change_game_credentials', $session, {
+        web_password => $web_pass, game_username => 'NewPilot',
+        game_password => $next_pass, %overrides,
+    });
+}
+ok(!rotate(undef)->{ok}, 'unauthenticated credential change rejected');
+ok(!rotate($token, web_password => $game_pass)->{ok}, 'wrong website password rejected');
+ok(!rotate($token, game_password => $web_pass)->{ok}, 'website password cannot become game password');
+ok(!rotate($token, game_password => 'short')->{ok}, 'short replacement password rejected');
+my $rotation = rotate($token, player_id => $other->{result}{player_id});
+ok($rotation->{ok}, 'website owner changed game credentials');
+is($rotation->{result}{player_id}, $id, 'forged caller ID cannot target another account');
+ok(!$server->connection_count, 'old game session disconnected');
+ok(!web_call('details', $token)->{ok}, 'old web session token revoked');
+my $fresh = $rotation->{session_token};
+is(web_call('details', $fresh)->{result}{game_username}, 'NewPilot', 'new session sees updated game username');
+my $other_login = web_call('login', {
+    username => 'OtherWeb', password => 'other website passphrase',
+});
+is(web_call('details', $other_login->{session_token})->{result}{game_username}, 'OtherGame',
+    'other account remained unchanged');
+ok($web->logout($fresh)->{ok}, 'website logout');
+ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');
+
+my $before_stop = web_call('login', { username => 'WebOwner', password => $web_pass });
+ok($before_stop->{ok}, 'unchanged website password still works');
+close $socket;
+$server->stop;
+$server->start;
+ok(!web_call('details', $before_stop->{session_token})->{ok}, 'restart invalidates website sessions');
+my $after_stop = web_call('login', { username => 'WebOwner', password => $web_pass });
+is(web_call('details', $after_stop->{session_token})->{result}{game_username}, 'NewPilot',
+    'account and new game credentials survive restart');
+$server->stop;
+
+done_testing;
