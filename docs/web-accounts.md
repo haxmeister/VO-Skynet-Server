@@ -59,8 +59,8 @@ or a character, and website logout does not disconnect the game.
 
 ## Before deployment
 
-The optional HTTP adapter is implemented, but the web pages and public
-HTTPS proxy are not configured yet. The adapter sets host-only Secure,
+The optional HTTP adapter and player account pages are implemented, but the
+public HTTPS proxy is not configured yet. The adapter sets host-only Secure,
 HttpOnly and SameSite cookies, requires same-origin JSON requests for
 changes, caps request sizes, and limits account requests. Before public
 access, configure and verify the trusted proxy, its connection timeouts

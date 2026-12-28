@@ -62,13 +62,29 @@ sub request ($method, $target, $fields = undef, %overrides) {
         return $eof;
     }) or BAIL_OUT('HTTP request did not finish');
     close $sock;
-    my ($head, $json) = split /\r\n\r\n/, $input, 2;
+    my ($head, $body_bytes) = split /\r\n\r\n/, $input, 2;
     my ($status) = $head =~ /\AHTTP\/1\.[01] ([0-9]{3})/;
-    BAIL_OUT('Malformed HTTP response') unless defined($status) && defined($json);
+    BAIL_OUT('Malformed HTTP response') unless defined($status) && defined($body_bytes);
     my ($cookie) = $head =~ /^set-cookie:\s*([^;\r\n]+);/im;
-    my $response = eval { Skynet::Protocol::decode($json) } or BAIL_OUT('Expected JSON response');
+    my $response = $body_bytes;
+    if ($head =~ /^content-type:\s*application\/json/im) {
+        $response = eval { Skynet::Protocol::decode($body_bytes) } or BAIL_OUT('Expected JSON response');
+    }
     return { status => 0 + $status, head => $head, cookie => $cookie, body => $response };
 }
+
+my $page = request('GET', '/', undef, Origin => undef);
+is($page->{status}, 200, 'real listener serves account page');
+like($page->{head}, qr/^content-type: text\/html; charset=utf-8/im, 'page MIME type on wire');
+like($page->{head}, qr/^content-security-policy:.*form-action 'none'/im, 'page CSP on wire');
+like($page->{body}, qr/<title>Skynet \| Player account<\/title>/, 'HTML response body');
+ok(!defined($page->{cookie}), 'page does not issue a session');
+my $script = request('GET', '/assets/account.js', undef, Origin => undef);
+is($script->{status}, 200, 'real listener serves script');
+like($script->{head}, qr/^content-type: application\/javascript/im, 'script MIME type on wire');
+my $style = request('GET', '/assets/account.css', undef, Origin => undef);
+is($style->{status}, 200, 'real listener serves stylesheet');
+like($style->{head}, qr/^content-type: text\/css/im, 'stylesheet MIME type on wire');
 
 my $signup = {
     web_username => 'WebPilot', web_password => 'website account password',

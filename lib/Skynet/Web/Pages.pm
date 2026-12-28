@@ -1,0 +1,375 @@
+package Skynet::Web::Pages;
+
+use v5.36;
+
+# Static, installed with the Perl modules. No template input, filesystem
+# paths derived from requests, external scripts, fonts or other resources.
+my $html = <<'HTML';
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Skynet | Player account</title>
+  <link rel="stylesheet" href="/assets/account.css">
+  <script src="/assets/account.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span> SKYNET</div>
+    <span class="subtitle">Player account</span>
+  </header>
+  <main>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <noscript><p class="notice">JavaScript is required to manage your Skynet account. No credentials can be submitted without it.</p></noscript>
+    <section id="loading" class="panel" aria-labelledby="loading-title" hidden>
+      <h1 id="loading-title" tabindex="-1">Connecting to Skynet</h1>
+      <p>Checking your website session.</p>
+      <button id="retry" type="button" hidden>Try again</button>
+    </section>
+    <section id="login" class="panel" aria-labelledby="login-title" hidden>
+      <h1 id="login-title" tabindex="-1">Sign in</h1>
+      <p>Use your website login to manage your Skynet account.</p>
+      <form id="login-form" method="post" action="/api/account/login">
+        <label>Website username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
+        <label>Website password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <div class="switch">New to Skynet? <button type="button" class="link" id="show-register">Create an account</button></div>
+    </section>
+    <section id="register" class="panel wide" aria-labelledby="register-title" hidden>
+      <h1 id="register-title" tabindex="-1">Create an account</h1>
+      <p>Choose two separate logins for one Skynet account. Usernames must have 3–32 letters, numbers or underscores. New passwords must have 15–256 characters.</p>
+      <form id="register-form" method="post" action="/api/account/register">
+        <div class="credentials">
+          <fieldset>
+            <legend>Website login</legend>
+            <p>Use this only on the secure account website. Never enter it in the game. Keep it safe: website password recovery is not available yet.</p>
+            <label>Website username<input name="web_username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
+            <label>Website password<input name="web_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+            <label>Confirm website password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+          </fieldset>
+          <fieldset>
+            <legend>Game login</legend>
+            <p>Use this login in the Skynet game plugin. It must have a different password.</p>
+            <label>Game username<input name="game_username" autocomplete="off" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
+            <label>Game password<input name="game_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+          </fieldset>
+        </div>
+        <p class="warning">Do not reuse your Vendetta Online password or a password from another service. The game connection is not encrypted.</p>
+        <button type="submit">Create account</button>
+      </form>
+      <div class="switch">Already registered? <button type="button" class="link" id="show-login">Sign in</button></div>
+    </section>
+    <section id="account" class="panel wide" aria-labelledby="account-title" hidden>
+      <div class="account-head">
+        <h1 id="account-title" tabindex="-1">Your account</h1>
+        <button type="button" id="logout" class="secondary">Sign out</button>
+      </div>
+      <dl class="details">
+        <div><dt>Website username</dt><dd id="web-name"></dd></div>
+        <div><dt>Game username</dt><dd id="game-name"></dd></div>
+        <div><dt>Player ID</dt><dd id="player-id"></dd></div>
+      </dl>
+      <div class="section-heading">
+        <h2>Change game credentials</h2>
+        <p>Your website login and player ID will stay the same. Changing your game login signs out all existing game and desktop sessions for this account.</p>
+      </div>
+      <form id="change-form" method="post" action="/api/account/game-credentials">
+        <label>Current website password<input name="web_password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <label>Game username<input name="game_username" autocomplete="off" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
+        <label>New game password<input name="game_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+        <p class="warning">Use a different password from your website or Vendetta Online login.</p>
+        <button type="submit">Save game credentials</button>
+      </form>
+      <button type="button" class="link refresh" id="refresh">Refresh account details</button>
+    </section>
+  </main>
+  <footer>Skynet for Vendetta Online</footer>
+</body>
+</html>
+HTML
+
+my $css = <<'CSS';
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #101820;
+  color: #e5edf2;
+  font-size: 16px;
+  --accent: #ffb455;
+  --muted: #a8b7c3;
+  --line: #324552;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; }
+.topbar { display: flex; align-items: center; gap: 1.25rem; padding: 1.1rem max(1.25rem, calc((100% - 62rem)/2)); border-bottom: 1px solid var(--line); background: #14212a; }
+.brand { display: flex; gap: .75rem; align-items: center; color: var(--accent); font-size: 1.1rem; font-weight: 750; letter-spacing: .16em; }
+.mark { width: 1.25rem; height: 1.25rem; border: 2px solid var(--accent); transform: rotate(45deg); position: relative; }
+.mark::after { content: ''; position: absolute; inset: 4px; background: var(--accent); }
+.subtitle { color: var(--muted); font-size: .9rem; border-left: 1px solid var(--line); padding-left: 1.25rem; }
+main { max-width: 58rem; margin: clamp(1.5rem, 6vw, 4.5rem) auto; padding: 0 1rem; }
+.panel { max-width: 29rem; margin: 0 auto; padding: clamp(1.25rem, 4vw, 2rem); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: .5rem; background: #18252e; }
+.panel.wide { max-width: 56rem; }
+h1, h2 { margin: 0 0 .7rem; font-weight: 650; line-height: 1.2; }
+h1 { font-size: clamp(1.6rem, 4vw, 2rem); }
+h2 { font-size: 1.25rem; }
+p { line-height: 1.5; color: var(--muted); margin: 0 0 1.25rem; }
+form { display: grid; gap: 1.1rem; }
+label { display: grid; gap: .45rem; font-size: .9rem; font-weight: 550; }
+input { width: 100%; min-width: 0; font: inherit; color: #f1f6f8; padding: .75rem; border: 1px solid #536673; border-radius: .3rem; background: #101820; }
+input:focus, button:focus-visible, h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button { font: inherit; font-weight: 650; cursor: pointer; padding: .75rem 1rem; color: #14212a; background: var(--accent); border: 1px solid var(--accent); border-radius: .3rem; }
+button:hover:not(:disabled) { background: #ffd08b; }
+button:disabled { opacity: .65; cursor: wait; }
+button.link { width: auto; padding: .2rem 0; border: 0; color: var(--accent); background: transparent; text-decoration: underline; text-underline-offset: .2em; font-weight: 550; }
+button.link:hover:not(:disabled) { color: #ffd08b; background: transparent; }
+button.secondary { background: transparent; color: var(--accent); }
+button.secondary:hover:not(:disabled) { background: #293a43; }
+.switch { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; color: var(--muted); font-size: .9rem; }
+.credentials { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+fieldset { display: grid; align-content: start; gap: 1rem; margin: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .3rem; min-width: 0; }
+legend { color: var(--accent); font-weight: 650; padding: 0 .4rem; }
+fieldset p { margin: 0; font-size: .87rem; }
+.warning { color: #f6ce92; font-size: .85rem; margin: 0; }
+.account-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; }
+.details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: .3rem; background: var(--line); overflow: hidden; margin: 1.25rem 0 2rem; }
+.details div { background: #101820; padding: 1rem; overflow-wrap: anywhere; }
+dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
+dd { margin: 0; font-weight: 650; }
+.section-heading { padding-top: 1rem; border-top: 1px solid var(--line); }
+#change-form { max-width: 32rem; }
+.refresh { margin-top: 1.25rem; }
+#notice, .notice { max-width: 56rem; margin: 0 auto 1rem; padding: .9rem 1rem; border: 1px solid #536673; border-left: 3px solid #7fd3ab; background: #18252e; border-radius: .3rem; overflow-wrap: anywhere; }
+#notice[data-kind="error"] { border-left-color: #ff8c85; color: #ffd2cf; }
+footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 1rem; }
+@media (max-width: 650px) { .credentials, .details { grid-template-columns: 1fr; } .topbar { gap: .8rem; } .subtitle { padding-left: .8rem; } }
+CSS
+
+my $js = <<'JS';
+'use strict';
+
+const byId = id => document.getElementById(id);
+const panels = ['loading', 'login', 'register', 'account'];
+const forms = ['login-form', 'register-form', 'change-form'].map(byId);
+const notice = byId('notice');
+let busy = false;
+
+function message(text = '', kind = 'info') {
+  notice.textContent = text;
+  notice.dataset.kind = kind;
+  notice.hidden = !text;
+}
+
+function clearPasswords() {
+  for (const field of document.querySelectorAll('input[type="password"]')) field.value = '';
+}
+
+function show(panel) {
+  clearPasswords();
+  for (const id of panels) byId(id).hidden = id !== panel;
+  if (panel !== 'account') {
+    for (const id of ['web-name', 'game-name', 'player-id']) byId(id).textContent = '';
+    byId('change-form').reset();
+  }
+  byId(panel + '-title').focus();
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const control of document.querySelectorAll('button, input')) control.disabled = value;
+}
+
+// Only use fixed, same-origin API paths. The session remains an HttpOnly
+// cookie; we do not save account data, passwords or tokens in web storage.
+async function api(path, fields) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const headers = { Accept: 'application/json' };
+    const options = {
+      credentials: 'same-origin', cache: 'no-store', mode: 'same-origin',
+      redirect: 'error', signal: controller.signal, headers
+    };
+    if (fields !== undefined) {
+      options.method = 'POST';
+      headers['Content-Type'] = 'application/json';
+      headers['X-Skynet-CSRF'] = '1';
+      options.body = JSON.stringify(fields);
+    }
+    const response = await fetch(path, options);
+    const data = await response.json();
+    if (!response.ok || !data.ok) {
+      const error = new Error('Account request failed');
+      error.status = response.status;
+      throw error;
+    }
+    return data.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function errorText(error, action) {
+  if (error.status === 429) return 'Too many requests. Wait a little and try again.';
+  if (error.status === 401 && action === 'login') return 'Website username or password is incorrect.';
+  if (error.status === 403) return action === 'change'
+    ? 'Website authentication failed. Check your current website password.'
+    : 'The request was not authorized. Reload the page and try again.';
+  if (error.status === 409) return 'Those credentials could not be used. Try another username or password.';
+  if (error.status === 400) return 'Check the usernames and password requirements, then try again.';
+  if (action === 'change') return 'The change could not be confirmed. Refresh account details or sign in again before retrying.';
+  if (action === 'register') return 'Account creation could not be confirmed. Try signing in before submitting another registration.';
+  if (action === 'logout') return 'Sign-out could not be confirmed. Try again.';
+  return 'Could not contact Skynet. Please try again.';
+}
+
+function fillAccount(result) {
+  // Treat server strings as text, never markup.
+  byId('web-name').textContent = result.web_username;
+  byId('game-name').textContent = result.game_username;
+  byId('player-id').textContent = result.player_id;
+  byId('change-form').elements.game_username.value = result.game_username;
+}
+
+async function readAccount({ expired = false } = {}) {
+  try {
+    const details = await api('/api/account');
+    fillAccount(details);
+    show('account');
+    return true;
+  } catch (error) {
+    if (error.status === 401) {
+      show('login');
+      if (expired) message('Your website session has ended. Please sign in again.', 'error');
+    } else {
+      show('loading');
+      byId('loading-title').textContent = 'Account unavailable';
+      byId('retry').hidden = false;
+      message(errorText(error, 'details'), 'error');
+    }
+    return false;
+  }
+}
+
+async function run(action) {
+  if (busy) return;
+  setBusy(true);
+  try { await action(); } finally { setBusy(false); }
+}
+
+function switchTo(panel) {
+  if (busy) return;
+  message();
+  show(panel);
+}
+
+function submit(form, handler) {
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy) return;
+    const fields = Object.fromEntries(new FormData(form));
+    handler(fields);
+  });
+}
+
+submit(byId('login-form'), fields => run(async () => {
+  message();
+  clearPasswords();
+  try {
+    await api('/api/account/login', fields);
+    await readAccount({ expired: true });
+  } catch (error) { message(errorText(error, 'login'), 'error'); }
+}));
+
+submit(byId('register-form'), fields => {
+  if (fields.web_password !== fields.confirm_password) {
+    message('The website password confirmation does not match.', 'error');
+    return;
+  }
+  if (fields.web_password === fields.game_password) {
+    message('Choose different website and game passwords.', 'error');
+    return;
+  }
+  delete fields.confirm_password;
+  run(async () => {
+    message();
+    clearPasswords();
+    try {
+      await api('/api/account/register', fields);
+      byId('register-form').reset();
+      byId('login-form').elements.username.value = fields.web_username;
+      show('login');
+      message('Account created. Sign in with your website username and password.');
+    } catch (error) { message(errorText(error, 'register'), 'error'); }
+  });
+});
+
+submit(byId('change-form'), fields => {
+  if (fields.web_password === fields.game_password) {
+    message('Choose a game password different from your website password.', 'error');
+    return;
+  }
+  run(async () => {
+    message();
+    clearPasswords();
+    try {
+      await api('/api/account/game-credentials', fields);
+      if (await readAccount({ expired: true })) message('Game credentials updated. Use the new login in the game.');
+      else message('The change was accepted. Sign in again or refresh account details to verify it.');
+    } catch (error) {
+      if (error.status === 401) {
+        show('login');
+        message('Your website session has ended. Sign in again and check account details before retrying.', 'error');
+      } else {
+        message(errorText(error, 'change'), 'error');
+      }
+    }
+  });
+});
+
+byId('logout').addEventListener('click', () => run(async () => {
+  message();
+  clearPasswords();
+  try {
+    await api('/api/account/logout', {});
+    for (const form of forms) form.reset();
+    show('login');
+    message('Signed out.');
+  } catch (error) { message(errorText(error, 'logout'), 'error'); }
+}));
+byId('show-register').addEventListener('click', () => switchTo('register'));
+byId('show-login').addEventListener('click', () => switchTo('login'));
+byId('retry').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount();
+}));
+byId('refresh').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount({ expired: true });
+}));
+
+// Re-check the cookie after browser back/forward restoration. Never rely on
+// a restored dashboard as proof of a current session.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    clearPasswords();
+    window.location.reload();
+  }
+});
+show('loading');
+run(() => readAccount());
+JS
+
+my %assets = (
+    '/' => ['text/html; charset=utf-8', $html],
+    '/assets/account.css' => ['text/css; charset=utf-8', $css],
+    '/assets/account.js' => ['application/javascript; charset=utf-8', $js],
+);
+
+# The caller receives only an exact, fixed route and its static content.
+sub asset ($path) { return $assets{$path} }
+
+1;

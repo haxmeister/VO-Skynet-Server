@@ -18,6 +18,53 @@ forward its port directly to the internet.
 During development, use disposable accounts and a disposable database.
 Do not send real passwords over plain HTTP.
 
+## Account website
+
+The same listener serves the account page at `/`, with two fixed assets at
+`/assets/account.css` and `/assets/account.js`. The assets are part of the
+Perl modules, so no extra web framework, build step or runtime package is
+needed. The page requires JavaScript and uses only the same-origin API
+below. It does not load external resources. The content security policy
+blocks inline scripts, framing and native form submission.
+
+Through a trusted HTTPS proxy, open the configured website origin in a
+browser. Use **Create an account** to choose a website login and a
+separate game login. Sign in with the website password, review the player
+ID and both usernames, then use **Change game credentials** to replace
+the game login. The website password and player ID do not change.
+Sign out when finished. Never enter the website password in the game.
+Website password recovery and password changes are not implemented yet.
+
+The page clears password fields after sending a request and does not
+save credentials or session tokens in web storage. Your browser may offer
+to save passwords; take care to keep the two logins separate. If a
+request times out during a credential change, check account details
+before retrying. A username alone cannot confirm which password is active.
+
+For a local smoke test without a proxy, use disposable data only:
+
+```sh
+perl bin/skynet-server --web-port 8080 --web-origin https://skynet.test --database /tmp/skynet-web-test.sqlite3
+```
+
+In another terminal, fetch the static page through loopback with test
+proxy headers:
+
+```sh
+curl -i -H 'Host: skynet.test' -H 'X-Forwarded-Proto: https' \
+  -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8080/
+```
+
+This tests only the page response, not browser login. A real browser needs
+the configured HTTPS origin and trusted proxy for the secure cookie.
+
+An optional browser smoke test uses Node.js, Playwright and Chromium
+(install these separately in your development environment).
+From the repository root, run `node tools/test-web-pages.cjs`. To use an
+existing Chromium binary, set `SKYNET_CHROMIUM` to its path. The test
+uses mock API responses; the Perl integration test exercises the real
+HTTP API. Neither Node nor Chromium is required to run Skynet itself.
+
 ## Proxy contract
 
 The future trusted HTTPS reverse proxy must preserve the expected Host
@@ -79,7 +126,7 @@ are small-community development defaults; tune them after load tests.
 
 ## Remaining work
 
-Build the website pages and configure real HTTPS on the VPS. Check new
+Configure real HTTPS on the VPS and test the website through that proxy. Check new
 passwords against a common or compromised password list before enabling
 public registration or changes. Test the proxy's header replacement and
 timeouts as well as cookie behavior in a browser. Remote game login

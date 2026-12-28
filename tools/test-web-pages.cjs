@@ -1,0 +1,153 @@
+// Optional UI smoke test. Run from the repository root with Playwright and
+// Chromium installed. API responses are fixtures; t/24 tests the real API.
+'use strict';
+const { chromium } = require('playwright');
+const { execFileSync } = require('node:child_process');
+const assert = require('node:assert/strict');
+
+const base = 'https://skynet.test';
+function asset(path) {
+  return execFileSync('perl', ['-Ilib', '-MSkynet::Web::Pages', '-e',
+    'print Skynet::Web::Pages::asset($ARGV[0])->[1]', path]);
+}
+const assets = {
+  '/': ['text/html; charset=utf-8', asset('/')],
+  '/assets/account.js': ['application/javascript; charset=utf-8', asset('/assets/account.js')],
+  '/assets/account.css': ['text/css; charset=utf-8', asset('/assets/account.css')]
+};
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+const valid = {
+  web_username: 'WebPilot', web_password: 'website password test',
+  game_username: 'GamePilot', game_password: 'game password test'
+};
+let loggedIn = false, registered = false, gameUsername = valid.game_username;
+let writes = 0, failChange = false, failLogout = false;
+
+(async () => {
+  const browser = await chromium.launch({
+    ...(process.env.SKYNET_CHROMIUM ? { executablePath: process.env.SKYNET_CHROMIUM } : {})
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 860 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route(base + '/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (assets[path]) {
+        const [contentType, body] = assets[path];
+        return route.fulfill({ status: 200, contentType, body, headers: {
+          'content-security-policy': csp, 'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff'
+        } });
+      }
+      const answer = (status, result = {}) => route.fulfill({
+        status, contentType: 'application/json',
+        body: JSON.stringify({ ok: status < 400 ? 1 : 0, result })
+      });
+      if (path === '/api/account' && req.method() === 'GET') {
+        if (!loggedIn) return answer(401);
+        return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername });
+      }
+      assert.equal(req.method(), 'POST');
+      const headers = req.headers();
+      assert.equal(headers['x-skynet-csrf'], '1');
+      assert.equal(headers['content-type'], 'application/json');
+      assert.equal(headers.origin, base);
+      const fields = req.postDataJSON();
+      ++writes;
+      if (path === '/api/account/register') {
+        assert.deepEqual(fields, valid);
+        registered = true;
+        return answer(201);
+      }
+      if (path === '/api/account/login') {
+        if (!registered || fields.username !== valid.web_username || fields.password !== valid.web_password) return answer(401);
+        loggedIn = true;
+        return answer(200);
+      }
+      if (path === '/api/account/game-credentials') {
+        assert.equal(fields.web_password, valid.web_password);
+        assert.equal(fields.game_password, 'next game password test');
+        if (failChange) return answer(503);
+        gameUsername = fields.game_username;
+        return answer(200);
+      }
+      if (path === '/api/account/logout') {
+        assert.deepEqual(fields, {});
+        if (failLogout) return answer(503);
+        loggedIn = false;
+        return answer(200);
+      }
+      return answer(404);
+    });
+    const visible = loc => loc.waitFor({ state: 'visible' });
+    const text = async (selector, expected) => {
+      await page.waitForFunction(([sel, value]) => document.querySelector(sel).textContent.includes(value), [selector, expected]);
+    };
+    const fill = async (form, values) => {
+      for (const [name, value] of Object.entries(values)) {
+        await page.locator(form + ' [name="' + name + '"]').fill(value);
+      }
+    };
+    await page.goto(base + '/');
+    await visible(page.locator('#login'));
+    await page.locator('#show-register').click();
+    await fill('#register-form', { ...valid, confirm_password: 'incorrect confirmation' });
+    await page.locator('#register-form button[type=submit]').click();
+    await text('#notice', 'confirmation does not match');
+    assert.equal(writes, 0);
+    await fill('#register-form', { confirm_password: valid.web_password, game_password: valid.web_password });
+    await page.locator('#register-form button[type=submit]').click();
+    await text('#notice', 'different website and game');
+    assert.equal(writes, 0);
+    await fill('#register-form', { game_password: valid.game_password });
+    await page.locator('#register-form button[type=submit]').click();
+    await text('#notice', 'Account created');
+    assert.equal(await page.locator('#login-form [name=username]').inputValue(), valid.web_username);
+    await fill('#login-form', { password: 'incorrect' });
+    await page.locator('#login-form button[type=submit]').click();
+    await text('#notice', 'incorrect');
+    assert.equal(await page.locator('#login-form [name=password]').inputValue(), '');
+    await fill('#login-form', { password: valid.web_password });
+    await page.locator('#login-form button[type=submit]').click();
+    await visible(page.locator('#account'));
+    await text('#game-name', 'GamePilot');
+    await text('#web-name', 'WebPilot');
+    await text('#player-id', '7');
+    // Reload reads the session rather than saving account state in JS storage.
+    await page.reload();
+    await visible(page.locator('#account'));
+    const change = { web_password: valid.web_password, game_username: 'NewPilot', game_password: 'next game password test' };
+    failChange = true;
+    await fill('#change-form', change);
+    await page.locator('#change-form button[type=submit]').click();
+    await text('#notice', 'could not be confirmed');
+    await text('#game-name', 'GamePilot');
+    failChange = false;
+    await page.locator('#refresh').click();
+    await fill('#change-form', change);
+    await page.locator('#change-form button[type=submit]').click();
+    await text('#notice', 'Game credentials updated');
+    await text('#game-name', 'NewPilot');
+    assert.equal(await page.locator('#change-form [name=web_password]').inputValue(), '');
+    assert.equal(await page.locator('#change-form [name=game_password]').inputValue(), '');
+    if (process.env.SKYNET_SCREENSHOT) await page.screenshot({ path: process.env.SKYNET_SCREENSHOT });
+    failLogout = true;
+    await page.locator('#logout').click();
+    await text('#notice', 'Sign-out could not be confirmed');
+    await visible(page.locator('#account'));
+    failLogout = false;
+    await page.locator('#logout').click();
+    await text('#notice', 'Signed out');
+    await visible(page.locator('#login'));
+    assert.equal(await page.locator('#web-name').textContent(), '');
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.locator('#show-register').click();
+    await visible(page.locator('#register'));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(errors, []);
+    console.log('Account browser smoke test passed');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

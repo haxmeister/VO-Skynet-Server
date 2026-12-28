@@ -6,6 +6,7 @@ use Digest::SHA qw(sha256_hex);
 use Socket qw(AF_INET AF_INET6 inet_pton inet_ntop);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Skynet::Protocol;
+use Skynet::Web::Pages;
 
 use constant MAX_BODY => 8192;
 use constant MAX_RATE_KEYS => 4096;
@@ -106,21 +107,41 @@ sub _set_cookie ($token = undef) {
         . (defined($token) ? '' : '; Max-Age=0');
 }
 
+# Common security headers for both static pages and JSON replies.
+sub _send ($tx, $status, $type, $body, $csp, @headers) {
+    return 0 if $tx->is_terminal;
+    return !!eval {
+        $tx->respond(status => $status, headers => [
+            ['Content-Type', $type],
+            ['Cache-Control', 'no-store'],
+            ['X-Content-Type-Options', 'nosniff'],
+            ['Referrer-Policy', 'no-referrer'],
+            ['Content-Security-Policy', $csp],
+            @headers,
+        ], body => $body);
+        1;
+    };
+}
+
 # Respond with safe JSON only. Do not echo raw backend replies, tokens,
 # passwords, request paths or exception messages.
 sub _respond ($tx, $status, $body, @headers) {
     return 0 if $tx->is_terminal;
-    return !!eval {
-        $tx->respond(status => $status, headers => [
-            ['Content-Type', 'application/json; charset=utf-8'],
-            ['Cache-Control', 'no-store'],
-            ['X-Content-Type-Options', 'nosniff'],
-            ['Referrer-Policy', 'no-referrer'],
-            ['Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'"],
-            @headers,
-        ], body => Skynet::Protocol::encode($body));
-        1;
-    };
+    my $json = eval { Skynet::Protocol::encode($body) };
+    return 0 unless defined $json;
+    return _send($tx, $status, 'application/json; charset=utf-8',
+        $json,
+        "default-src 'none'; frame-ancestors 'none'", @headers);
+}
+
+# The page is static. Only fixed, same-origin script, style and API requests
+# are permitted. Native form submission is blocked even if JS fails to load.
+sub _page ($tx, $req, $asset) {
+    return _error($tx, 405, 'Method not allowed', ['Allow', 'GET'])
+        unless $req->method eq 'GET';
+    return _error($tx, 400, 'Unexpected request body') if length($req->body // '');
+    return _send($tx, 200, @$asset,
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
 }
 
 sub _error ($tx, $status, $message, @headers) {
@@ -201,6 +222,10 @@ sub handle ($self, $tx, $req) {
     return _error($tx, 403, 'Untrusted proxy request')
         unless defined($host) && lc($host) eq $self->{host}
         && defined($proto) && $proto eq 'https' && defined($ip);
+
+    if (my $asset = Skynet::Web::Pages::asset($req->target)) {
+        return _page($tx, $req, $asset);
+    }
 
     my %routes = (
         '/api/account' => ['GET', 'details'],

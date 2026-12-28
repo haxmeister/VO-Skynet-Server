@@ -302,8 +302,10 @@ X-Real-IP. The adapter requires exact same-origin JSON writes with a custom
 header, uses host-only Secure HttpOnly SameSite cookies, and limits body
 sizes and account requests. See [the account HTTP API](web-http.md).
 
-Next, build the website pages and configure the HTTPS proxy on the Skynet
-VPS. Point `skynet.intergalactic-trade.org` to the VPS and link to it from
+The website has a static HTML page, a stylesheet and a JavaScript client
+served by the optional HTTP listener. It uses the account API, keeps the
+session in an HttpOnly cookie, and adds no runtime dependencies.
+Next, configure the HTTPS proxy on the Skynet VPS. Point `skynet.intergalactic-trade.org` to the VPS and link to it from
 the ITO website. Keep the site and game interfaces separate. Before public
 access, finish password blocklist checks and validate the reverse proxy's
 security, request timeouts and abuse controls. Website passwords must never

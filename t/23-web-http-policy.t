@@ -81,6 +81,35 @@ sub headers ($tx, $name) {
     return [map { $_->[1] } grep { lc($_->[0]) eq lc($name) } @{ $tx->{reply}{headers} }];
 }
 
+# A page or asset must pass the same trusted-proxy checks, but does not
+# touch the account worker, read the session cookie or set a new one.
+my $page = request(method => 'GET', path => '/', body => '', headers => { Origin => undef });
+is(status($page), 200, 'account page available');
+is_deeply(headers($page, 'content-type'), ['text/html; charset=utf-8'], 'HTML MIME type');
+like($page->{reply}{body}, qr{<script src="/assets/account.js" defer></script>}, 'external script only');
+like($page->{reply}{body}, qr{<link rel="stylesheet" href="/assets/account.css">}, 'external stylesheet');
+my $csp = headers($page, 'content-security-policy')->[0];
+like($csp, qr/script-src 'self'/, 'same-origin script only');
+like($csp, qr/form-action 'none'/, 'native form submissions disabled');
+like($csp, qr/frame-ancestors 'none'/, 'page cannot be framed');
+unlike($csp, qr/unsafe-inline|unsafe-eval/, 'no relaxed script policy');
+is_deeply(headers($page, 'cache-control'), ['no-store'], 'page not cached');
+is_deeply(headers($page, 'set-cookie'), [], 'page sets no session cookie');
+my $css = request(method => 'GET', path => '/assets/account.css', body => '');
+is_deeply(headers($css, 'content-type'), ['text/css; charset=utf-8'], 'CSS MIME type');
+my $js = request(method => 'GET', path => '/assets/account.js', body => '');
+is_deeply(headers($js, 'content-type'), ['application/javascript; charset=utf-8'], 'script MIME type');
+is(status($js), 200, 'script available');
+is(status(request(method => 'GET', path => '/', body => '', headers => { 'X-Forwarded-Proto' => 'http' })),
+    403, 'page requires trusted HTTPS proxy');
+is(status(request(method => 'GET', path => '/assets/account.js', body => '', headers => { Host => 'evil.test' })),
+    403, 'script requires trusted host');
+is(status(request(method => 'POST', path => '/', body => '')), 405, 'page rejects POST');
+is(status(request(method => 'GET', path => '/', body => 'x')), 400, 'page rejects request body');
+is(status(request(method => 'GET', path => '/assets/../account.js', body => '')), 404, 'no arbitrary filesystem access');
+is(status(request(method => 'GET', path => '/?password=test', body => '')), 404, 'no query parameters on page');
+is(scalar @{ $accounts->{calls} }, 0, 'static page and assets never touch account backend');
+
 is(status(request(headers => { Host => 'evil.test' })), 403, 'wrong host rejected');
 is(status(request(headers => { 'X-Forwarded-Proto' => 'http' })), 403, 'non-HTTPS proxy scheme rejected');
 is(status(request(headers => { 'X-Real-IP' => 'not an ip' })), 403, 'invalid proxy address rejected');

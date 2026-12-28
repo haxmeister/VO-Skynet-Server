@@ -120,9 +120,10 @@ The private [website account backend](docs/web-accounts.md) now supports
 signup, website login, expiring sessions, account details, logout, and game
 credential changes. The optional [account HTTP API](docs/web-http.md)
 listens only on loopback behind a trusted HTTPS proxy. It is off by default.
-The website pages, production proxy configuration, and remote game
-authentication are not implemented. The existing development restrictions
-still apply.
+The [player account website](docs/web-http.md#account-website) provides
+signup, login, account details, game credential changes and logout.
+Production HTTPS configuration and remote game authentication are not
+ready. The existing development restrictions still apply.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance
