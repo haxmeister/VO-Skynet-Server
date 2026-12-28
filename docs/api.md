@@ -96,7 +96,10 @@ public internet. The game character identity is not yet verified by VO.
 Account login and registration on this connection use game credentials
 only. Website credentials have a separate database login. There is no
 website signup, login or credential-change RPC on the game connection.
-The planned HTTPS account website is not yet available.
+The private server method for changing game credentials disconnects all of
+that player's game and desktop sessions on success. Clients must reconnect
+using the new game credentials. The planned HTTPS account website is not
+yet available.
 
 The server holds the account and selected character on each connection.
 Do not send a claimed sender identity, account ID, alliance ID or

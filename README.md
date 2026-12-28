@@ -112,8 +112,11 @@ transport is still plain TCP and character ownership is not verified.
 The database now supports separate website and game credentials for the
 same player. Website passwords must differ from game passwords. Website
 login and account setup are private database operations, not game RPCs.
-The HTTPS account website, password changes and session revocation are
-not implemented yet. The existing development restrictions still apply.
+The private server credential-change method checks the current website
+password and closes all game and desktop sessions for the player after a
+successful change. Website ownership and character IDs are unchanged.
+The HTTPS account website and remote game authentication are not implemented
+yet. The existing development restrictions still apply.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

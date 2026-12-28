@@ -268,13 +268,33 @@ development accounts can gain website credentials only through a trusted
 provisioning process; knowing a game password must never prove that someone
 owns the website account.
 
-Next, build a secure account service for the website, including changing
-game credentials and ending existing game sessions when game credentials
-change. The website must not send website passwords over the game
-connection. The game connection currently uses plain TCP; interception
-can still expose game credentials and messages. This design limits the
-damage to account ownership, but does not encrypt the game connection.
-The website and remote authentication are not yet implemented.
+The private server method `change_game_credentials` now changes the game
+username and password together. It takes the player ID from the trusted
+website session, checks the current website password in the database worker
+and rejects a new game password equal to the website password. It never
+changes the website credentials, player ID or character ownership. The
+private worker operation is not a game RPC.
+
+While a change is pending, the server pauses new privileged game requests
+and broadcasts for that player. On a confirmed change, it closes all game
+and desktop connections for that player before reporting success. A failed
+change leaves sessions active. An unknown write outcome closes the affected
+sessions as a precaution. If a request times out, the server waits for the
+actual database result before releasing the pending state. Work already
+submitted before the change may still finish; it cannot be undone. The
+worker handles requests and replies in order, so an earlier login cannot
+escape revocation.
+
+Next, build the HTTPS account service and pages on the Skynet VPS. Point
+`skynet.intergalactic-trade.org` to the VPS and link to it from the ITO
+website. Keep the site and game interfaces separate. The account service
+must require a verified website session and take its player ID from that
+session, not from a browser-supplied account ID. Website passwords must
+never travel over the game connection. The game connection currently uses
+plain TCP; interception can still expose game credentials and messages.
+This design limits the damage to account ownership, but does not encrypt
+the game connection. The website and remote authentication are not yet
+implemented.
 
 ## Connections, players, and characters
 

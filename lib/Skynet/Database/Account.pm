@@ -164,6 +164,46 @@ sub login_web ($self, $params) {
     return { ok => 1, result => $account };
 }
 
+# Change only the game credentials for a website-owned player.
+# The trusted caller supplies the authenticated website player ID.
+# Recheck the current website password before allowing the change.
+sub change_game_credentials ($self, $params) {
+    my ($id, $web_password, $username, $password) =
+        @$params{qw(player_id web_password game_username game_password)};
+    return { ok => 0, error => 'Invalid account credentials' }
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,18}\z/
+        && defined($web_password) && !ref($web_password) && length($web_password)
+        && $self->_valid_credentials($username, $password);
+
+    my $dbh = $self->{dbh};
+    my ($web_hash) = $dbh->selectrow_array(
+        'SELECT password_hash FROM player_web_credentials WHERE player_id = ?',
+        undef, $id,
+    );
+    my $hash = $web_hash
+        // ($self->{dummy_web_hash} //= $self->_hash_password('unknown website account'));
+    my $matches = argon2id_verify($hash, encode_utf8($web_password));
+    return { ok => 0, error => 'Website authentication failed' }
+        unless defined($web_hash) && $matches;
+    return { ok => 0, error => 'Website and game passwords must be different' }
+        if encode_utf8($password) eq encode_utf8($web_password);
+
+    # One UPDATE changes both fields or neither. Match the verified web hash
+    # as well, so a concurrent website password change cannot authorize this write.
+    my $game_hash = $self->_hash_password($password);
+    my $updated = $dbh->do(q{
+        UPDATE players SET username = ?, password_hash = ?
+        WHERE id = ?
+          AND NOT EXISTS (SELECT 1 FROM players WHERE username = ? AND id <> ?)
+          AND EXISTS (SELECT 1 FROM player_web_credentials
+                      WHERE player_id = ? AND password_hash = ?)
+    }, undef, $username, $game_hash, $id, $username, $id, $id, $web_hash);
+    return { ok => 0, error => 'Game credentials could not be changed; username may be in use' }
+        unless $updated > 0;
+
+    return { ok => 1, result => { player_id => 0 + $id, username => $username } };
+}
+
 # Verify game credentials and attach the current game character when supplied.
 sub login ($self, $params) {
     my $player = $self->{dbh}->selectrow_hashref(

@@ -47,6 +47,7 @@ sub new ($class, %option) {
         listener    => undef,
         connections => {},
         membership_pending => {},
+        credential_change_pending => {},
         next_id     => 0,
         location_sequence => 0,
         worker       => $worker,
@@ -93,6 +94,66 @@ sub connection_count ($self) {
     return scalar keys %{ $self->{connections} };
 }
 
+# Report whether a trusted website credential change is still in flight.
+sub credential_change_pending ($self, $id) {
+    return !!$self->{credential_change_pending}{$id};
+}
+
+# End every connection using this player's game credentials.
+sub _revoke_game_sessions ($self, $id) {
+    for my $client (values %{ $self->{connections} }) {
+        next if $client->is_closed;
+        my $player = $client->player or next;
+        next unless $player->id == $id;
+        $client->close;
+    }
+}
+
+# Private entry point for the future HTTPS account service.
+# The player ID must come from a trusted, authenticated website session.
+# The worker verifies the current website password again.
+sub change_game_credentials ($self, $params, $callback) {
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    my $id = $params->{player_id};
+    unless (defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,18}\z/) {
+        $callback->({ ok => 0, error => 'Invalid player ID' });
+        return;
+    }
+    my ($web_password, $username, $password) =
+        @$params{qw(web_password game_username game_password)};
+    unless (defined($web_password) && !ref($web_password) && length($web_password)
+        && defined($username) && !ref($username) && $username =~ /\A[A-Za-z0-9_]{3,32}\z/
+        && defined($password) && !ref($password) && length($password)) {
+        $callback->({ ok => 0, error => 'Invalid account credentials' });
+        return;
+    }
+    unless ($self->database) {
+        $callback->({ ok => 0, error => 'Database unavailable' });
+        return;
+    }
+    if ($self->credential_change_pending($id)) {
+        $callback->({ ok => 0, error => 'Credential change already pending' });
+        return;
+    }
+
+    $self->{credential_change_pending}{$id} = 1;
+    my $server = $self;
+    weaken($server);
+    # Retain a settlement callback even if the website request times out.
+    # The worker processes requests in order. Any old login reply has been
+    # handled before a confirmed change arrives; subsequent logins use the
+    # new credentials. On an uncertain outcome, fail closed.
+    return $self->database->request('private.account.change_game_credentials', {
+        player_id => $id, web_password => $web_password,
+        game_username => $username, game_password => $password,
+    }, $callback, sub ($reply, $confirmed) {
+        return unless $server;
+        $server->_revoke_game_sessions($id) if !$confirmed || $reply->{ok};
+        delete $server->{credential_change_pending}{$id};
+    });
+}
+
 # Find a live character by ID when checking an affected membership.
 sub active_character ($self, $id) {
     for my $client (values %{ $self->{connections} }) {
@@ -104,6 +165,8 @@ sub active_character ($self, $id) {
 
 # Return a confirmed alliance ID only when no membership change is in flight.
 sub alliance_id ($self, $client) {
+    my $player = $client->player or return;
+    return if $self->credential_change_pending($player->id);
     my $character = $client->character or return;
     return if $self->{membership_pending}{ $character->id };
     return $character->alliance_id;
@@ -203,6 +266,7 @@ sub broadcast ($self, $message, %filter) {
     my $delivered = 0;
     for my $client (values %{ $self->{connections} }) {
         next if $client->is_closed || !$client->authenticated;
+        next if $self->credential_change_pending($client->player->id);
         next if defined($player_id) && $client->player->id != $player_id;
         my $character = $client->character;
         next if ($require_character || defined($character_id) || $alliance_filter || $restricted) && !$character;
@@ -324,6 +388,7 @@ sub stop ($self) {
         $database->shutdown;
     }
     $self->{membership_pending} = {};
+    $self->{credential_change_pending} = {};
     $self->loop->stop;
     return;
 }

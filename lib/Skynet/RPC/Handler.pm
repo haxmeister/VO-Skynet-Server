@@ -17,9 +17,20 @@ sub _reply ($self, $client, $action, %reply) {
 
 # Reject development identity operations outside the loopback development listener.
 sub _enabled ($self, $client, $action) {
-    return 1 if $self->{server}->development_accounts;
-    $self->_reply($client, $action, ok => 0, error => 'Development accounts require a loopback listener');
-    return 0;
+    my $server = $self->{server};
+    unless ($server->development_accounts) {
+        $self->_reply($client, $action, ok => 0, error => 'Development accounts require a loopback listener');
+        return 0;
+    }
+    # Allow logout and status, but do not submit new privileged work
+    # for a player while their game credentials are being changed.
+    my $player = $client->player;
+    if ($player && $server->credential_change_pending($player->id)
+        && $action ne 'account.logout' && $action ne 'account.status') {
+        $self->_reply($client, $action, ok => 0, error => 'Game credentials are being changed; retry');
+        return 0;
+    }
+    return 1;
 }
 
 # Require login for operations that act on a player's characters.
