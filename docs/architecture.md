@@ -307,7 +307,7 @@ served by the optional HTTP listener. It uses the account API, keeps the
 session in an HttpOnly cookie, and adds no runtime dependencies.
 Next, configure the HTTPS proxy on the Skynet VPS. Point `skynet.intergalactic-trade.org` to the VPS and link to it from
 the ITO website. Keep the site and game interfaces separate. Before public
-access, finish password blocklist checks and validate the reverse proxy's
+access, validate the reverse proxy's
 security, request timeouts and abuse controls. Website passwords must never
 travel over the game connection. The game connection currently uses
 plain TCP; interception can still expose game credentials and messages.

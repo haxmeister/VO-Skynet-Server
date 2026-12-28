@@ -126,8 +126,7 @@ are small-community development defaults; tune them after load tests.
 
 ## Remaining work
 
-Configure real HTTPS on the VPS and test the website through that proxy. Check new
-passwords against a common or compromised password list before enabling
-public registration or changes. Test the proxy's header replacement and
+Configure real HTTPS on the VPS and test the website through that proxy.
+Test the proxy's header replacement and
 timeouts as well as cookie behavior in a browser. Remote game login
 remains disabled.

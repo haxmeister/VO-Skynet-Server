@@ -64,7 +64,7 @@ public HTTPS proxy is not configured yet. The adapter sets host-only Secure,
 HttpOnly and SameSite cookies, requires same-origin JSON requests for
 changes, caps request sizes, and limits account requests. Before public
 access, configure and verify the trusted proxy, its connection timeouts
-and logs, and add a check against common or compromised passwords.
+and logs.
 
 Existing game-only development accounts are not automatically given
 website ownership. A trusted provisioning step is still required.
