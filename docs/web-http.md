@@ -33,7 +33,8 @@ separate game login. Sign in with the website password, review the player
 ID and both usernames, then use **Change game credentials** to replace
 the game login. The website password and player ID do not change.
 Sign out when finished. Never enter the website password in the game.
-The signed-in console has **Account**, **Characters**, and **Alliance** views. Select
+The signed-in console has **Account**, **Characters**, **Alliance**, and
+**Settings** views. Select
 a character to see its current alliance and role. If the list is empty,
 log in through the game plugin using that account and refresh the list.
 Selection lasts while the page is open. The console does not sign in to
@@ -70,6 +71,15 @@ Check or uncheck a permission to grant or revoke it immediately. The
 checklist reflects the supported permissions from the server.
 Administrator permissions are implicit and cannot be edited. Regular
 members can view their own effective permissions but cannot change them.
+Open **Settings** to change plugin preferences. The account settings
+apply to all of your characters and are available even before you link a
+character. Choose a character from the selector to edit its own settings.
+Check or uncheck a preference to save it immediately. The website reads
+the saved values back from the server. If a change cannot be confirmed,
+the page reloads the current values or asks you to refresh. Connected
+game plugins refresh their settings automatically. Chat and
+target-standing displays that use the preferences are still in development.
+
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -95,6 +105,10 @@ curl -i -H 'Host: skynet.test' -H 'X-Forwarded-Proto: https' \
 
 This tests only the page response, not browser login. A real browser needs
 the configured HTTPS origin and trusted proxy for the secure cookie.
+
+Run `node tools/test-web-settings.cjs` to test settings page behavior
+with a simulated DOM and API. It uses only Node's built-in modules and
+Perl to load the actual website assets.
 
 An optional browser smoke test uses Node.js, Playwright and Chromium
 (install these separately in your development environment).
@@ -255,8 +269,8 @@ wrong-scope settings and invalid values return 400; characters not
 owned by the player return 404. Refresh after an uncertain result.
 
 The initial preference names and defaults are in the
-[plugin settings reference](api.md#plugin-settings). The current
-account page does not yet have controls for them. Preferences are not
+[plugin settings reference](api.md#plugin-settings). The Settings view
+uses these routes. Preferences are not
 permissions, and local connection settings and credentials cannot be
 saved through these routes.
 

@@ -25,6 +25,10 @@ let writes = 0, failChange = false, failLogout = false;
 let verifiedEmail = null, pendingEmail = valid.email;
 let websitePassword = valid.web_password;
 let characters = [];
+const accountSettings = { show_public_chat: 1, show_alliance_chat: 1 };
+const characterSettings = new Map();
+const settingWrites = [];
+let failSettingsRead = false, failSettingsWrite = false;
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 let traderInvitations = [];
 const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
@@ -73,6 +77,32 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
       if (path === '/api/account/login') {
         if (!registered || fields.username !== valid.web_username || fields.password !== websitePassword) return answer(401);
         loggedIn = true;
+        return answer(200);
+      }
+      if (path === '/api/settings/get') {
+        if (!loggedIn) return answer(401);
+        assert.ok(Object.keys(fields).every(key => key === 'character_id'));
+        if (failSettingsRead) return answer(503);
+        const character = characters.find(entry => String(entry.id) === fields.character_id);
+        if (fields.character_id && !character) return answer(404);
+        return answer(200, { account: accountSettings, character_id: character ? character.id : null,
+          character: character ? { show_target_standing: characterSettings.get(character.id) ?? 1 } : null });
+      }
+      if (path === '/api/settings/set') {
+        if (!loggedIn) return answer(401);
+        assert.ok(fields.value === 0 || fields.value === 1);
+        settingWrites.push(fields);
+        if (failSettingsWrite) return answer(503);
+        if (fields.name === 'show_target_standing') {
+          assert.deepEqual(Object.keys(fields).sort(), ['character_id', 'name', 'value']);
+          const character = characters.find(entry => String(entry.id) === fields.character_id);
+          if (!character) return answer(404);
+          characterSettings.set(character.id, fields.value);
+        } else {
+          assert.ok(Object.hasOwn(accountSettings, fields.name));
+          assert.deepEqual(Object.keys(fields).sort(), ['name', 'value']);
+          accountSettings[fields.name] = fields.value;
+        }
         return answer(200);
       }
       if (path === '/api/alliance/status') {
@@ -244,12 +274,64 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     await page.locator('#nav-characters').click();
     await visible(page.locator('#characters'));
     await text('#character-status', 'No characters are linked yet');
+    await page.locator('#nav-settings').click();
+    await visible(page.locator('#settings'));
+    await visible(page.locator('#settings-account'));
+    assert.equal(await page.locator('#settings-character').isVisible(), false);
+    await text('#settings-status', 'link a character');
+    const publicChatSetting = page.locator('#setting-show_public_chat');
+    const allianceChatSetting = page.locator('#setting-show_alliance_chat');
+    const standingSetting = page.locator('#setting-show_target_standing');
+    assert.equal(await publicChatSetting.isChecked(), true);
+    await publicChatSetting.uncheck();
+    await text('#notice', 'Public chat setting saved');
+    assert.deepEqual(settingWrites.at(-1), { name: 'show_public_chat', value: 0 });
+    assert.equal(await publicChatSetting.isChecked(), false);
     characters = [
       { id: 11, name: 'Miner', alliance_id: 5, alliance_name: 'ITO', alliance_role: 'administrator' },
       { id: 12, name: 'Trader', alliance_id: null, alliance_name: null, alliance_role: null },
       { id: 13, name: 'Explorer', alliance_id: null, alliance_name: null, alliance_role: null }
     ];
-    await page.locator('#refresh-characters').click();
+    await page.locator('#refresh-settings').click();
+    await visible(page.locator('#settings-character'));
+    await text('#settings-character-title', 'Miner (ID 11)');
+    assert.equal(await publicChatSetting.isChecked(), false);
+    assert.equal(await standingSetting.isChecked(), true);
+    await standingSetting.uncheck();
+    await text('#notice', 'Target standings setting saved');
+    assert.deepEqual(settingWrites.at(-1), { character_id: '11', name: 'show_target_standing', value: 0 });
+    assert.equal(await standingSetting.isChecked(), false);
+    await page.locator('#character-select').selectOption('12');
+    await text('#settings-character-title', 'Trader (ID 12)');
+    await visible(page.locator('#settings-character'));
+    assert.equal(await standingSetting.isChecked(), true);
+    assert.equal(await publicChatSetting.isChecked(), false);
+    await allianceChatSetting.uncheck();
+    await text('#notice', 'Alliance chat setting saved');
+    assert.deepEqual(settingWrites.at(-1), { name: 'show_alliance_chat', value: 0 });
+    await page.locator('#character-select').selectOption('11');
+    await text('#settings-character-title', 'Miner (ID 11)');
+    assert.equal(await standingSetting.isChecked(), false);
+    assert.equal(await allianceChatSetting.isChecked(), false);
+    failSettingsWrite = true;
+    await standingSetting.check();
+    await text('#notice', 'Current settings have been reloaded');
+    assert.equal(await standingSetting.isChecked(), false);
+    failSettingsWrite = false;
+    failSettingsRead = true;
+    await page.locator('#refresh-settings').click();
+    await text('#settings-status', 'Settings could not be loaded');
+    assert.equal(await page.locator('#settings-account').isVisible(), false);
+    assert.equal(await page.locator('#settings-character').isVisible(), false);
+    failSettingsRead = false;
+    await page.locator('#refresh-settings').click();
+    await visible(page.locator('#settings-character'));
+    assert.equal(await standingSetting.isChecked(), false);
+    if (process.env.SKYNET_SETTINGS_SCREENSHOT) await page.screenshot({ path: process.env.SKYNET_SETTINGS_SCREENSHOT });
+    await page.setViewportSize({ width: 375, height: 812 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({ width: 1100, height: 860 });
+    await page.locator('#nav-characters').click();
     await text('#character-name', 'Miner');
     await text('#character-alliance', 'ITO');
     await text('#character-role', 'Administrator');
@@ -429,6 +511,9 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     assert.equal(await page.locator('#console-nav').isVisible(), false);
     assert.equal(await page.locator('#character-name').textContent(), '');
     assert.equal(await page.locator('#alliance-name').textContent(), '');
+    assert.equal(await page.locator('#settings-account').isVisible(), false);
+    assert.equal(await page.locator('#settings-character').isVisible(), false);
+    assert.equal(await publicChatSetting.isChecked(), false);
     await page.locator('#show-forgot').click();
     await visible(page.locator('#forgot'));
     await fill('#forgot-form', { username: valid.web_username, email: valid.email });

@@ -115,7 +115,7 @@ account, including their alliance name and role. The private database
 operation `private.account.web_characters` uses the player ID from the
 website session. It does not accept a player ID from the browser.
 The website can select a character for display without a game session.
-This context will also be used for plugin settings.
+This context is also used to edit character plugin settings.
 
 ## Create an alliance
 
@@ -198,6 +198,13 @@ session token, a parameter hash, and a callback. Omit `character_id`
 for account scope. The database worker checks that any supplied
 character belongs to the authenticated account. Reads also work
 before the player has linked a game character.
+
+The website's Settings view uses these methods to read and save one
+preference at a time. It shows account preferences even if the player
+has no characters, and shows character preferences for the selected
+character when available. It reads the server values after a save,
+including an uncertain result. It hides unavailable settings instead of
+showing made-up defaults.
 
 The settings list supplies defaults for missing values. Saving requires
 a supported name and boolean value in the correct scope. It changes one

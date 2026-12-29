@@ -140,9 +140,10 @@ characters in other alliances and declined without leaving. Members can view the
 and leave; administrators can remove other members and manage their
 individual permissions. Administrators can transfer authority to another
 member through the website, then leave as a regular member.
-The server now stores account and character plugin preferences, with
-website API access and in-game change notifications. The website controls
-and plugin synchronization will be added next.
+The **Settings** view allows players to change account-wide and
+per-character plugin preferences. Each change is saved immediately and
+connected game plugins refresh their settings. The game displays that use
+the preferences are still in development.
 The server supports managed-account login on a public TCP listener.
 Game login does not use the HTTPS proxy. Remote login attempts are limited
 per username and across the server.

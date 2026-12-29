@@ -69,6 +69,7 @@ my $html = <<'HTML';
         <button type="button" class="secondary" id="nav-account" aria-controls="account">Account</button>
         <button type="button" class="secondary" id="nav-characters" aria-controls="characters">Characters</button>
         <button type="button" class="secondary" id="nav-alliance" aria-controls="alliance">Alliance</button>
+        <button type="button" class="secondary" id="nav-settings" aria-controls="settings">Settings</button>
       </div>
       <label class="context-select">Character
         <select id="character-select" disabled></select>
@@ -167,6 +168,23 @@ my $html = <<'HTML';
       <p id="alliance-extra-status" role="status" hidden></p>
       <button type="button" class="link refresh" id="refresh-alliance">Refresh alliance</button>
     </section>
+    <section id="settings" class="panel wide" aria-labelledby="settings-title" hidden>
+      <h1 id="settings-title" tabindex="-1">Plugin settings</h1>
+      <p>Changes are saved immediately and sync to connected Skynet game plugins. The chat and target-standing displays that use these preferences are still in development.</p>
+      <fieldset id="settings-account" class="settings-group" disabled hidden>
+        <legend>Account settings</legend>
+        <p>Apply to all of your characters.</p>
+        <label class="setting-option"><input id="setting-show_public_chat" type="checkbox">Show public chat</label>
+        <label class="setting-option"><input id="setting-show_alliance_chat" type="checkbox">Show alliance chat</label>
+      </fieldset>
+      <fieldset id="settings-character" class="settings-group" disabled hidden>
+        <legend id="settings-character-title">Character settings</legend>
+        <p>Apply only to this character.</p>
+        <label class="setting-option"><input id="setting-show_target_standing" type="checkbox">Show target standings</label>
+      </fieldset>
+      <p id="settings-status" class="settings-status" role="status" hidden></p>
+      <button type="button" class="link refresh" id="refresh-settings">Refresh settings</button>
+    </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
       <h1 id="verify-title" tabindex="-1">Verify your email</h1>
       <p>Confirm this email address for the Skynet account that requested the link. If you did not request it, do not continue.</p>
@@ -263,8 +281,12 @@ button.danger:hover:not(:disabled) { background: #472c30; }
 #alliance-permission-editor, #alliance-own-permissions { margin-top: 1.5rem; }
 .permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 #alliance-permission-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
-.permission-option { display: flex; align-items: center; gap: .65rem; padding: .5rem; color: #e5edf2; }
-.permission-option input { width: 1.25rem; height: 1.25rem; flex: 0 0 auto; accent-color: var(--accent); }
+.permission-option, .setting-option { display: flex; align-items: center; gap: .65rem; padding: .5rem; color: #e5edf2; }
+.permission-option input, .setting-option input { width: 1.25rem; height: 1.25rem; flex: 0 0 auto; accent-color: var(--accent); }
+.settings-group { max-width: 38rem; margin: 1.25rem 0; gap: .55rem; }
+.settings-group legend { overflow-wrap: anywhere; max-width: 100%; }
+.settings-group p { padding: 0 .5rem; }
+.settings-status { margin: 1rem 0 0; }
 #alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
@@ -284,7 +306,8 @@ my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const panels = ['loading', 'login', 'register', 'account', 'characters', 'alliance', 'verify', 'forgot', 'reset'];
+const consoleViews = ['account', 'characters', 'alliance', 'settings'];
+const panels = ['loading', 'login', 'register', ...consoleViews, 'verify', 'forgot', 'reset'];
 const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form', 'alliance-create-form', 'alliance-find-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
@@ -294,6 +317,12 @@ let currentPlayer;
 let characterContexts = [];
 let selectedCharacter;
 let permissionEditor;
+let loadedSettings;
+const settingFields = {
+  show_public_chat: { scope: 'account', label: 'Public chat' },
+  show_alliance_chat: { scope: 'account', label: 'Alliance chat' },
+  show_target_standing: { scope: 'character', label: 'Target standings' }
+};
 const permissionLabels = {
   invite: 'Invite other characters',
   asteroid_read: 'View alliance asteroid data',
@@ -323,12 +352,13 @@ function clearPasswords() {
 function show(panel) {
   clearPasswords();
   for (const id of panels) byId(id).hidden = id !== panel;
-  const inConsole = ['account', 'characters', 'alliance'].includes(panel);
+  const inConsole = consoleViews.includes(panel);
   byId('console-nav').hidden = !inConsole;
-  for (const view of ['account', 'characters', 'alliance']) {
+  for (const view of consoleViews) {
     if (view === panel) byId('nav-' + view).setAttribute('aria-current', 'page');
     else byId('nav-' + view).removeAttribute('aria-current');
   }
+  if (panel !== 'settings') clearSettings();
   if (!inConsole) {
     currentPlayer = undefined;
     selectedCharacter = undefined;
@@ -466,6 +496,7 @@ function renderAlliance(character) {
 }
 
 function renderCharacter() {
+  clearSettings();
   const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
   byId('character-info').hidden = !character;
   byId('character-status').hidden = !!character;
@@ -729,6 +760,131 @@ async function sendInvitation(targetId) {
   }
 }
 
+// Settings are read from the server for the current browser context.
+// Never show a default or the previous character's value after a failed read.
+function clearSettings() {
+  loadedSettings = undefined;
+  for (const scope of ['account', 'character']) {
+    const group = byId('settings-' + scope);
+    group.hidden = true;
+    group.disabled = true;
+  }
+  for (const name of Object.keys(settingFields)) byId('setting-' + name).checked = false;
+  byId('settings-character-title').textContent = 'Character settings';
+  byId('settings-status').textContent = '';
+  byId('settings-status').hidden = true;
+}
+
+function settingsStatus(text) {
+  byId('settings-status').textContent = text;
+  byId('settings-status').hidden = !text;
+}
+
+function settingsBoolean(value) {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  throw new Error('Invalid settings response');
+}
+
+function renderSettings(result, character) {
+  const expected = character ? String(character.id) : null;
+  const returned = result && result.character_id != null ? String(result.character_id) : null;
+  if (!result || returned !== expected || !result.account
+      || (character ? !result.character : result.character !== null)) {
+    throw new Error('Invalid settings context');
+  }
+  const values = {};
+  for (const [name, setting] of Object.entries(settingFields)) {
+    if (setting.scope === 'character' && !character) continue;
+    values[name] = settingsBoolean(result[setting.scope][name]);
+  }
+  for (const [name, value] of Object.entries(values)) byId('setting-' + name).checked = value;
+  loadedSettings = { playerId: currentPlayer, characterId: expected };
+  byId('settings-account').hidden = false;
+  byId('settings-account').disabled = false;
+  if (character) {
+    byId('settings-character-title').textContent = 'Character settings: ' + character.name + ' (ID ' + character.id + ')';
+    byId('settings-character').hidden = false;
+    byId('settings-character').disabled = false;
+  }
+}
+
+async function loadSettings() {
+  clearSettings();
+  settingsStatus('Loading settings…');
+  let character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  let contextNotice = characterListUnavailable
+    ? 'Characters could not be loaded. Refresh to try again.'
+    : character ? '' : 'Sign in through the game plugin to link a character and manage its settings.';
+  try {
+    let result;
+    try {
+      result = await api('/api/settings/get', character ? { character_id: String(character.id) } : {});
+    } catch (error) {
+      if (!character || error.status !== 404) throw error;
+      // A stale character does not prevent managing account preferences.
+      character = undefined;
+      contextNotice = 'This character is no longer available. Refresh settings to update your characters.';
+      result = await api('/api/settings/get', {});
+    }
+    renderSettings(result, character);
+    settingsStatus(contextNotice);
+    return true;
+  } catch (error) {
+    if (error.status === 401) throw error;
+    clearSettings();
+    settingsStatus(error.status === 429 ? 'Too many requests. Wait a little, then refresh settings.'
+      : 'Settings could not be loaded. Refresh to try again.');
+    return false;
+  }
+}
+
+function settingsSessionEnded() {
+  show('login');
+  message('Your website session has ended. Please sign in again.', 'error');
+}
+
+async function changeSetting(name, checked) {
+  const setting = settingFields[name];
+  const context = loadedSettings;
+  if (!context || context.playerId !== currentPlayer) return;
+  const fields = { name, value: checked ? 1 : 0 };
+  if (setting.scope === 'character') {
+    if (!context.characterId || context.characterId !== selectedCharacter) return;
+    fields.character_id = context.characterId;
+  }
+  message();
+  let failure;
+  try {
+    await api('/api/settings/set', fields);
+  } catch (error) {
+    if (error.status === 401) { settingsSessionEnded(); return; }
+    if (error.status === 429) {
+      clearSettings();
+      settingsStatus('Wait a little, then refresh settings before making another change.');
+      message('Too many requests. Please try again later.', 'error');
+      return;
+    }
+    failure = error;
+  }
+  try {
+    const refreshed = await loadSettings();
+    if (failure) {
+      message('The change could not be confirmed. ' + (refreshed
+        ? 'Current settings have been reloaded.' : 'Refresh settings before trying again.'), 'error');
+    } else {
+      message(setting.label + ' setting saved.' + (refreshed ? '' : ' Refresh settings to check current values.'));
+    }
+  } catch (error) {
+    if (error.status === 401) settingsSessionEnded();
+    else {
+      clearSettings();
+      settingsStatus('Settings could not be loaded. Refresh to try again.');
+      message('Refresh settings before making another change.', 'error');
+    }
+  }
+}
+
 async function readAccount({ expired = false, panel = 'account' } = {}) {
   try {
     const details = await api('/api/account');
@@ -743,6 +899,7 @@ async function readAccount({ expired = false, panel = 'account' } = {}) {
       setCharacters([], true);
     }
     if (panel === 'alliance') await loadAlliance();
+    if (panel === 'settings') await loadSettings();
     show(panel);
     return true;
   } catch (error) {
@@ -932,13 +1089,25 @@ byId('character-select').addEventListener('change', () => {
     try { await loadAlliance(); }
     catch (error) { await allianceFailure(error); }
   });
+  if (!byId('settings').hidden) run(async () => {
+    try { await loadSettings(); }
+    catch (error) { if (error.status === 401) settingsSessionEnded(); }
+  });
 });
-for (const view of ['account', 'characters', 'alliance']) {
+for (const view of consoleViews) {
   byId('nav-' + view).addEventListener('click', () => run(async () => {
     message();
     await readAccount({ expired: true, panel: view });
   }));
 }
+for (const name of Object.keys(settingFields)) {
+  const control = byId('setting-' + name);
+  control.addEventListener('change', () => run(() => changeSetting(name, control.checked)));
+}
+byId('refresh-settings').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount({ expired: true, panel: 'settings' });
+}));
 byId('refresh-characters').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'characters' });
