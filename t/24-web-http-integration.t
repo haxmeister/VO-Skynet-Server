@@ -148,6 +148,10 @@ my $details = request('GET', '/api/account', undef, Cookie => $cookie, Origin =>
 is_deeply($details->{body}{result}, {
     player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot', email => undef, pending_email => $signup->{email},
 }, 'HTTP details from real database');
+is(request('GET', '/api/account/characters', undef, Origin => undef)->{status}, 401,
+    'unauthenticated character list denied');
+is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{body}{result},
+    { characters => [] }, 'new website account has no characters');
 
 is(request('GET', '/api/account/email/verify')->{status}, 405, 'GET cannot redeem a token');
 is(request('POST', '/api/account/email/verify', { token => $token }, Origin => 'https://other.test')->{status}, 403, 'cross-origin verification rejected');
@@ -197,6 +201,10 @@ ok(wait_until(sub {
 }), 'game login replied') or BAIL_OUT('No game login result');
 my $logged_in = take_message(\$input);
 is($logged_in->{player}{id}, $id, 'website signup authenticates on the public game listener');
+is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{body}{result},
+    { characters => [{ id => $logged_in->{character}{id}, name => 'Pilot',
+        alliance_id => undef, alliance_name => undef, alliance_role => undef }] },
+    'game login links a character visible on website');
 
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {

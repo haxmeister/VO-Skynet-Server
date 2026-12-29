@@ -250,4 +250,26 @@ $cb->({ ok => 0, error => 'Database IPC failed' });
 ok(!details($uncertain)->{ok}, 'uncertain commit fails closed');
 ok(!details($other_player, 8)->{ok}, 'unknown target on IPC failure invalidates all website sessions');
 
+# Character context is read through the authenticated account only.
+my $characters;
+$service->characters(undef, sub ($reply) { $characters = $reply });
+ok(!$characters->{ok}, 'character list requires a website session');
+ok(!defined($server->database->take), 'no unowned character lookup');
+$token = login(7)->{session_token};
+$other_player = login(8)->{session_token};
+$service->characters($token, sub ($reply) { $characters = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'private.account.web_characters', 'character list uses private operation');
+is_deeply($params, { player_id => 7 }, 'character list derives player from session');
+my $character_result = { characters => [{ id => 11, name => 'Pilot' }] };
+$cb->({ ok => 1, result => $character_result });
+is_deeply($characters->{result}, $character_result, 'owned list returned');
+$service->characters($other_player, sub ($reply) { $characters = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is_deeply($params, { player_id => 8 }, 'different session reads different player');
+$service->logout($other_player);
+$cb->({ ok => 1, result => $character_result });
+ok(!$characters->{ok}, 'logout before reply prevents character disclosure');
+ok(!exists($characters->{result}), 'expired session gets no character data');
+
 done_testing;

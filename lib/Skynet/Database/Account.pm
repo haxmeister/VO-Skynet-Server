@@ -418,6 +418,22 @@ sub _attach_character ($self, $player_id, $name) {
     return $character;
 }
 
+# List character contexts for the website account without changing any game session.
+# The trusted caller supplies the website session's player ID.
+sub web_characters ($self, $params) {
+    my $characters = $self->{dbh}->selectall_arrayref(q{
+        SELECT c.id, c.name, c.alliance_id, a.name AS alliance_name,
+               CASE WHEN a.id IS NULL THEN NULL
+                    WHEN a.admin_character_id = c.id THEN 'administrator'
+                    ELSE 'member' END AS alliance_role
+        FROM characters c
+        LEFT JOIN alliances a ON a.id = c.alliance_id
+        WHERE c.player_id = ?
+        ORDER BY c.name, c.id
+    }, { Slice => {} }, $params->{player_id});
+    return { ok => 1, result => { characters => $characters } };
+}
+
 # List only the characters owned by the authenticated player.
 sub character_list ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(

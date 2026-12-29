@@ -1,5 +1,6 @@
 use v5.36;
 use Test::More;
+use DBI;
 use File::Temp qw(tempdir);
 use FindBin;
 use lib "$FindBin::Bin/lib";
@@ -96,14 +97,40 @@ send_messages(
     { action => 'account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.web_details', player_id => $id },
+    { action => 'private.account.web_characters', player_id => $id },
     { action => 'private.account.register_managed', web_username => 'Fake' },
     { action => 'private.account.request_password_reset', username => 'WebOwner' },
     { action => 'private.account.reset_password', token => 'fake' },
     { action => 'system.ping' },
 );
 is_deeply(receive(), { action => 'system.pong' }, 'website operations are not game RPCs');
-send_messages({ action => 'account.login', username => 'GamePilot', password => $game_pass });
-is(receive()->{player}{id}, $id, 'game login uses account created by website');
+send_messages({ action => 'account.login', username => 'GamePilot', password => $game_pass,
+    character_name => 'Miner' });
+my $game = receive();
+is($game->{player}{id}, $id, 'game login uses account created by website');
+
+# Seed memberships and extra characters in this disposable test database.
+my $fixture = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+$fixture->sqlite_busy_timeout(1000);
+my $miner = $game->{character}{id};
+$fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Trader');
+my $trader = $fixture->sqlite_last_insert_rowid;
+$fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Explorer');
+my $explorer = $fixture->sqlite_last_insert_rowid;
+$fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $other->{result}{player_id}, 'Miner');
+my $other_miner = $fixture->sqlite_last_insert_rowid;
+$fixture->do('INSERT INTO alliances (name, admin_character_id) VALUES (?, ?)', undef, 'ITO', $miner);
+my $alliance = $fixture->sqlite_last_insert_rowid;
+$fixture->do('UPDATE characters SET alliance_id = ? WHERE id IN (?, ?)', undef, $alliance, $miner, $trader);
+is_deeply(web_call('characters', $token)->{result}, { characters => [
+    { id => $explorer, name => 'Explorer', alliance_id => undef, alliance_name => undef, alliance_role => undef },
+    { id => $miner, name => 'Miner', alliance_id => $alliance, alliance_name => 'ITO', alliance_role => 'administrator' },
+    { id => $trader, name => 'Trader', alliance_id => $alliance, alliance_name => 'ITO', alliance_role => 'member' },
+] }, 'owned characters sorted by name with current alliance roles');
+$fixture->do('UPDATE characters SET alliance_id = NULL WHERE id = ?', undef, $trader);
+is(web_call('characters', $token)->{result}{characters}[2]{alliance_id}, undef,
+    'subsequent read reflects membership change');
+$fixture->disconnect;
 
 sub rotate ($session, %overrides) {
     return web_call('change_game_credentials', $session, {
@@ -127,6 +154,9 @@ my $other_login = web_call('login', {
 });
 is(web_call('details', $other_login->{session_token})->{result}{game_username}, 'OtherGame',
     'other account remained unchanged');
+is_deeply(web_call('characters', $other_login->{session_token})->{result}, { characters => [
+    { id => $other_miner, name => 'Miner', alliance_id => undef, alliance_name => undef, alliance_role => undef },
+] }, 'other account sees only its own same-named character');
 ok($web->logout($fresh)->{ok}, 'website logout');
 ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');
 

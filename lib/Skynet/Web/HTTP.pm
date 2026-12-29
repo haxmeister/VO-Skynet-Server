@@ -211,6 +211,12 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
     if ($action eq 'details') {
         @safe{qw(player_id web_username game_username email pending_email)} = @$result{qw(player_id web_username game_username email pending_email)};
     }
+    elsif ($action eq 'characters') {
+        $safe{characters} = [map {
+            my $character = $_;
+            +{ map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role) }
+        } @{ $result->{characters} }];
+    }
     elsif ($action eq 'change') {
         @safe{qw(player_id game_username)} = @$result{qw(player_id username)};
     }
@@ -246,6 +252,7 @@ sub handle ($self, $tx, $req) {
 
     my %routes = (
         '/api/account' => ['GET', 'details'],
+        '/api/account/characters' => ['GET', 'characters'],
         '/api/account/register' => ['POST', 'register'],
         '/api/account/login' => ['POST', 'login'],
         '/api/account/game-credentials' => ['POST', 'change'],
@@ -305,7 +312,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'change' || $action eq 'request_email') {
+    if ($action eq 'details' || $action eq 'characters' || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -341,6 +348,9 @@ sub handle ($self, $tx, $req) {
     my $cb = sub ($reply) { $self->_complete($tx, $action, $token, $reply) };
     if ($action eq 'details') {
         $accounts->details($token, $cb);
+    }
+    elsif ($action eq 'characters') {
+        $accounts->characters($token, $cb);
     }
     elsif ($action eq 'change') {
         $accounts->change_game_credentials($token, $fields, $cb);

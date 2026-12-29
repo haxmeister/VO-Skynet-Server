@@ -128,7 +128,10 @@ signup, website login, expiring sessions, account details, logout, and game
 credential changes. The optional [account HTTP API](docs/web-http.md)
 listens only on loopback behind a trusted HTTPS proxy. It is off by default.
 The [player account website](docs/web-http.md#account-website) provides
-signup, login, account details, game credential changes and logout.
+signup, login, account details, game credential changes and logout. After
+signing in, players can also view their linked characters and each
+character’s current alliance and role. The character selector is the
+foundation for future plugin settings and alliance management.
 The server supports managed-account login on a public TCP listener.
 Game login does not use the HTTPS proxy. Remote login attempts are limited
 per username and across the server.

@@ -108,6 +108,18 @@ removed when checked or when a new session is created. Logout and server
 shutdown invalidate sessions. Website login does not create a game login
 or a character, and website logout does not disconnect the game.
 
+## Character context
+
+After signing in, the player can view the characters linked to their
+account, including their alliance name and role. The private database
+operation `private.account.web_characters` uses the player ID from the
+website session. It does not accept a player ID from the browser.
+The website can select a character for display without a game session.
+This is a read-only foundation for later plugin settings and alliance
+management. Future changes must check character ownership and alliance
+permissions in the server, not trust the browser's selected character.
+No new database tables are needed for this view.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

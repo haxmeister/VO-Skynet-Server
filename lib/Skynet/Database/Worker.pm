@@ -228,6 +228,7 @@ sub execute ($self, $request) {
         'private.account.register_managed' => ['accounts', 'register_managed'],
         'private.account.login_web' => ['accounts', 'login_web'],
         'private.account.web_details' => ['accounts', 'web_details'],
+        'private.account.web_characters' => ['accounts', 'web_characters'],
         'private.account.request_email' => ['accounts', 'request_email'],
         'private.account.verify_email' => ['accounts', 'verify_email'],
         'private.account.request_password_reset' => ['accounts', 'request_password_reset'],

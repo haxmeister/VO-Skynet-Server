@@ -33,6 +33,11 @@ separate game login. Sign in with the website password, review the player
 ID and both usernames, then use **Change game credentials** to replace
 the game login. The website password and player ID do not change.
 Sign out when finished. Never enter the website password in the game.
+The signed-in console has **Account** and **Characters** views. Select
+a character to see its current alliance and role. If the list is empty,
+log in through the game plugin using that account and refresh the list.
+Selection lasts while the page is open. The console does not sign in to
+the game or change the selected character in the game plugin.
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -88,6 +93,7 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/account/register | web_username, web_password, game_username, game_password, email |
 | POST | /api/account/login | username, password (website credentials) |
 | GET | /api/account | None |
+| GET | /api/account/characters | None |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
@@ -100,6 +106,19 @@ Replies contain `ok` and either `result` or `error` (logout only needs
 requests return `verification_queued` (1 when a mail job was started, 0
 when it could not be queued). This does not confirm delivery. Account
 details include `email` (verified) and `pending_email`, each null if absent.
+The character list requires a website session and returns only characters
+linked to that player. It takes no player ID or character ID from the
+browser. Its result contains a `characters` array, for example:
+
+```json
+{"ok":1,"result":{"characters":[{"id":11,"name":"Pilot","alliance_id":5,"alliance_name":"ITO","alliance_role":"administrator"}]}}
+```
+
+The role is `administrator` or `member`. All three alliance fields are
+null for a character without an alliance. A new account has an empty
+array. The browser's selected character is not proof of ownership or
+permission for future changes; those checks must be made by the server.
+
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns
 no account details or session cookie. Password reset requests return an

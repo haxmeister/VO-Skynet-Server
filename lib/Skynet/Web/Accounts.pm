@@ -183,11 +183,12 @@ sub login ($self, $params, $callback) {
 }
 
 # Read only the account that owns this session, ignoring any browser-supplied ID.
-sub details ($self, $token, $callback) {
+# Recheck the same session before returning private data from the worker.
+sub _account_read ($self, $token, $operation, $callback) {
     croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
     my $session = $self->_session($token)
         or return $callback->(_error('Website login required'));
-    return $self->_request('private.account.web_details', {
+    return $self->_request($operation, {
         player_id => $session->{player_id},
     }, sub ($reply) {
         my $current = $self->_session($token, 0);
@@ -195,6 +196,14 @@ sub details ($self, $token, $callback) {
             unless $current && $current == $session;
         return $callback->($reply);
     });
+}
+
+sub details ($self, $token, $callback) {
+    return $self->_account_read($token, 'private.account.web_details', $callback);
+}
+
+sub characters ($self, $token, $callback) {
+    return $self->_account_read($token, 'private.account.web_characters', $callback);
 }
 
 # Stage a new email or resend the link. The worker rechecks the website password.

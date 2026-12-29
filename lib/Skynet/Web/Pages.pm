@@ -64,11 +64,18 @@ my $html = <<'HTML';
       </form>
       <div class="switch">Already registered? <button type="button" class="link" id="show-login">Sign in</button></div>
     </section>
-    <section id="account" class="panel wide" aria-labelledby="account-title" hidden>
-      <div class="account-head">
-        <h1 id="account-title" tabindex="-1">Your account</h1>
-        <button type="button" id="logout" class="secondary">Sign out</button>
+    <nav id="console-nav" aria-label="Skynet management" hidden>
+      <div class="console-links">
+        <button type="button" class="secondary" id="nav-account" aria-controls="account">Account</button>
+        <button type="button" class="secondary" id="nav-characters" aria-controls="characters">Characters</button>
       </div>
+      <label class="context-select">Character
+        <select id="character-select" disabled></select>
+      </label>
+      <button type="button" id="logout" class="secondary">Sign out</button>
+    </nav>
+    <section id="account" class="panel wide" aria-labelledby="account-title" hidden>
+      <h1 id="account-title" tabindex="-1">Your account</h1>
       <dl class="details">
         <div><dt>Website username</dt><dd id="web-name"></dd></div>
         <div><dt>Game username</dt><dd id="game-name"></dd></div>
@@ -96,6 +103,16 @@ my $html = <<'HTML';
         <button type="submit">Save game credentials</button>
       </form>
       <button type="button" class="link refresh" id="refresh">Refresh account details</button>
+    </section>
+    <section id="characters" class="panel wide" aria-labelledby="characters-title" hidden>
+      <h1 id="characters-title" tabindex="-1">Your characters</h1>
+      <p id="character-status" role="status"></p>
+      <dl class="details" id="character-info" hidden>
+        <div><dt>Character</dt><dd id="character-name"></dd></div>
+        <div><dt>Alliance</dt><dd id="character-alliance"></dd></div>
+        <div><dt>Alliance role</dt><dd id="character-role"></dd></div>
+      </dl>
+      <button type="button" class="link refresh" id="refresh-characters">Refresh characters</button>
     </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
       <h1 id="verify-title" tabindex="-1">Verify your email</h1>
@@ -158,8 +175,8 @@ h2 { font-size: 1.25rem; }
 p { line-height: 1.5; color: var(--muted); margin: 0 0 1.25rem; }
 form { display: grid; gap: 1.1rem; }
 label { display: grid; gap: .45rem; font-size: .9rem; font-weight: 550; }
-input { width: 100%; min-width: 0; font: inherit; color: #f1f6f8; padding: .75rem; border: 1px solid #536673; border-radius: .3rem; background: #101820; }
-input:focus, button:focus-visible, h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+input, select { width: 100%; min-width: 0; font: inherit; color: #f1f6f8; padding: .75rem; border: 1px solid #536673; border-radius: .3rem; background: #101820; }
+input:focus, select:focus, button:focus-visible, h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button { font: inherit; font-weight: 650; cursor: pointer; padding: .75rem 1rem; color: #14212a; background: var(--accent); border: 1px solid var(--accent); border-radius: .3rem; }
 button:hover:not(:disabled) { background: #ffd08b; }
 button:disabled { opacity: .65; cursor: wait; }
@@ -173,7 +190,13 @@ fieldset { display: grid; align-content: start; gap: 1rem; margin: 0; padding: 1
 legend { color: var(--accent); font-weight: 650; padding: 0 .4rem; }
 fieldset p { margin: 0; font-size: .87rem; }
 .warning { color: #f6ce92; font-size: .85rem; margin: 0; }
-.account-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; }
+#console-nav { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; max-width: 56rem; margin: 0 auto 1rem; padding: .85rem; border: 1px solid var(--line); border-radius: .5rem; background: #14212a; }
+.console-links { display: flex; gap: .4rem; flex-wrap: wrap; }
+.console-links button[aria-current="page"] { background: var(--accent); color: #14212a; }
+.context-select { flex: 1 1 12rem; min-width: 0; max-width: 24rem; margin-left: auto; }
+#console-nav select:disabled { opacity: .65; }
+#character-status { margin: 1rem 0; }
+#character-info { margin-bottom: 1rem; }
 .details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: .3rem; background: var(--line); overflow: hidden; margin: 1.25rem 0 2rem; }
 .details div { background: #101820; padding: 1rem; overflow-wrap: anywhere; }
 dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
@@ -186,19 +209,23 @@ dd { margin: 0; font-weight: 650; }
 #notice, .notice { max-width: 56rem; margin: 0 auto 1rem; padding: .9rem 1rem; border: 1px solid #536673; border-left: 3px solid #7fd3ab; background: #18252e; border-radius: .3rem; overflow-wrap: anywhere; }
 #notice[data-kind="error"] { border-left-color: #ff8c85; color: #ffd2cf; }
 footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 1rem; }
-@media (max-width: 650px) { .credentials, .details { grid-template-columns: 1fr; } .topbar { gap: .8rem; } .subtitle { padding-left: .8rem; } }
+@media (max-width: 650px) { .credentials, .details { grid-template-columns: 1fr; } .topbar { gap: .8rem; } .subtitle { padding-left: .8rem; } .context-select { order: 1; flex-basis: 100%; max-width: none; } #console-nav #logout { margin-left: auto; } }
 CSS
 
 my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const panels = ['loading', 'login', 'register', 'account', 'verify', 'forgot', 'reset'];
+const panels = ['loading', 'login', 'register', 'account', 'characters', 'verify', 'forgot', 'reset'];
 const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
 let verificationToken;
 let resetToken;
+let currentPlayer;
+let characterContexts = [];
+let selectedCharacter;
+let characterListUnavailable = false;
 
 function message(text = '', kind = 'info') {
   notice.textContent = text;
@@ -213,7 +240,16 @@ function clearPasswords() {
 function show(panel) {
   clearPasswords();
   for (const id of panels) byId(id).hidden = id !== panel;
-  if (panel !== 'account') {
+  const inConsole = panel === 'account' || panel === 'characters';
+  byId('console-nav').hidden = !inConsole;
+  for (const view of ['account', 'characters']) {
+    if (view === panel) byId('nav-' + view).setAttribute('aria-current', 'page');
+    else byId('nav-' + view).removeAttribute('aria-current');
+  }
+  if (!inConsole) {
+    currentPlayer = undefined;
+    selectedCharacter = undefined;
+    setCharacters([]);
     for (const id of ['web-name', 'game-name', 'player-id', 'email-status', 'pending-email']) byId(id).textContent = '';
     byId('change-form').reset();
     byId('email-form').reset();
@@ -224,7 +260,8 @@ function show(panel) {
 
 function setBusy(value) {
   busy = value;
-  for (const control of document.querySelectorAll('button, input')) control.disabled = value;
+  for (const control of document.querySelectorAll('button, input, select')) control.disabled = value;
+  byId('character-select').disabled = value || characterContexts.length === 0;
 }
 
 // Only use fixed, same-origin API paths. The session remains an HttpOnly
@@ -294,11 +331,61 @@ function fillAccount(result) {
   byId('email-form').elements.email.value = result.pending_email || result.email || '';
 }
 
-async function readAccount({ expired = false } = {}) {
+// The selector is a browser-only context, not a new login or a claim of
+// authority. A later character operation must verify ownership on the server.
+function renderCharacter() {
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  byId('character-info').hidden = !character;
+  byId('character-status').hidden = !!character;
+  byId('character-status').textContent = characterListUnavailable
+    ? 'Characters could not be loaded. Refresh to try again.'
+    : 'No characters are linked yet. Sign in through the Skynet game plugin to add one.';
+  byId('character-name').textContent = character ? character.name : '';
+  byId('character-alliance').textContent = character ? (character.alliance_name || 'No alliance') : '';
+  byId('character-role').textContent = character
+    ? (character.alliance_role === 'administrator' ? 'Administrator'
+      : character.alliance_role === 'member' ? 'Member' : 'None') : '';
+}
+
+function setCharacters(list, unavailable = false) {
+  characterContexts = list;
+  characterListUnavailable = unavailable;
+  const select = byId('character-select');
+  select.replaceChildren();
+  for (const character of list) {
+    const option = document.createElement('option');
+    option.value = String(character.id);
+    option.textContent = character.name;
+    select.append(option);
+  }
+  if (!list.some(character => String(character.id) === selectedCharacter)) {
+    selectedCharacter = list.length ? String(list[0].id) : undefined;
+  }
+  if (selectedCharacter === undefined) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = unavailable ? 'Unavailable' : 'No characters';
+    select.append(option);
+  }
+  select.value = selectedCharacter || '';
+  select.disabled = busy || list.length === 0;
+  renderCharacter();
+}
+
+async function readAccount({ expired = false, panel = 'account' } = {}) {
   try {
     const details = await api('/api/account');
+    if (currentPlayer !== details.player_id) selectedCharacter = undefined;
+    currentPlayer = details.player_id;
     fillAccount(details);
-    show('account');
+    try {
+      const result = await api('/api/account/characters');
+      setCharacters(result.characters);
+    } catch (error) {
+      if (error.status === 401) throw error;
+      setCharacters([], true);
+    }
+    show(panel);
     return true;
   } catch (error) {
     if (error.status === 401) {
@@ -475,6 +562,21 @@ byId('logout').addEventListener('click', () => run(async () => {
     show('login');
     message('Signed out.');
   } catch (error) { message(errorText(error, 'logout'), 'error'); }
+}));
+byId('character-select').addEventListener('change', () => {
+  if (busy) return;
+  selectedCharacter = byId('character-select').value;
+  renderCharacter();
+});
+for (const view of ['account', 'characters']) {
+  byId('nav-' + view).addEventListener('click', () => run(async () => {
+    message();
+    await readAccount({ expired: true, panel: view });
+  }));
+}
+byId('refresh-characters').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount({ expired: true, panel: 'characters' });
 }));
 byId('show-forgot').addEventListener('click', () => {
   if (busy) return;

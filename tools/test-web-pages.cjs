@@ -24,6 +24,7 @@ let loggedIn = false, registered = false, gameUsername = valid.game_username;
 let writes = 0, failChange = false, failLogout = false;
 let verifiedEmail = null, pendingEmail = valid.email;
 let websitePassword = valid.web_password;
+let characters = [];
 
 (async () => {
   const browser = await chromium.launch({
@@ -50,6 +51,9 @@ let websitePassword = valid.web_password;
       if (path === '/api/account' && req.method() === 'GET') {
         if (!loggedIn) return answer(401);
         return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername, email: verifiedEmail, pending_email: pendingEmail });
+      }
+      if (path === '/api/account/characters' && req.method() === 'GET') {
+        return loggedIn ? answer(200, { characters }) : answer(401);
       }
       assert.equal(req.method(), 'POST');
       const headers = req.headers();
@@ -140,6 +144,28 @@ let websitePassword = valid.web_password;
     await text('#game-name', 'GamePilot');
     await text('#web-name', 'WebPilot');
     await text('#player-id', '7');
+    await visible(page.locator('#console-nav'));
+    assert.equal(await page.locator('#character-select').isDisabled(), true);
+    await page.locator('#nav-characters').click();
+    await visible(page.locator('#characters'));
+    await text('#character-status', 'No characters are linked yet');
+    characters = [
+      { id: 11, name: 'Miner', alliance_id: 5, alliance_name: 'ITO', alliance_role: 'administrator' },
+      { id: 12, name: 'Trader', alliance_id: null, alliance_name: null, alliance_role: null }
+    ];
+    await page.locator('#refresh-characters').click();
+    await text('#character-name', 'Miner');
+    await text('#character-alliance', 'ITO');
+    await text('#character-role', 'Administrator');
+    await page.locator('#character-select').selectOption('12');
+    await text('#character-name', 'Trader');
+    await text('#character-alliance', 'No alliance');
+    await page.locator('#nav-account').click();
+    await visible(page.locator('#account'));
+    await page.locator('#nav-characters').click();
+    await text('#character-name', 'Trader');
+    await page.locator('#nav-account').click();
+    await visible(page.locator('#account'));
     await text('#pending-email', valid.email);
     const beforeVerify = writes;
     await page.goto('about:blank');
@@ -183,6 +209,8 @@ let websitePassword = valid.web_password;
     await text('#notice', 'Signed out');
     await visible(page.locator('#login'));
     assert.equal(await page.locator('#web-name').textContent(), '');
+    assert.equal(await page.locator('#console-nav').isVisible(), false);
+    assert.equal(await page.locator('#character-name').textContent(), '');
     await page.locator('#show-forgot').click();
     await visible(page.locator('#forgot'));
     await fill('#forgot-form', { username: valid.web_username, email: valid.email });

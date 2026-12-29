@@ -48,6 +48,15 @@ use Skynet::Web::HTTP;
         push @{ $self->{calls} }, ['details', $token];
         $cb->({ ok => 1, result => { player_id => 7, web_username => 'Owner', game_username => 'Pilot' } });
     }
+    sub characters ($self, $token, $cb) {
+        push @{ $self->{calls} }, ['characters', $token];
+        $cb->({ ok => 1, result => { characters => [
+            { id => 11, name => 'Pilot', alliance_id => 5, alliance_name => 'ITO',
+              alliance_role => 'administrator', player_id => 7, password_hash => 'secret' },
+            { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef,
+              alliance_role => undef },
+        ] } });
+    }
     sub change_game_credentials ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['change', $token, $params];
         $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
@@ -159,6 +168,25 @@ my $details = request(method => 'GET', path => '/api/account', body => '', heade
 is(status($details), 200, 'same-origin GET accepts session cookie');
 is_deeply(Skynet::Protocol::decode($details->{reply}{body})->{result},
     { player_id => 7, web_username => 'Owner', game_username => 'Pilot', email => undef, pending_email => undef }, 'safe details');
+
+my $character_path = '/api/account/characters';
+is(status(request(method => 'GET', path => $character_path, body => '')), 401, 'character list requires cookie');
+my $character_list = request(method => 'GET', path => $character_path, body => '',
+    headers => { Cookie => $old, Origin => undef });
+is(status($character_list), 200, 'authenticated character list');
+is_deeply(Skynet::Protocol::decode($character_list->{reply}{body})->{result}, { characters => [
+    { id => 11, name => 'Pilot', alliance_id => 5, alliance_name => 'ITO', alliance_role => 'administrator' },
+    { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef, alliance_role => undef },
+] }, 'only safe character context fields returned');
+is_deeply(headers($character_list, 'set-cookie'), [], 'read does not rotate session');
+is(status(request(method => 'GET', path => "$character_path?player_id=8", body => '',
+    headers => { Cookie => $old })), 404, 'cannot supply another player ID');
+is(status(request(method => 'GET', path => $character_path, body => '{}',
+    headers => { Cookie => $old })), 400, 'character list rejects body');
+is(status(request(path => $character_path, body => '{}',
+    headers => { Cookie => $old })), 405, 'character list is read-only');
+is(status(request(method => 'GET', path => $character_path, body => '',
+    headers => { Cookie => $old, Origin => 'https://evil.test' })), 403, 'character list rejects other origins');
 
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');
