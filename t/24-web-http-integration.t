@@ -247,6 +247,25 @@ my $member_status = request('POST', '/api/alliance/status', { character_id => $i
 is($member_status->{body}{result}{alliance}{id}, $created_alliance->{id}, 'member status matches new alliance');
 ok(!scalar(grep($_ eq 'invite', @{ $member_status->{body}{result}{alliance}{permissions} })), 'member lacks invite grant');
 
+is_deeply($member_status->{body}{result}{members}, [
+    { id => $invitee, name => 'Invitee', role => 'member' },
+    { id => $creator_id, name => 'Pilot', role => 'administrator' },
+], 'real HTTP member roster has only safe fields');
+is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %invite_http)->{status},
+    409, 'real HTTP administrator cannot leave');
+is(request('POST', '/api/alliance/remove', { character_id => $invitee, target_character_id => $creator_id }, %invite_http)->{status},
+    403, 'real HTTP regular member cannot remove');
+is(request('POST', '/api/alliance/leave', { character_id => $invitee }, %invite_http)->{status},
+    200, 'real HTTP member leaves');
+$sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
+$sent_id = $sent_invite->{body}{result}{invitation}{id};
+is(request('POST', '/api/alliance/accept', { character_id => $invitee, invitation_id => $sent_id }, %invite_http)->{status},
+    200, 'former member rejoins through HTTP');
+is(request('POST', '/api/alliance/remove', { character_id => $creator_id, target_character_id => $invitee }, %invite_http)->{status},
+    200, 'real HTTP administrator removes member');
+is_deeply(request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http)->{body}{result},
+    { alliance => undef, members => [] }, 'removed character has no alliance or roster');
+
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {
     username => 'WebPilot', password => $signup->{web_password},

@@ -128,6 +128,14 @@ my $html = <<'HTML';
         <p>Creating an alliance makes the selected character its administrator.</p>
         <button type="submit">Create alliance</button>
       </form>
+      <section id="alliance-roster" class="section-heading" hidden>
+        <h2>Members</h2>
+        <div id="alliance-member-list" class="alliance-list"></div>
+        <div id="alliance-leave-controls" hidden>
+          <button type="button" id="alliance-leave" class="danger">Leave alliance</button>
+        </div>
+        <p id="alliance-admin-notice" hidden>Administrators cannot leave until administration transfer is available.</p>
+      </section>
       <section id="alliance-invitations" class="section-heading" hidden>
         <h2>Invitations</h2>
         <p id="invitation-status" role="status"></p>
@@ -234,7 +242,10 @@ dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
 dd { margin: 0; font-weight: 650; }
 .section-heading { padding-top: 1rem; border-top: 1px solid var(--line); }
 #change-form, #email-form, #alliance-create-form, #alliance-find-form { max-width: 32rem; }
-#alliance-invitations, #alliance-invite-section { margin-top: 1.5rem; }
+#alliance-roster, #alliance-invitations, #alliance-invite-section { margin-top: 1.5rem; }
+#alliance-leave-controls, #alliance-admin-notice { margin-top: 1rem; }
+button.danger { background: transparent; border-color: #e58482; color: #ffaaa7; }
+button.danger:hover:not(:disabled) { background: #472c30; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
 .alliance-row span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
@@ -380,7 +391,11 @@ function fillAccount(result) {
 
 // The selector is a browser-only context, not a new login or a claim of
 // authority. A later character operation must verify ownership on the server.
-function clearInvitationControls() {
+function clearAllianceControls() {
+  byId('alliance-roster').hidden = true;
+  byId('alliance-member-list').replaceChildren();
+  byId('alliance-leave-controls').hidden = true;
+  byId('alliance-admin-notice').hidden = true;
   byId('alliance-invitations').hidden = true;
   byId('alliance-invite-section').hidden = true;
   byId('alliance-extra-status').hidden = true;
@@ -393,7 +408,7 @@ function clearInvitationControls() {
 }
 
 function renderAlliance(character) {
-  clearInvitationControls();
+  clearAllianceControls();
   const status = byId('alliance-status');
   const form = byId('alliance-create-form');
   byId('alliance-info').hidden = !character;
@@ -468,13 +483,16 @@ function allianceRow(text, ...buttons) {
   return row;
 }
 
-function invitationError(error) {
+function allianceError(error) {
   if (error.status === 429) return 'Too many requests. Wait a little and try again.';
   const allowed = [
     'Alliance invitation permission required', 'Invitation not found', 'Target character not found',
     'Character not found on this account', 'Character already belongs to an alliance',
     'Target already belongs to an alliance', 'Invitation already exists', 'Membership change pending',
-    'Character name required', 'Invalid target_character_id', 'Invalid invitation_id'
+    'Character name required', 'Invalid target_character_id', 'Invalid invitation_id',
+    'Alliance administrator required', 'Target is not a member of this alliance',
+    'Character is not in an alliance', 'Cannot remove the administrator',
+    'Administrator cannot leave until administration is transferred'
   ];
   if (allowed.includes(error.detail)) return error.detail + '.';
   return 'Alliance request could not be confirmed. Refresh before trying again.';
@@ -487,7 +505,7 @@ async function allianceFailure(error, refresh = false) {
     return;
   }
   if (refresh && error.status !== 429 && !await readAccount({ expired: true, panel: 'alliance' })) return;
-  message(invitationError(error), 'error');
+  message(allianceError(error), 'error');
 }
 
 async function changeInvitation(action, invitationId) {
@@ -502,8 +520,48 @@ async function changeInvitation(action, invitationId) {
   }
 }
 
+async function changeMembership(action, member = undefined) {
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  if (!character || character.alliance_id == null) return;
+  const prompt = action === 'leave'
+    ? 'Leave ' + character.alliance_name + ' as ' + character.name + '?'
+    : 'Remove ' + member.name + ' (ID ' + member.id + ') from ' + character.alliance_name + '?';
+  if (!window.confirm(prompt)) return;
+  message();
+  try {
+    const fields = { character_id: selectedCharacter };
+    if (action === 'remove') fields.target_character_id = member.id;
+    await api('/api/alliance/' + action, fields);
+    if (await readAccount({ expired: true, panel: 'alliance' })) {
+      message(action === 'leave' ? 'Alliance left.' : 'Member removed.');
+    }
+  } catch (error) {
+    await allianceFailure(error, true);
+  }
+}
+
+function renderRoster(result) {
+  const admin = result.alliance.role === 'administrator';
+  const list = byId('alliance-member-list');
+  for (const member of result.members) {
+    const title = member.name + ' (ID ' + member.id + ') — '
+      + (member.role === 'administrator' ? 'Administrator' : 'Member')
+      + (String(member.id) === selectedCharacter ? ' (you)' : '');
+    const buttons = [];
+    if (admin && member.role === 'member' && String(member.id) !== selectedCharacter) {
+      const remove = allianceButton('Remove', () => changeMembership('remove', member));
+      remove.className = 'danger';
+      buttons.push(remove);
+    }
+    list.append(allianceRow(title, ...buttons));
+  }
+  byId('alliance-leave-controls').hidden = admin;
+  byId('alliance-admin-notice').hidden = !admin;
+  byId('alliance-roster').hidden = false;
+}
+
 async function loadAlliance() {
-  clearInvitationControls();
+  clearAllianceControls();
   const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
   if (!character) return;
   try {
@@ -524,11 +582,12 @@ async function loadAlliance() {
         byId('alliance-extra-status').hidden = false;
         return;
       }
+      renderRoster(result);
       byId('alliance-invite-section').hidden = !result.alliance.permissions.includes('invite');
     }
   } catch (error) {
     if (error.status === 401) throw error;
-    byId('alliance-extra-status').textContent = 'Alliance invitations could not be loaded. Refresh to try again.';
+    byId('alliance-extra-status').textContent = 'Alliance details could not be loaded. Refresh to try again.';
     byId('alliance-extra-status').hidden = false;
   }
 }
@@ -759,6 +818,7 @@ byId('refresh-characters').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'characters' });
 }));
+byId('alliance-leave').addEventListener('click', () => run(() => changeMembership('leave')));
 byId('refresh-alliance').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'alliance' });

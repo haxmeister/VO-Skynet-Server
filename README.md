@@ -133,7 +133,8 @@ signing in, players can also view their linked characters and each
 character’s current alliance and role. Players can create an alliance
 for any of their unallied characters without logging into the game.
 They can also send invitations (when permitted), and accept or decline
-invitations to their own characters.
+invitations to their own characters. Members can view the alliance roster
+and leave; administrators can remove other members.
 The character selector is also the foundation for future plugin settings
 and additional alliance management.
 The server supports managed-account login on a public TCP listener.

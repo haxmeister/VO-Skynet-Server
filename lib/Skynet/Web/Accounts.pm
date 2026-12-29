@@ -243,33 +243,64 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
 
     # Status, lookup, invitations, invite and decline do not alter live
     # membership. The existing worker methods enforce the selected identity.
-    if ($operation ne 'alliance.create' && $operation ne 'alliance.accept') {
+    if ($operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
         return $self->_request($operation, { %identity, %fields }, $respond);
     }
 
     # Check ownership before pausing live sessions. A forged character ID
     # must not interfere with another player's alliance delivery.
-    return $self->_request('account.character_select', \%identity, sub ($owned) {
+    # Removal must first prove the caller administers the target's alliance,
+    # not merely owns the selected character. Never pause an unrelated target.
+    my $preflight = $operation eq 'alliance.remove' ? 'alliance.status' : 'account.character_select';
+    return $self->_request($preflight, \%identity, sub ($owned) {
         my $current = $self->_session($token, 0);
         return $callback->(_error('Website login required'))
             unless $current && $current == $session;
         return $callback->($owned) unless $owned->{ok};
-        return $callback->(_error('Character already belongs to an alliance'))
-            if defined $owned->{result}{alliance_id};
+        my $affected_id = $id;
+        my $current_alliance;
+        if ($operation eq 'alliance.remove') {
+            my $alliance = $owned->{result}{alliance};
+            return $callback->(_error('Alliance administrator required'))
+                unless $alliance && $alliance->{role} eq 'administrator';
+            $affected_id = $fields{target_character_id};
+            return $callback->(_error('Cannot remove the administrator')) if $affected_id == $id;
+            return $callback->(_error('Target is not a member of this alliance'))
+                unless grep { $_->{id} == $affected_id && $_->{role} eq 'member' } @{ $owned->{result}{members} };
+            $current_alliance = $alliance->{id};
+        }
+        elsif ($operation eq 'alliance.leave') {
+            return $callback->(_error('Character is not in an alliance'))
+                unless defined $owned->{result}{alliance_id};
+            return $callback->(_error('Administrator cannot leave until administration is transferred'))
+                if $owned->{result}{admin_character_id} == $id;
+        }
+        else {
+            return $callback->(_error('Character already belongs to an alliance'))
+                if defined $owned->{result}{alliance_id};
+        }
         my $server = $self->{server}
             or return $callback->(_error('Server unavailable'));
         my $database = $server->database
             or return $callback->(_error('Database unavailable'));
+        if ($operation eq 'alliance.remove') {
+            my $target = $server->active_character($affected_id);
+            return $callback->(_error('Target is not a member of this alliance'))
+                if $target && (!defined($target->alliance_id) || $target->alliance_id != $current_alliance);
+        }
         return $callback->(_error('Membership change pending'))
-            unless $server->begin_membership_change($id);
+            unless $server->begin_membership_change($affected_id);
         weaken($server);
 
         # Reuse the game transaction. Settle even after timeout or sign-out.
         return $database->request($operation, { %identity, %fields }, $respond,
             sub ($reply, $confirmed) {
                 return unless $server;
-                my $alliance = $reply->{ok} ? $reply->{result}{alliance} : undef;
-                $server->finish_membership_change($id, $reply, $confirmed, $alliance);
+                # A removal returns the administrator's remaining alliance,
+                # not the removed character's new membership.
+                my $alliance = $reply->{ok} && $operation ne 'alliance.remove'
+                    ? $reply->{result}{alliance} : undef;
+                $server->finish_membership_change($affected_id, $reply, $confirmed, $alliance);
             });
     });
 }
@@ -294,6 +325,13 @@ sub alliance_accept ($self, $token, $params, $callback) {
 }
 sub alliance_decline ($self, $token, $params, $callback) {
     return $self->_alliance_operation($token, $params, $callback, 'alliance.decline', 'invitation_id');
+}
+
+sub alliance_leave ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.leave');
+}
+sub alliance_remove ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.remove', 'target_character_id');
 }
 
 # Stage a new email or resend the link. The worker rechecks the website password.

@@ -50,6 +50,13 @@ If several characters have the same name, choose the correct character
 ID. An unallied character can accept or decline an invitation on the
 same page. Accepting joins that alliance, grants the usual member
 permissions, and clears the character's remaining invitations.
+
+The **Members** list is available to every member of an alliance. Regular
+members can leave using **Leave alliance**. Only the administrator can
+remove another member. Both actions ask for confirmation. The
+administrator must transfer administration before leaving; transfer is
+not yet implemented. Leaving or removal clears the affected character's
+alliance permissions and updates connected game sessions.
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -113,6 +120,8 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/alliance/invitations | character_id |
 | POST | /api/alliance/accept | character_id, invitation_id |
 | POST | /api/alliance/decline | character_id, invitation_id |
+| POST | /api/alliance/leave | character_id |
+| POST | /api/alliance/remove | character_id, target_character_id |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
@@ -158,7 +167,8 @@ Invitation routes use the same website session and same-origin POST
 policy, including the read-only status, lookup and invitation list
 requests. Every operation checks ownership of the selected character.
 Status gives the current alliance and effective permissions, or null
-when unallied. Lookup returns exact-name matches with only character
+when unallied. It also returns a `members` array with each member's
+`id`, `name` and `role` (empty when unallied). Lookup returns exact-name matches with only character
 IDs and names. Sending an invitation requires invitation permission
 and an unallied target; success returns HTTP 201 with the invitation
 ID, target character ID and alliance ID. Invitations lists only those
@@ -168,6 +178,14 @@ character. Accept returns the joined alliance; decline returns an empty
 result. Missing permission returns 403; unknown or inaccessible
 characters or invitations return 404; duplicate invitations or existing
 memberships return 409. Refresh after an uncertain result.
+
+Leave and remove return HTTP 200 with an empty result. Leave requires
+a regular member; removal requires the administrator of the target's
+alliance. The server checks the caller and target before pausing live
+membership, then rechecks authority in the existing worker transaction.
+Missing administrator permission returns 403, a target outside the
+alliance returns 404, and an attempt to leave or remove the administrator
+returns 409. The administrator cannot remove themselves.
 
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns

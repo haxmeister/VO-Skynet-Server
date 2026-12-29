@@ -18,6 +18,7 @@ use Skynet::Web::Accounts;
     package Local::Server;
     sub new ($class) { bless { db => Local::Database->new }, $class }
     sub database ($self) { $self->{db} }
+    sub active_character ($self, $id) { return $self->{active_characters}{$id} }
     sub begin_membership_change ($self, $id) {
         return 0 if $self->{membership_pending}{$id};
         $self->{membership_pending}{$id} = 1;
@@ -400,4 +401,74 @@ is($created->{error}, 'Website login required', 'no reply data after sign-out');
 is_deeply($server->{membership_results}[-1], [11, $joined, 1, $joined->{result}{alliance}],
     'accepted membership still applied to live character');
 ok(!$server->{membership_pending}{11}, 'accept releases membership pause');
+# Check authority and roster membership before locking a removal target.
+$token = login(7)->{session_token};
+my $remove_fields = { character_id => 11, target_character_id => 12, player_id => 99 };
+$service->alliance_remove(undef, $remove_fields, $on_create);
+is($created->{error}, 'Website login required', 'removal requires website session');
+$service->alliance_remove($token, $remove_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'alliance.status', 'remove checks current roster before pausing target');
+is_deeply($params, { player_id => 7, character_id => 11 }, 'status checks authenticated owner only');
+$cb->({ ok => 1, result => { alliance => { %$alliance, role => 'member' }, members => [] } });
+is($created->{error}, 'Alliance administrator required', 'regular member cannot remove');
+ok(!$server->{membership_pending}{12}, 'unauthorized removal never pauses target');
+ok(!defined $server->database->take, 'no unauthorized write');
+
+my $roster = { ok => 1, result => { alliance => $alliance, members => [
+    { id => 11, role => 'administrator' }, { id => 12, role => 'member' },
+] } };
+$service->alliance_remove($token, { %$remove_fields, target_character_id => 99 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+is($created->{error}, 'Target is not a member of this alliance', 'foreign target denied');
+ok(!$server->{membership_pending}{99}, 'foreign target never paused');
+ok(!defined $server->database->take, 'foreign target never reaches mutation');
+$service->alliance_remove($token, { %$remove_fields, target_character_id => 11 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+is($created->{error}, 'Cannot remove the administrator', 'administrator cannot remove self');
+ok(!defined $server->database->take, 'self-removal never reaches mutation');
+
+$service->alliance_remove($token, $remove_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$service->logout($token);
+$cb->($roster);
+is($created->{error}, 'Website login required', 'session revoked during preflight');
+ok(!defined $server->database->take, 'no removal after logout');
+
+$token = login(7)->{session_token};
+$service->alliance_remove($token, $remove_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.remove', 'uses same game removal transaction');
+is_deeply($params, { player_id => 7, character_id => 11, target_character_id => 12 }, 'remove uses trusted caller ID');
+ok($server->{membership_pending}{12} && !$server->{membership_pending}{11},
+    'only removal target is paused');
+$cb->({ ok => 0, error => 'Database request timed out' });
+ok($server->{membership_pending}{12}, 'timeout retains target pause until settlement');
+$settled->($roster, 1);
+is_deeply($server->{membership_results}[-1], [12, $roster, 1, undef],
+    'removal clears target instead of applying administrator alliance');
+ok(!$server->{membership_pending}{12}, 'removal releases target pause');
+
+$service->alliance_leave($token, { character_id => 11 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'account.character_select', 'leave checks ownership');
+$cb->({ ok => 1, result => { id => 11, alliance_id => 5, admin_character_id => 11 } });
+is($created->{error}, 'Administrator cannot leave until administration is transferred', 'administrator leave denied');
+ok(!defined $server->database->take, 'no administrator leave mutation');
+$service->alliance_leave($token, { character_id => 12 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { id => 12, alliance_id => 5, admin_character_id => 11 } });
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.leave', 'member leave uses existing worker operation');
+ok($server->{membership_pending}{12}, 'leaving character paused');
+my $left = { ok => 1, result => { alliance => undef, members => [] } };
+$settled->($left, 1);
+$cb->($left);
+is_deeply($server->{membership_results}[-1], [12, $left, 1, undef], 'leave clears confirmed membership');
+ok($created->{ok} && !$server->{membership_pending}{12}, 'leave succeeds and releases pause');
+
 done_testing;

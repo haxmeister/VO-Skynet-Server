@@ -146,6 +146,19 @@ permission and the intended recipient. Accepting uses the same live
 membership settlement as creating an alliance. No new tables or game
 RPCs are needed.
 
+## Roster and membership changes
+
+The status operation includes a roster with character IDs, names and
+roles. The website service methods `alliance_leave` and
+`alliance_remove` use the existing game worker transactions. Leave
+requires ownership of the selected character and regular membership.
+Remove first reads the caller's alliance status and checks that the
+caller is the administrator and the target is a different member.
+Only the affected character's live membership is paused. The worker
+rechecks membership and administrator rights and clears the departing
+character's grants. Settlement updates live sessions even when the
+website request times out or the user signs out.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

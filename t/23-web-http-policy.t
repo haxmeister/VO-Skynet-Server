@@ -68,7 +68,10 @@ use Skynet::Web::HTTP;
     }
     sub alliance_status ($self, $token, $params, $cb) {
         $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => 'administrator',
-            admin_character_id => 11, permissions => ['invite'], private => 'secret' } } });
+            admin_character_id => 11, permissions => ['invite'], private => 'secret' }, members => [
+            { id => 11, name => 'Pilot', role => 'administrator', player_id => 7 },
+            { id => 12, name => 'Trader', role => 'member', permissions => ['secret'] },
+        ] } });
     }
     sub alliance_find_character ($self, $token, $params, $cb) {
         $cb->({ ok => 1, result => { characters => [{ id => 12, name => 'Trader', player_id => 8 }] } });
@@ -87,6 +90,17 @@ use Skynet::Web::HTTP;
     sub alliance_decline ($self, $token, $params, $cb) {
         return $cb->({ ok => 0, error => 'Invitation not found' }) if $params->{invitation_id} == 99;
         $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub alliance_leave ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Administrator cannot leave until administration is transferred' })
+            if $params->{character_id} == 11;
+        $cb->({ ok => 1, result => { alliance => undef, members => [] } });
+    }
+    sub alliance_remove ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} != 11;
+        return $cb->({ ok => 0, error => 'Cannot remove the administrator' }) if $params->{target_character_id} == 11;
+        return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
+        $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
     }
     sub change_game_credentials ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['change', $token, $params];
@@ -250,7 +264,9 @@ for my $case ([99, 'Traders', 404], [12, 'Taken', 409], [11, 'Other', 409], [12,
 my %invite_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.32');
 for my $case (
     ['status', { character_id => 11 }, 200, { alliance => { id => 5, name => 'ITO',
-        admin_character_id => 11, role => 'administrator', permissions => ['invite'] } }],
+        admin_character_id => 11, role => 'administrator', permissions => ['invite'] },
+        members => [{ id => 11, name => 'Pilot', role => 'administrator' },
+            { id => 12, name => 'Trader', role => 'member' }] }],
     ['find-character', { character_id => 11, name => 'Trader' }, 200, { characters => [{ id => 12, name => 'Trader' }] }],
     ['invite', { character_id => 11, target_character_id => 12 }, 201,
         { invitation => { id => 17, alliance_id => 5, character_id => 12 } }],
@@ -259,6 +275,8 @@ for my $case (
     ['accept', { character_id => 12, invitation_id => 17 }, 200,
         { alliance => { id => 5, name => 'ITO', admin_character_id => 11, role => 'member' } }],
     ['decline', { character_id => 12, invitation_id => 17 }, 200, {}],
+    ['leave', { character_id => 12 }, 200, {}],
+    ['remove', { character_id => 11, target_character_id => 12 }, 200, {}],
 ) {
     my ($route, $fields, $expected, $result) = @$case;
     my $path = "/api/alliance/$route";
@@ -276,6 +294,17 @@ is(status(request(path => '/api/alliance/invite', body => '{"character_id":12,"t
     403, 'invitation permission failure mapped');
 is(status(request(path => '/api/alliance/decline', body => '{"character_id":12,"invitation_id":99}', headers => \%invite_headers)),
     404, 'unknown invitation mapped');
+
+for my $case (
+    ['leave', { character_id => 11 }, 409],
+    ['remove', { character_id => 12, target_character_id => 11 }, 403],
+    ['remove', { character_id => 11, target_character_id => 11 }, 409],
+    ['remove', { character_id => 11, target_character_id => 99 }, 404],
+) {
+    my ($route, $fields, $expected) = @$case;
+    is(status(request(path => "/api/alliance/$route", body => Skynet::Protocol::encode($fields),
+        headers => \%invite_headers)), $expected, "$route correctly rejects unauthorized or invalid target");
+}
 
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');

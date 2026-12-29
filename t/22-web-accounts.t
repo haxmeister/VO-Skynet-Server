@@ -211,6 +211,50 @@ my $offline_created = web_call('create_alliance', $fresh, {
 ok($offline_created->{ok}, 'website creates alliance for offline character');
 is(web_call('characters', $fresh)->{result}{characters}[0]{alliance_role},
     'administrator', 'offline character is administrator');
+# Real roster and membership changes affect the selected characters,
+# including a member already online in the game client.
+my $roster = web_call('alliance_status', $other_token, { character_id => $other_miner });
+is_deeply([map { { id => $_->{id}, role => $_->{role} } } @{ $roster->{result}{members} }], [
+    { id => $miner, role => 'administrator' }, { id => $other_miner, role => 'member' },
+], 'member can see own alliance roster only');
+is(web_call('alliance_remove', $other_token, { character_id => $other_miner, target_character_id => $miner })->{error},
+    'Alliance administrator required', 'member cannot remove administrator');
+is(web_call('alliance_leave', $fresh, { character_id => $miner })->{error},
+    'Administrator cannot leave until administration is transferred', 'administrator cannot leave');
+is(web_call('alliance_remove', $fresh, { character_id => $miner, target_character_id => $miner })->{error},
+    'Cannot remove the administrator', 'administrator cannot remove self');
+is(web_call('alliance_remove', $fresh, { character_id => $miner, target_character_id => $explorer })->{error},
+    'Target is not a member of this alliance', 'administrator cannot remove a different alliance member');
+
+close $socket;
+$socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $server->port,
+    Proto => 'tcp', Timeout => 3) or BAIL_OUT("Connect failed: $!");
+$select = IO::Select->new($socket);
+$input = '';
+send_messages({ action => 'account.login', username => 'OtherGame',
+    password => 'other game passphrase', character_name => 'Miner' });
+is(receive()->{character}{id}, $other_miner, 'member now online');
+is($server->active_character($other_miner)->alliance_id, $alliance, 'live member initially allied');
+ok(web_call('alliance_leave', $other_token, { character_id => $other_miner })->{ok},
+    'online member leaves through website');
+is($server->active_character($other_miner)->alliance_id, undef, 'leave clears live membership');
+is(web_call('characters', $other_token)->{result}{characters}[0]{alliance_id}, undef, 'leave clears stored membership');
+my $again = web_call('alliance_invite', $fresh, { character_id => $miner, target_character_id => $other_miner });
+ok($again->{ok}, 'invite former member again');
+ok(web_call('alliance_accept', $other_token, { character_id => $other_miner,
+    invitation_id => $again->{result}{invitation}{id} })->{ok}, 'former member rejoins');
+is($server->active_character($other_miner)->alliance_id, $alliance, 'online acceptance restores membership');
+ok(web_call('alliance_remove', $fresh, { character_id => $miner, target_character_id => $other_miner })->{ok},
+    'administrator removes online member');
+is($server->active_character($other_miner)->alliance_id, undef, 'remove clears live membership of target');
+is(web_call('characters', $other_token)->{result}{characters}[0]{alliance_id}, undef, 'remove clears stored membership');
+my $remaining = web_call('alliance_status', $fresh, { character_id => $miner });
+is_deeply([map { $_->{id} } @{ $remaining->{result}{members} }], [$miner], 'roster no longer contains removed member');
+my $verify_db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+is($verify_db->selectrow_array('SELECT count(*) FROM alliance_permissions WHERE character_id = ?', undef, $other_miner),
+    0, 'removed member has no old permission grants');
+$verify_db->disconnect;
+
 ok($web->logout($fresh)->{ok}, 'website logout');
 ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');
 
