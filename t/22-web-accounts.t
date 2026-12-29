@@ -235,6 +235,34 @@ send_messages({ action => 'account.login', username => 'OtherGame',
     password => 'other game passphrase', character_name => 'Miner' });
 is(receive()->{character}{id}, $other_miner, 'member now online');
 is($server->active_character($other_miner)->alliance_id, $alliance, 'live member initially allied');
+my $grant = { character_id => $miner, target_character_id => $other_miner, permission => 'invite' };
+is(web_call('alliance_permission_grant', $other_token, { %$grant, character_id => $other_miner, target_character_id => $miner })->{error},
+    'Alliance administrator required', 'regular member cannot grant a permission');
+is(web_call('alliance_permission_grant', $fresh, { %$grant, target_character_id => $explorer })->{error},
+    'Target is not a member of this alliance', 'administrator cannot grant to foreign member');
+is(web_call('alliance_permission_revoke', $fresh, { %$grant, target_character_id => $miner })->{error},
+    'Administrator permissions are implicit', 'administrator cannot revoke own implicit rights');
+is(web_call('alliance_permission_grant', $fresh, { %$grant, permission => 'unknown' })->{error},
+    'Unknown alliance permission', 'unknown permission rejected');
+ok(web_call('alliance_permission_grant', $fresh, $grant)->{ok}, 'website administrator grants invite permission');
+send_messages({ action => 'alliance.status' });
+my $with_grant = receive();
+ok(scalar(grep($_ eq 'invite', @{ $with_grant->{alliance}{permissions} })), 'live game session sees new permission');
+ok(web_call('alliance_permission_revoke', $fresh, $grant)->{ok}, 'website administrator revokes invite permission');
+send_messages({ action => 'alliance.status' });
+my $without_grant = receive();
+ok(!scalar(grep($_ eq 'invite', @{ $without_grant->{alliance}{permissions} })), 'live game session sees revoke');
+send_messages({ action => 'standing.list' });
+ok(receive()->{ok}, 'member watches standings before change');
+my $standing_grant = { %$grant, permission => 'standing_read' };
+ok(web_call('alliance_permission_revoke', $fresh, $standing_grant)->{ok}, 'website revokes standing read');
+is(receive()->{action}, 'standing.invalidated', 'live watcher receives invalidation after revoke');
+send_messages({ action => 'standing.list' });
+ok(!receive()->{ok}, 'game lookup denied immediately after revoke');
+ok(web_call('alliance_permission_grant', $fresh, $standing_grant)->{ok}, 'website restores standing read');
+is(receive()->{action}, 'standing.invalidated', 'live watcher receives invalidation after grant');
+send_messages({ action => 'standing.list' });
+ok(receive()->{ok}, 'game lookup works again after grant');
 my $outside_alliance = $offline_created->{result}{alliance}{id};
 my $cross_invite = web_call('alliance_invite', $fresh, {
     character_id => $explorer, target_character_id => $other_miner,

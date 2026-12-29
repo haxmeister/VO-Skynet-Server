@@ -60,6 +60,12 @@ remove another member. Both actions ask for confirmation. The
 administrator must transfer administration before leaving; transfer is
 not yet implemented. Leaving or removal clears the affected character's
 alliance permissions and updates connected game sessions.
+
+Administrators can select **Permissions** beside a regular member.
+Check or uncheck a permission to grant or revoke it immediately. The
+checklist reflects the supported permissions from the server.
+Administrator permissions are implicit and cannot be edited. Regular
+members can view their own effective permissions but cannot change them.
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -125,6 +131,8 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/alliance/decline | character_id, invitation_id |
 | POST | /api/alliance/leave | character_id |
 | POST | /api/alliance/remove | character_id, target_character_id |
+| POST | /api/alliance/permission-grant | character_id, target_character_id, permission |
+| POST | /api/alliance/permission-revoke | character_id, target_character_id, permission |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
@@ -171,7 +179,10 @@ policy, including the read-only status, lookup and invitation list
 requests. Every operation checks ownership of the selected character.
 Status gives the current alliance and effective permissions, or null
 when unallied. It also returns a `members` array with each member's
-`id`, `name` and `role` (empty when unallied). Lookup returns exact-name matches with only character
+`id`, `name` and `role` (empty when unallied). When the selected
+character is the administrator, each row also contains the member's
+`permissions` array. Other members receive only their own effective
+permissions in `alliance.permissions`. Lookup returns exact-name matches with only character
 IDs and names. Sending an invitation requires invitation permission
 and a target outside the sender's alliance; success returns HTTP 201 with the invitation
 ID, target character ID and alliance ID. Invitations lists only those
@@ -191,6 +202,16 @@ membership, then rechecks authority in the existing worker transaction.
 Missing administrator permission returns 403, a target outside the
 alliance returns 404, and an attempt to leave or remove the administrator
 returns 409. The administrator cannot remove themselves.
+
+Permission grant and revoke use the same fields and rules as the
+[game alliance API](api.md#alliancepermission_grant). Only the
+administrator may change a regular member's permissions. Success is
+HTTP 200 with an empty result. An unknown permission returns 400;
+an unauthorized caller returns 403; a target outside the alliance
+returns 404; attempting to edit implicit administrator rights returns
+409. Refresh status after a write, including an uncertain result.
+Standing and warranty permission changes invalidate affected clients'
+cached access on confirmation or uncertain completion.
 
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns

@@ -67,9 +67,9 @@ use Skynet::Web::HTTP;
             admin_character_id => 12, role => 'administrator', private => 'secret' }, members => ['private'] } });
     }
     sub alliance_status ($self, $token, $params, $cb) {
-        $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => 'administrator',
-            admin_character_id => 11, permissions => ['invite'], private => 'secret' }, members => [
-            { id => 11, name => 'Pilot', role => 'administrator', player_id => 7 },
+        $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => $params->{character_id} == 11 ? 'administrator' : 'member',
+            admin_character_id => 11, permissions => $params->{character_id} == 11 ? ['invite'] : [], private => 'secret' }, members => [
+            { id => 11, name => 'Pilot', role => 'administrator', player_id => 7, permissions => ['invite'] },
             { id => 12, name => 'Trader', role => 'member', permissions => ['secret'] },
         ] } });
     }
@@ -103,6 +103,14 @@ use Skynet::Web::HTTP;
         return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
         $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
     }
+    sub alliance_permission_grant ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} != 11;
+        return $cb->({ ok => 0, error => 'Administrator permissions are implicit' }) if $params->{target_character_id} == 11;
+        return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
+        return $cb->({ ok => 0, error => 'Unknown alliance permission' }) if $params->{permission} eq 'unknown';
+        $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
+    }
+    sub alliance_permission_revoke ($self, $token, $params, $cb) { $self->alliance_permission_grant($token, $params, $cb) }
     sub change_game_credentials ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['change', $token, $params];
         $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
@@ -266,6 +274,10 @@ my %invite_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.32');
 for my $case (
     ['status', { character_id => 11 }, 200, { alliance => { id => 5, name => 'ITO',
         admin_character_id => 11, role => 'administrator', permissions => ['invite'] },
+        members => [{ id => 11, name => 'Pilot', role => 'administrator', permissions => ['invite'] },
+            { id => 12, name => 'Trader', role => 'member', permissions => [] }] }],
+    ['status', { character_id => 12 }, 200, { alliance => { id => 5, name => 'ITO',
+        admin_character_id => 11, role => 'member', permissions => [] },
         members => [{ id => 11, name => 'Pilot', role => 'administrator' },
             { id => 12, name => 'Trader', role => 'member' }] }],
     ['find-character', { character_id => 11, name => 'Trader' }, 200, { characters => [{ id => 12, name => 'Trader' }] }],
@@ -312,6 +324,27 @@ for my $case (
         headers => \%invite_headers)), $expected, "$route correctly rejects unauthorized or invalid target");
 }
 
+my %permission_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.34');
+for my $route ('permission-grant', 'permission-revoke') {
+    my $path = "/api/alliance/$route";
+    my $fields = { character_id => 11, target_character_id => 12, permission => 'invite' };
+    my $body = Skynet::Protocol::encode($fields);
+    is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => '192.0.2.34' })), 401, "$route requires session");
+    is(status(request(path => $path, body => $body, headers => { %permission_headers, Origin => 'https://other.test' })),
+        403, "$route denies foreign origin");
+    is(status(request(path => $path, body => Skynet::Protocol::encode({ %$fields, player_id => 99 }),
+        headers => \%permission_headers)), 400, "$route denies forged owner");
+    my $reply = request(path => $path, body => $body, headers => \%permission_headers);
+    is(status($reply), 200, "$route succeeds");
+    is_deeply(Skynet::Protocol::decode($reply->{reply}{body})->{result}, {}, "$route acknowledgement only");
+}
+for my $case ([12, 11, 'invite', 403], [11, 11, 'invite', 409],
+    [11, 99, 'invite', 404], [11, 12, 'unknown', 400]) {
+    my ($actor, $target, $permission, $expected) = @$case;
+    is(status(request(path => '/api/alliance/permission-grant',
+        body => Skynet::Protocol::encode({ character_id => $actor, target_character_id => $target, permission => $permission }),
+        headers => \%permission_headers)), $expected, 'permission failure mapped');
+}
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');
 is(status($change), 200, 'change accepted with cookie and same origin');

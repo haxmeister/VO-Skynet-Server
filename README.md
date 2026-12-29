@@ -135,7 +135,8 @@ for any of their unallied characters without logging into the game.
 They can also send invitations (when permitted), and accept or decline
 invitations to their own characters. Invitations can be sent to
 characters in other alliances and declined without leaving. Members can view the alliance roster
-and leave; administrators can remove other members.
+and leave; administrators can remove other members and manage their
+individual permissions.
 The character selector is also the foundation for future plugin settings
 and additional alliance management.
 The server supports managed-account login on a public TCP listener.

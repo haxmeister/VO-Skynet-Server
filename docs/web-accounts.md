@@ -162,6 +162,20 @@ rechecks membership and administrator rights and clears the departing
 character's grants. Settlement updates live sessions even when the
 website request times out or the user signs out.
 
+## Member permissions
+
+The `alliance_permission_grant` and `alliance_permission_revoke`
+methods accept the website token, a hash with `character_id`,
+`target_character_id` and `permission`, and a callback. The service
+checks the caller's current administrator role, supported permission
+and target membership, and the existing worker transactions recheck
+these rules. The administrator's own rights are implicit. Status
+returns the selected character's effective permissions; an administrator
+also receives the individual permissions of roster members.
+Standing and warranty changes use a settlement callback to invalidate
+the target's cached access even if the HTTP caller times out or signs
+out. No new database tables or game RPCs are needed.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

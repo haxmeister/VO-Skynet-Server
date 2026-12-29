@@ -18,6 +18,7 @@ use Skynet::Web::Accounts;
     package Local::Server;
     sub new ($class) { bless { db => Local::Database->new }, $class }
     sub database ($self) { $self->{db} }
+    sub invalidate_standing_access ($self, $id) { push @{ $self->{standing_invalidated} }, $id }
     sub active_character ($self, $id) { return $self->{active_characters}{$id} }
     sub begin_membership_change ($self, $id) {
         return 0 if $self->{membership_pending}{$id};
@@ -471,4 +472,61 @@ $cb->($left);
 is_deeply($server->{membership_results}[-1], [12, $left, 1, undef], 'leave clears confirmed membership');
 ok($created->{ok} && !$server->{membership_pending}{12}, 'leave succeeds and releases pause');
 
+# Permission changes check the current administrator and target.
+my $permission_fields = { character_id => 11, target_character_id => 12, permission => 'invite', player_id => 99 };
+my $permission_roster = { ok => 1, result => { alliance => { %$alliance,
+    permissions => ['invite', 'standing_read', 'warranty_write'] }, members => $roster->{result}{members} } };
+$service->alliance_permission_grant(undef, $permission_fields, $on_create);
+is($created->{error}, 'Website login required', 'permission change requires session');
+$service->alliance_permission_grant($token, { %$permission_fields, permission => [] }, $on_create);
+is($created->{error}, 'Invalid permission', 'invalid permission rejected');
+ok(!defined $server->database->take, 'invalid permission not dispatched');
+$service->alliance_permission_grant($token, $permission_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'alliance.status', 'preflight uses current roster');
+is_deeply($params, { player_id => 7, character_id => 11 }, 'preflight uses trusted owner');
+$cb->({ ok => 1, result => { alliance => { %$alliance, role => 'member' }, members => [] } });
+is($created->{error}, 'Alliance administrator required', 'regular member cannot grant');
+ok(!defined $server->database->take, 'unauthorized grant never dispatched');
+for my $case (
+    [{ %$permission_fields, target_character_id => 99 }, 'Target is not a member of this alliance'],
+    [{ %$permission_fields, target_character_id => 11 }, 'Administrator permissions are implicit'],
+    [{ %$permission_fields, permission => 'unknown' }, 'Unknown alliance permission'],
+) {
+    my ($fields, $error) = @$case;
+    $service->alliance_permission_revoke($token, $fields, $on_create);
+    ($op, $params, $cb) = @{ $server->database->take };
+    $cb->($permission_roster);
+    is($created->{error}, $error, 'invalid permission change rejected');
+    ok(!defined $server->database->take, 'invalid permission change never dispatched');
+}
+$service->alliance_permission_grant($token, $permission_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($permission_roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.permission_grant', 'grant uses game transaction');
+is_deeply($params, { player_id => 7, character_id => 11, target_character_id => 12, permission => 'invite' },
+    'grant dispatches authorized identity and fields');
+ok(!$settled, 'ordinary invitation grant needs no standing invalidation');
+$cb->($permission_roster);
+ok($created->{ok}, 'ordinary grant succeeds');
+$service->alliance_permission_revoke($token, { %$permission_fields, permission => 'standing_read' }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($permission_roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.permission_revoke', 'revoke uses game transaction');
+ok(ref($settled) eq 'CODE', 'standing revoke retains settlement');
+ok(!$server->{membership_pending}{12}, 'permission change does not pause membership');
+$cb->({ ok => 0, error => 'Database request timed out' });
+$service->logout($token);
+$settled->($permission_roster, 1);
+is_deeply($server->{standing_invalidated}, [12], 'late revoke invalidates target even after logout');
+$token = login(7)->{session_token};
+$service->alliance_permission_grant($token, { %$permission_fields, permission => 'warranty_write' }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($permission_roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+$settled->({ ok => 0, error => 'Database IPC failed' }, 0);
+$cb->({ ok => 0, error => 'Database IPC failed' });
+is_deeply($server->{standing_invalidated}, [12, 12], 'uncertain permission commit invalidates cached access');
 done_testing;

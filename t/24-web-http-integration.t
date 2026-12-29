@@ -253,6 +253,19 @@ is_deeply($member_status->{body}{result}{members}, [
     { id => $invitee, name => 'Invitee', role => 'member' },
     { id => $creator_id, name => 'Pilot', role => 'administrator' },
 ], 'real HTTP member roster has only safe fields');
+my $admin_status = request('POST', '/api/alliance/status', { character_id => $creator_id }, %invite_http);
+my ($member_grants) = grep { $_->{id} == $invitee } @{ $admin_status->{body}{result}{members} };
+ok(exists $member_grants->{permissions}, 'administrator sees member permissions');
+ok(!scalar(grep($_ eq 'invite', @{ $member_grants->{permissions} })), 'invite initially absent from roster');
+my $grant_fields = { character_id => $creator_id, target_character_id => $invitee, permission => 'invite' };
+is(request('POST', '/api/alliance/permission-grant', $grant_fields, %invite_http)->{status}, 200, 'real HTTP permission granted');
+$member_status = request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http);
+ok(scalar(grep($_ eq 'invite', @{ $member_status->{body}{result}{alliance}{permissions} })), 'member sees granted permission');
+is(request('POST', '/api/alliance/permission-revoke', $grant_fields, %invite_http)->{status}, 200, 'real HTTP permission revoked');
+$member_status = request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http);
+ok(!scalar(grep($_ eq 'invite', @{ $member_status->{body}{result}{alliance}{permissions} })), 'member sees revoked permission');
+is(request('POST', '/api/alliance/permission-grant', { %$grant_fields, character_id => $invitee,
+    target_character_id => $creator_id }, %invite_http)->{status}, 403, 'real HTTP member cannot grant permission');
 is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %invite_http)->{status},
     409, 'real HTTP administrator cannot leave');
 is(request('POST', '/api/alliance/remove', { character_id => $invitee, target_character_id => $creator_id }, %invite_http)->{status},

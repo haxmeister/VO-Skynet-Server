@@ -27,6 +27,7 @@ let websitePassword = valid.web_password;
 let characters = [];
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 let traderInvitations = [];
+const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
 
 (async () => {
   const browser = await chromium.launch({
@@ -78,10 +79,19 @@ let traderInvitations = [];
         const character = characters.find(entry => String(entry.id) === fields.character_id);
         return answer(200, { alliance: character.alliance_id == null ? null : {
           id: character.alliance_id, name: character.alliance_name, role: character.alliance_role,
-          permissions: character.alliance_role === 'administrator' ? ['invite'] : []
+          permissions: character.alliance_role === 'administrator' ? allPermissions : (character.permissions || [])
         }, members: character.alliance_id == null ? [] : characters
           .filter(entry => entry.alliance_id === character.alliance_id)
-          .map(entry => ({ id: entry.id, name: entry.name, role: entry.alliance_role })) });
+          .map(entry => ({ id: entry.id, name: entry.name, role: entry.alliance_role,
+            ...(character.alliance_role === 'administrator' ? { permissions: entry.alliance_role === 'administrator'
+              ? allPermissions : (entry.permissions || []) } : {}) })) });
+      }
+      if (path === '/api/alliance/permission-grant' || path === '/api/alliance/permission-revoke') {
+        assert.deepEqual(fields, { character_id: '11', target_character_id: 13, permission: 'invite' });
+        const member = characters.find(entry => entry.id === 13);
+        if (path.endsWith('grant')) member.permissions.push('invite');
+        else member.permissions = member.permissions.filter(permission => permission !== 'invite');
+        return answer(200);
       }
       if (path === '/api/alliance/invitations') {
         return answer(200, { invitations: fields.character_id === '13' ? invitations : fields.character_id === '12' ? traderInvitations : [] });
@@ -116,7 +126,7 @@ let traderInvitations = [];
         assert.deepEqual(fields, { character_id: '13', invitation_id: 22 });
         const character = characters.find(entry => entry.id === 13);
         assert.equal(character.alliance_id, null);
-        Object.assign(character, { alliance_id: 5, alliance_name: 'ITO', alliance_role: 'member' });
+        Object.assign(character, { alliance_id: 5, alliance_name: 'ITO', alliance_role: 'member', permissions: ['asteroid_read', 'standing_read'] });
         invitations = [];
         return answer(200, { alliance: { id: 5, name: 'ITO', role: 'member', admin_character_id: 11 } });
       }
@@ -266,6 +276,24 @@ let traderInvitations = [];
     await text('#alliance-member-list', 'Miner');
     await visible(page.locator('#alliance-leave'));
     assert.equal(await page.locator('#alliance-member-list button').count(), 0);
+    await text('#alliance-own-permission-list', 'View alliance asteroid data');
+    await page.locator('#character-select').selectOption('11');
+    const explorerRow = page.locator('#alliance-member-list .alliance-row').filter({ hasText: 'Explorer' });
+    await explorerRow.getByRole('button', { name: 'Permissions' }).click();
+    await visible(page.locator('#alliance-permission-editor'));
+    const invitePermission = page.locator('#alliance-permission-list input[data-permission=invite]');
+    assert.equal(await invitePermission.isChecked(), false);
+    await invitePermission.check();
+    await text('#notice', 'Invite other characters granted');
+    assert.equal(await invitePermission.isChecked(), true);
+    await invitePermission.uncheck();
+    await text('#notice', 'Invite other characters revoked');
+    assert.equal(await invitePermission.isChecked(), false);
+    await page.locator('#alliance-permission-close').click();
+    assert.equal(await page.locator('#alliance-permission-editor').isVisible(), false);
+    await page.locator('#character-select').selectOption('13');
+    await visible(page.locator('#alliance-own-permissions'));
+    assert.equal(await page.locator('#alliance-permission-editor').isVisible(), false);
     page.once('dialog', dialog => dialog.dismiss());
     await page.locator('#alliance-leave').click();
     assert.equal(await page.locator('#alliance-name').textContent(), 'ITO');

@@ -131,6 +131,20 @@ my $html = <<'HTML';
       <section id="alliance-roster" class="section-heading" hidden>
         <h2>Members</h2>
         <div id="alliance-member-list" class="alliance-list"></div>
+        <section id="alliance-permission-editor" class="section-heading" hidden>
+          <div class="permission-heading">
+            <h2 id="alliance-permission-title">Member permissions</h2>
+            <button type="button" id="alliance-permission-close" class="secondary">Done</button>
+          </div>
+          <p>Changes take effect immediately.</p>
+          <fieldset id="alliance-permission-list">
+            <legend>Permissions</legend>
+          </fieldset>
+        </section>
+        <section id="alliance-own-permissions" class="section-heading" hidden>
+          <h2>Your permissions</h2>
+          <ul id="alliance-own-permission-list"></ul>
+        </section>
         <div id="alliance-leave-controls" hidden>
           <button type="button" id="alliance-leave" class="danger">Leave alliance</button>
         </div>
@@ -246,6 +260,12 @@ dd { margin: 0; font-weight: 650; }
 #alliance-leave-controls, #alliance-admin-notice { margin-top: 1rem; }
 button.danger { background: transparent; border-color: #e58482; color: #ffaaa7; }
 button.danger:hover:not(:disabled) { background: #472c30; }
+#alliance-permission-editor, #alliance-own-permissions { margin-top: 1.5rem; }
+.permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#alliance-permission-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+.permission-option { display: flex; align-items: center; gap: .65rem; padding: .5rem; color: #e5edf2; }
+.permission-option input { width: 1.25rem; height: 1.25rem; flex: 0 0 auto; accent-color: var(--accent); }
+#alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
 .alliance-row span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
@@ -273,6 +293,21 @@ let resetToken;
 let currentPlayer;
 let characterContexts = [];
 let selectedCharacter;
+let permissionEditor;
+const permissionLabels = {
+  invite: 'Invite other characters',
+  asteroid_read: 'View alliance asteroid data',
+  asteroid_write: 'Submit alliance asteroid scans',
+  presence_read: 'View alliance presence and locations',
+  sighting_report: 'Report player sightings',
+  sighting_receive: 'Receive player sightings',
+  standing_read: 'View player standings and warranties',
+  standing_write: 'Edit player standings',
+  warranty_write: 'Manage warranties'
+};
+function permissionLabel(permission) {
+  return Object.hasOwn(permissionLabels, permission) ? permissionLabels[permission] : permission;
+}
 let characterListUnavailable = false;
 
 function message(text = '', kind = 'info') {
@@ -297,6 +332,7 @@ function show(panel) {
   if (!inConsole) {
     currentPlayer = undefined;
     selectedCharacter = undefined;
+    permissionEditor = undefined;
     setCharacters([]);
     for (const id of ['web-name', 'game-name', 'player-id', 'email-status', 'pending-email']) byId(id).textContent = '';
     byId('change-form').reset();
@@ -394,6 +430,11 @@ function fillAccount(result) {
 function clearAllianceControls() {
   byId('alliance-roster').hidden = true;
   byId('alliance-member-list').replaceChildren();
+  byId('alliance-permission-editor').hidden = true;
+  byId('alliance-permission-title').textContent = 'Member permissions';
+  byId('alliance-permission-list').replaceChildren();
+  byId('alliance-own-permissions').hidden = true;
+  byId('alliance-own-permission-list').replaceChildren();
   byId('alliance-leave-controls').hidden = true;
   byId('alliance-admin-notice').hidden = true;
   byId('alliance-invitations').hidden = true;
@@ -492,7 +533,8 @@ function allianceError(error) {
     'Character name required', 'Invalid target_character_id', 'Invalid invitation_id',
     'Alliance administrator required', 'Target is not a member of this alliance',
     'Character is not in an alliance', 'Cannot remove the administrator',
-    'Administrator cannot leave until administration is transferred'
+    'Administrator cannot leave until administration is transferred',
+    'Invalid permission', 'Unknown alliance permission', 'Administrator permissions are implicit'
   ];
   if (allowed.includes(error.detail)) return error.detail + '.';
   return 'Alliance request could not be confirmed. Refresh before trying again.';
@@ -540,6 +582,49 @@ async function changeMembership(action, member = undefined) {
   }
 }
 
+function showPermissionEditor(result, member) {
+  permissionEditor = { characterId: selectedCharacter, allianceId: String(result.alliance.id), memberId: String(member.id) };
+  byId('alliance-permission-title').textContent = 'Permissions: ' + member.name + ' (ID ' + member.id + ')';
+  const list = byId('alliance-permission-list');
+  list.replaceChildren();
+  const legend = document.createElement('legend');
+  legend.textContent = 'Permissions';
+  list.append(legend);
+  for (const permission of result.alliance.permissions) {
+    const label = document.createElement('label');
+    label.className = 'permission-option';
+    const control = document.createElement('input');
+    control.type = 'checkbox';
+    control.dataset.permission = permission;
+    control.checked = member.permissions.includes(permission);
+    control.disabled = busy;
+    control.addEventListener('change', () => run(() => changePermission(member, permission, control.checked)));
+    label.append(control, document.createTextNode(permissionLabel(permission)));
+    list.append(label);
+  }
+  byId('alliance-permission-editor').hidden = false;
+}
+
+async function changePermission(member, permission, grant) {
+  message();
+  try {
+    await api('/api/alliance/permission-' + (grant ? 'grant' : 'revoke'), {
+      character_id: selectedCharacter, target_character_id: member.id, permission
+    });
+    if (await readAccount({ expired: true, panel: 'alliance' })) {
+      message(permissionLabel(permission) + (grant ? ' granted.' : ' revoked.'));
+    }
+  } catch (error) {
+    // Reload the authoritative grants even after an uncertain result.
+    if (error.status === 401) {
+      await allianceFailure(error);
+    } else {
+      await readAccount({ expired: true, panel: 'alliance' });
+      if (!byId('alliance').hidden) message(allianceError(error), 'error');
+    }
+  }
+}
+
 function renderRoster(result) {
   const admin = result.alliance.role === 'administrator';
   const list = byId('alliance-member-list');
@@ -549,6 +634,7 @@ function renderRoster(result) {
       + (String(member.id) === selectedCharacter ? ' (you)' : '');
     const buttons = [];
     if (admin && member.role === 'member' && String(member.id) !== selectedCharacter) {
+      buttons.push(allianceButton('Permissions', () => showPermissionEditor(result, member), true));
       const remove = allianceButton('Remove', () => changeMembership('remove', member));
       remove.className = 'danger';
       buttons.push(remove);
@@ -558,6 +644,30 @@ function renderRoster(result) {
   byId('alliance-leave-controls').hidden = admin;
   byId('alliance-admin-notice').hidden = !admin;
   byId('alliance-roster').hidden = false;
+  if (admin) {
+    if (permissionEditor && permissionEditor.characterId === selectedCharacter
+        && permissionEditor.allianceId === String(result.alliance.id)) {
+      const member = result.members.find(entry => String(entry.id) === permissionEditor.memberId && entry.role === 'member');
+      if (member) showPermissionEditor(result, member);
+      else permissionEditor = undefined;
+    } else {
+      permissionEditor = undefined;
+    }
+  } else {
+    permissionEditor = undefined;
+    const ownList = byId('alliance-own-permission-list');
+    for (const permission of result.alliance.permissions) {
+      const li = document.createElement('li');
+      li.textContent = permissionLabel(permission);
+      ownList.append(li);
+    }
+    if (!result.alliance.permissions.length) {
+      const li = document.createElement('li');
+      li.textContent = 'No additional permissions.';
+      ownList.append(li);
+    }
+    byId('alliance-own-permissions').hidden = false;
+  }
 }
 
 async function loadAlliance() {
@@ -809,6 +919,7 @@ byId('logout').addEventListener('click', () => run(async () => {
 }));
 byId('character-select').addEventListener('change', () => {
   if (busy) return;
+  permissionEditor = undefined;
   selectedCharacter = byId('character-select').value;
   byId('alliance-create-form').reset();
   message();
@@ -828,6 +939,11 @@ byId('refresh-characters').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'characters' });
 }));
+byId('alliance-permission-close').addEventListener('click', () => {
+  permissionEditor = undefined;
+  byId('alliance-permission-editor').hidden = true;
+  byId('alliance-permission-list').replaceChildren();
+});
 byId('alliance-leave').addEventListener('click', () => run(() => changeMembership('leave')));
 byId('refresh-alliance').addEventListener('click', () => run(async () => {
   message();

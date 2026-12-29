@@ -208,7 +208,7 @@ sub characters ($self, $token, $callback) {
 
 # Run only named alliance operations for a character owned by the website
 # session. The worker checks ownership and alliance permissions.
-sub _alliance_operation ($self, $token, $params, $callback, $operation, $field = undef) {
+sub _alliance_operation ($self, $token, $params, $callback, $operation, @required_fields) {
     croak 'params must be a hash reference' unless ref($params) eq 'HASH';
     croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
     my $session = $self->_session($token)
@@ -219,13 +219,17 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
     $id = 0 + $id;
     my %identity = (player_id => $session->{player_id}, character_id => $id);
     my %fields;
-    if (defined $field) {
+    for my $field (@required_fields) {
         my $value = $params->{$field};
         if ($field eq 'name') {
             return $callback->(_error($operation eq 'alliance.create'
                 ? 'Alliance name must be nonblank and at most 64 characters' : 'Character name required'))
                 unless defined($value) && !ref($value) && $value =~ /\S/
                     && ($operation ne 'alliance.create' || length($value) <= 64);
+        }
+        elsif ($field eq 'permission') {
+            return $callback->(_error('Invalid permission'))
+                unless defined($value) && !ref($value) && $value =~ /\A[a-z][a-z0-9_]{0,31}\z/;
         }
         else {
             return $callback->(_error("Invalid $field"))
@@ -243,7 +247,8 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
 
     # Status, lookup, invitations, invite and decline do not alter live
     # membership. The existing worker methods enforce the selected identity.
-    if ($operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
+    my $permission_change = $operation =~ /\Aalliance\.permission_(?:grant|revoke)\z/;
+    if (!$permission_change && $operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
         return $self->_request($operation, { %identity, %fields }, $respond);
     }
 
@@ -251,7 +256,7 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
     # must not interfere with another player's alliance delivery.
     # Removal must first prove the caller administers the target's alliance,
     # not merely owns the selected character. Never pause an unrelated target.
-    my $preflight = $operation eq 'alliance.remove' ? 'alliance.status' : 'account.character_select';
+    my $preflight = ($operation eq 'alliance.remove' || $permission_change) ? 'alliance.status' : 'account.character_select';
     return $self->_request($preflight, \%identity, sub ($owned) {
         my $current = $self->_session($token, 0);
         return $callback->(_error('Website login required'))
@@ -259,12 +264,15 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
         return $callback->($owned) unless $owned->{ok};
         my $affected_id = $id;
         my $current_alliance;
-        if ($operation eq 'alliance.remove') {
+        if ($operation eq 'alliance.remove' || $permission_change) {
             my $alliance = $owned->{result}{alliance};
             return $callback->(_error('Alliance administrator required'))
                 unless $alliance && $alliance->{role} eq 'administrator';
             $affected_id = $fields{target_character_id};
-            return $callback->(_error('Cannot remove the administrator')) if $affected_id == $id;
+            return $callback->(_error($permission_change ? 'Administrator permissions are implicit' : 'Cannot remove the administrator'))
+                if $affected_id == $id;
+            return $callback->(_error('Unknown alliance permission'))
+                if $permission_change && !grep { $_ eq $fields{permission} } @{ $alliance->{permissions} };
             return $callback->(_error('Target is not a member of this alliance'))
                 unless grep { $_->{id} == $affected_id && $_->{role} eq 'member' } @{ $owned->{result}{members} };
             $current_alliance = $alliance->{id};
@@ -283,6 +291,19 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, $field =
             or return $callback->(_error('Server unavailable'));
         my $database = $server->database
             or return $callback->(_error('Database unavailable'));
+        if ($permission_change) {
+            # The database rechecks administrator authority and target membership.
+            # Standing/warranty access is cached by clients: invalidate on success
+            # or uncertain completion, even when the website session has ended.
+            weaken($server);
+            my $settled;
+            if ($fields{permission} =~ /\A(?:standing_(?:read|write)|warranty_write)\z/) {
+                $settled = sub ($reply, $confirmed) {
+                    $server->invalidate_standing_access($affected_id) if $server && ($reply->{ok} || !$confirmed);
+                };
+            }
+            return $database->request($operation, { %identity, %fields }, $respond, $settled);
+        }
         if ($operation eq 'alliance.remove') {
             my $target = $server->active_character($affected_id);
             return $callback->(_error('Target is not a member of this alliance'))
@@ -332,6 +353,13 @@ sub alliance_leave ($self, $token, $params, $callback) {
 }
 sub alliance_remove ($self, $token, $params, $callback) {
     return $self->_alliance_operation($token, $params, $callback, 'alliance.remove', 'target_character_id');
+}
+
+sub alliance_permission_grant ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.permission_grant', 'target_character_id', 'permission');
+}
+sub alliance_permission_revoke ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.permission_revoke', 'target_character_id', 'permission');
 }
 
 # Stage a new email or resend the link. The worker rechecks the website password.
