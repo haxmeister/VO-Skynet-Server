@@ -161,6 +161,18 @@ sub _failure ($tx, $action, $reply) {
     if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending|Mail service unavailable)/) {
         return _error($tx, 503, 'Service unavailable; check account details before retrying a change');
     }
+    if ($action eq 'create_alliance') {
+        return _error($tx, 404, 'Character not found on this account')
+            if $error eq 'Character not found' || $error eq 'Character not found on this account';
+        return _error($tx, 409, $error)
+            if $error eq 'Alliance name already in use'
+            || $error eq 'Character already belongs to an alliance'
+            || $error eq 'Membership change pending';
+        return _error($tx, 400, $error)
+            if $error eq 'Invalid character ID'
+            || $error eq 'Alliance name must be nonblank and at most 64 characters';
+        return _error($tx, 503, 'Alliance creation could not be confirmed; refresh characters before retrying');
+    }
     return _error($tx, 401, 'Invalid username or password') if $action eq 'login';
     return _error($tx, 403, 'Website authentication failed') if $error eq 'Website authentication failed';
     return _error($tx, 400, 'Invalid or expired verification link') if $action eq 'verify_email';
@@ -217,6 +229,10 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
             +{ map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role) }
         } @{ $result->{characters} }];
     }
+    elsif ($action eq 'create_alliance') {
+        my $alliance = $result->{alliance};
+        $safe{alliance} = { map { $_ => $alliance->{$_} } qw(id name admin_character_id role) };
+    }
     elsif ($action eq 'change') {
         @safe{qw(player_id game_username)} = @$result{qw(player_id username)};
     }
@@ -231,7 +247,7 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         $safe{verification_queued} = $result->{verification_queued} ? 1 : 0
             if $action eq 'register' && exists $result->{verification_queued};
     }
-    my $sent = _respond($tx, $action eq 'register' ? 201 : 200, { ok => 1, result => \%safe }, @headers);
+    my $sent = _respond($tx, ($action eq 'register' || $action eq 'create_alliance') ? 201 : 200, { ok => 1, result => \%safe }, @headers);
     $accounts->logout($new_token) if !$sent && defined $new_token;
     return;
 }
@@ -253,6 +269,7 @@ sub handle ($self, $tx, $req) {
     my %routes = (
         '/api/account' => ['GET', 'details'],
         '/api/account/characters' => ['GET', 'characters'],
+        '/api/alliance/create' => ['POST', 'create_alliance'],
         '/api/account/register' => ['POST', 'register'],
         '/api/account/login' => ['POST', 'login'],
         '/api/account/game-credentials' => ['POST', 'change'],
@@ -296,6 +313,7 @@ sub handle ($self, $tx, $req) {
         my %allowed = map { $_ => 1 } $action eq 'register'
             ? qw(web_username web_password game_username game_password email)
             : $action eq 'login' ? qw(username password)
+            : $action eq 'create_alliance' ? qw(character_id name)
             : $action eq 'change' ? qw(web_password game_username game_password)
             : $action eq 'request_email' ? qw(email web_password)
             : $action eq 'verify_email' ? qw(token)
@@ -312,7 +330,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'characters' || $action eq 'change' || $action eq 'request_email') {
+    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -351,6 +369,9 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'characters') {
         $accounts->characters($token, $cb);
+    }
+    elsif ($action eq 'create_alliance') {
+        $accounts->create_alliance($token, $fields, $cb);
     }
     elsif ($action eq 'change') {
         $accounts->change_game_credentials($token, $fields, $cb);

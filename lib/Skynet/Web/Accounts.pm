@@ -206,6 +206,54 @@ sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
 }
 
+# Create an alliance for an owned character, even when it is not online.
+sub create_alliance ($self, $token, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    my ($id, $name) = @$params{qw(character_id name)};
+    return $callback->(_error('Invalid character ID'))
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+    return $callback->(_error('Alliance name must be nonblank and at most 64 characters'))
+        unless defined($name) && !ref($name) && $name =~ /\S/ && length($name) <= 64;
+    $id = 0 + $id;
+    my %identity = (player_id => $session->{player_id}, character_id => $id);
+
+    # Verify ownership before pausing live sessions. Otherwise a forged
+    # character ID could interfere with another player's alliance delivery.
+    return $self->_request('account.character_select', \%identity, sub ($owned) {
+        my $current = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $current && $current == $session;
+        return $callback->($owned) unless $owned->{ok};
+        return $callback->(_error('Character already belongs to an alliance'))
+            if defined $owned->{result}{alliance_id};
+        my $server = $self->{server}
+            or return $callback->(_error('Server unavailable'));
+        my $database = $server->database
+            or return $callback->(_error('Database unavailable'));
+        return $callback->(_error('Membership change pending'))
+            unless $server->begin_membership_change($id);
+        weaken($server);
+
+        # The same worker transaction used by the game checks ownership
+        # and membership again. Settle even after timeout or sign-out.
+        return $database->request('alliance.create', { %identity, name => $name },
+            sub ($reply) {
+                my $active = $self->_session($token, 0);
+                return $callback->(_error('Website login required'))
+                    unless $active && $active == $session;
+                return $callback->($reply);
+            },
+            sub ($reply, $confirmed) {
+                return unless $server;
+                my $alliance = $reply->{ok} ? $reply->{result}{alliance} : undef;
+                $server->finish_membership_change($id, $reply, $confirmed, $alliance);
+            });
+    });
+}
+
 # Stage a new email or resend the link. The worker rechecks the website password.
 sub request_email ($self, $session_token, $params, $callback) {
     croak 'params must be a hash reference' unless ref($params) eq 'HASH';

@@ -33,11 +33,18 @@ separate game login. Sign in with the website password, review the player
 ID and both usernames, then use **Change game credentials** to replace
 the game login. The website password and player ID do not change.
 Sign out when finished. Never enter the website password in the game.
-The signed-in console has **Account** and **Characters** views. Select
+The signed-in console has **Account**, **Characters**, and **Alliance** views. Select
 a character to see its current alliance and role. If the list is empty,
 log in through the game plugin using that account and refresh the list.
 Selection lasts while the page is open. The console does not sign in to
 the game or change the selected character in the game plugin.
+
+To create an alliance, select a linked character without an alliance,
+open **Alliance**, enter a unique name and choose **Create alliance**.
+That character becomes the administrator. A character already in an
+alliance cannot create another one. Characters do not need to be online.
+If the game is connected, its server-side membership is updated too.
+Invitations and other alliance changes are not available on the website yet.
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -94,6 +101,7 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/account/login | username, password (website credentials) |
 | GET | /api/account | None |
 | GET | /api/account/characters | None |
+| POST | /api/alliance/create | character_id, name |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
@@ -117,7 +125,23 @@ browser. Its result contains a `characters` array, for example:
 The role is `administrator` or `member`. All three alliance fields are
 null for a character without an alliance. A new account has an empty
 array. The browser's selected character is not proof of ownership or
-permission for future changes; those checks must be made by the server.
+permission for changes; those checks are made by the server.
+
+Alliance creation requires the website session and the same POST policy
+as account changes. Supply the selected character ID and a nonblank
+alliance name of at most 64 characters. The server checks character
+ownership and uses the same transaction as the game RPC. Success is
+HTTP 201, for example:
+
+```json
+{"ok":1,"result":{"alliance":{"id":5,"name":"ITO","admin_character_id":11,"role":"administrator"}}}
+```
+
+Invalid fields return 400, an unavailable or foreign character returns
+404, and an existing alliance membership, duplicate name or pending
+membership change returns 409. A 503 may mean the result is not known.
+Refresh the character list before retrying. Creation keeps the current
+website session and does not require the game to be connected.
 
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns

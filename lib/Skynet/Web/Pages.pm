@@ -68,6 +68,7 @@ my $html = <<'HTML';
       <div class="console-links">
         <button type="button" class="secondary" id="nav-account" aria-controls="account">Account</button>
         <button type="button" class="secondary" id="nav-characters" aria-controls="characters">Characters</button>
+        <button type="button" class="secondary" id="nav-alliance" aria-controls="alliance">Alliance</button>
       </div>
       <label class="context-select">Character
         <select id="character-select" disabled></select>
@@ -113,6 +114,21 @@ my $html = <<'HTML';
         <div><dt>Alliance role</dt><dd id="character-role"></dd></div>
       </dl>
       <button type="button" class="link refresh" id="refresh-characters">Refresh characters</button>
+    </section>
+    <section id="alliance" class="panel wide" aria-labelledby="alliance-title" hidden>
+      <h1 id="alliance-title" tabindex="-1">Alliance</h1>
+      <p id="alliance-status" role="status"></p>
+      <dl class="details" id="alliance-info" hidden>
+        <div><dt>Character</dt><dd id="alliance-character"></dd></div>
+        <div><dt>Alliance</dt><dd id="alliance-name"></dd></div>
+        <div><dt>Role</dt><dd id="alliance-role"></dd></div>
+      </dl>
+      <form id="alliance-create-form" method="post" action="/api/alliance/create" hidden>
+        <label>Alliance name<input name="name" required maxlength="64" autocomplete="off"></label>
+        <p>Creating an alliance makes the selected character its administrator.</p>
+        <button type="submit">Create alliance</button>
+      </form>
+      <button type="button" class="link refresh" id="refresh-alliance">Refresh alliance</button>
     </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
       <h1 id="verify-title" tabindex="-1">Verify your email</h1>
@@ -202,7 +218,7 @@ fieldset p { margin: 0; font-size: .87rem; }
 dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
 dd { margin: 0; font-weight: 650; }
 .section-heading { padding-top: 1rem; border-top: 1px solid var(--line); }
-#change-form, #email-form { max-width: 32rem; }
+#change-form, #email-form, #alliance-create-form { max-width: 32rem; }
 #email-form { margin-bottom: 2rem; }
 #email-status, #pending-email { overflow-wrap: anywhere; }
 .refresh { margin-top: 1.25rem; }
@@ -216,8 +232,8 @@ my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const panels = ['loading', 'login', 'register', 'account', 'characters', 'verify', 'forgot', 'reset'];
-const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form'].map(byId);
+const panels = ['loading', 'login', 'register', 'account', 'characters', 'alliance', 'verify', 'forgot', 'reset'];
+const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form', 'alliance-create-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
 let verificationToken;
@@ -240,9 +256,9 @@ function clearPasswords() {
 function show(panel) {
   clearPasswords();
   for (const id of panels) byId(id).hidden = id !== panel;
-  const inConsole = panel === 'account' || panel === 'characters';
+  const inConsole = ['account', 'characters', 'alliance'].includes(panel);
   byId('console-nav').hidden = !inConsole;
-  for (const view of ['account', 'characters']) {
+  for (const view of ['account', 'characters', 'alliance']) {
     if (view === panel) byId('nav-' + view).setAttribute('aria-current', 'page');
     else byId('nav-' + view).removeAttribute('aria-current');
   }
@@ -253,6 +269,7 @@ function show(panel) {
     for (const id of ['web-name', 'game-name', 'player-id', 'email-status', 'pending-email']) byId(id).textContent = '';
     byId('change-form').reset();
     byId('email-form').reset();
+    byId('alliance-create-form').reset();
     byId('pending-email').hidden = true;
   }
   byId(panel + '-title').focus();
@@ -286,6 +303,7 @@ async function api(path, fields) {
     if (!response.ok || !data.ok) {
       const error = new Error('Account request failed');
       error.status = response.status;
+      error.detail = data.error;
       throw error;
     }
     return data.result;
@@ -305,6 +323,14 @@ function errorText(error, action) {
     if (error.status === 409) return 'Choose a password different from your old website and game passwords.';
     if (error.status === 400) return 'Use a password of 10–256 characters.';
     return 'The reset could not be confirmed. Try signing in with your new password before requesting another link.';
+  }
+  if (action === 'create-alliance') {
+    if (error.status === 409 && error.detail === 'Alliance name already in use') return 'That alliance name is already in use.';
+    if (error.status === 409 && error.detail === 'Character already belongs to an alliance') return 'This character already belongs to an alliance.';
+    if (error.status === 409) return 'A membership change is pending. Refresh before trying again.';
+    if (error.status === 404) return 'This character is no longer available on your account.';
+    if (error.status === 400) return 'Choose a nonblank alliance name of at most 64 characters.';
+    return 'Alliance creation could not be confirmed. Refresh the alliance before trying again.';
   }
   if (error.status === 409) return 'Those credentials could not be used. Try another username or password.';
   if (error.status === 400) {
@@ -333,6 +359,22 @@ function fillAccount(result) {
 
 // The selector is a browser-only context, not a new login or a claim of
 // authority. A later character operation must verify ownership on the server.
+function renderAlliance(character) {
+  const status = byId('alliance-status');
+  const form = byId('alliance-create-form');
+  byId('alliance-info').hidden = !character;
+  form.hidden = !character || character.alliance_id != null;
+  byId('alliance-character').textContent = character ? character.name : '';
+  byId('alliance-name').textContent = character ? (character.alliance_name || 'No alliance') : '';
+  byId('alliance-role').textContent = character
+    ? (character.alliance_role === 'administrator' ? 'Administrator'
+      : character.alliance_role === 'member' ? 'Member' : 'None') : '';
+  status.hidden = !!character;
+  status.textContent = characterListUnavailable
+    ? 'Characters could not be loaded. Refresh to try again.'
+    : 'Sign in through the Skynet game plugin to link a character first.';
+}
+
 function renderCharacter() {
   const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
   byId('character-info').hidden = !character;
@@ -345,6 +387,7 @@ function renderCharacter() {
   byId('character-role').textContent = character
     ? (character.alliance_role === 'administrator' ? 'Administrator'
       : character.alliance_role === 'member' ? 'Member' : 'None') : '';
+  renderAlliance(character);
 }
 
 function setCharacters(list, unavailable = false) {
@@ -566,9 +609,11 @@ byId('logout').addEventListener('click', () => run(async () => {
 byId('character-select').addEventListener('change', () => {
   if (busy) return;
   selectedCharacter = byId('character-select').value;
+  byId('alliance-create-form').reset();
+  message();
   renderCharacter();
 });
-for (const view of ['account', 'characters']) {
+for (const view of ['account', 'characters', 'alliance']) {
   byId('nav-' + view).addEventListener('click', () => run(async () => {
     message();
     await readAccount({ expired: true, panel: view });
@@ -577,6 +622,31 @@ for (const view of ['account', 'characters']) {
 byId('refresh-characters').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'characters' });
+}));
+byId('refresh-alliance').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount({ expired: true, panel: 'alliance' });
+}));
+submit(byId('alliance-create-form'), fields => run(async () => {
+  message();
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  if (!character || character.alliance_id != null) return;
+  try {
+    await api('/api/alliance/create', { character_id: selectedCharacter, name: fields.name });
+    byId('alliance-create-form').reset();
+    if (await readAccount({ expired: true, panel: 'alliance' })) message('Alliance created.');
+  } catch (error) {
+    if (error.status === 401) {
+      show('login');
+      message('Your website session has ended. Please sign in again.', 'error');
+      return;
+    }
+    // A stale context or an uncertain write must be refreshed before retry.
+    if (error.status !== 400 && error.status !== 403 && error.status !== 429) {
+      if (!await readAccount({ expired: true, panel: 'alliance' })) return;
+    }
+    message(errorText(error, 'create-alliance'), 'error');
+  }
 }));
 byId('show-forgot').addEventListener('click', () => {
   if (busy) return;

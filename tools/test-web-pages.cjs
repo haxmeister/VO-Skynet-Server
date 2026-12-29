@@ -44,9 +44,9 @@ let characters = [];
           'x-content-type-options': 'nosniff'
         } });
       }
-      const answer = (status, result = {}) => route.fulfill({
+      const answer = (status, result = {}, error = undefined) => route.fulfill({
         status, contentType: 'application/json',
-        body: JSON.stringify({ ok: status < 400 ? 1 : 0, result })
+        body: JSON.stringify({ ok: status < 400 ? 1 : 0, result, error })
       });
       if (path === '/api/account' && req.method() === 'GET') {
         if (!loggedIn) return answer(401);
@@ -71,6 +71,17 @@ let characters = [];
         if (!registered || fields.username !== valid.web_username || fields.password !== websitePassword) return answer(401);
         loggedIn = true;
         return answer(200);
+      }
+      if (path === '/api/alliance/create') {
+        assert.equal(loggedIn, true);
+        assert.deepEqual(Object.keys(fields).sort(), ['character_id', 'name']);
+        assert.equal(fields.character_id, '12');
+        const character = characters.find(entry => String(entry.id) === fields.character_id);
+        assert.equal(character.alliance_id, null);
+        if (fields.name === 'ITO') return answer(409, {}, 'Alliance name already in use');
+        assert.equal(fields.name, 'Traders');
+        Object.assign(character, { alliance_id: 6, alliance_name: fields.name, alliance_role: 'administrator' });
+        return answer(201, { alliance: { id: 6, name: fields.name, admin_character_id: 12, role: 'administrator' } });
       }
       if (path === '/api/account/email') {
         assert.equal(fields.web_password, valid.web_password);
@@ -164,6 +175,26 @@ let characters = [];
     await visible(page.locator('#account'));
     await page.locator('#nav-characters').click();
     await text('#character-name', 'Trader');
+    await page.locator('#nav-alliance').click();
+    await visible(page.locator('#alliance'));
+    await text('#alliance-character', 'Trader');
+    await visible(page.locator('#alliance-create-form'));
+    // Already-allied characters never show the creation form.
+    await page.locator('#character-select').selectOption('11');
+    await text('#alliance-name', 'ITO');
+    assert.equal(await page.locator('#alliance-create-form').isVisible(), false);
+    await page.locator('#character-select').selectOption('12');
+    await fill('#alliance-create-form', { name: 'ITO' });
+    await page.locator('#alliance-create-form button[type=submit]').click();
+    await text('#notice', 'already in use');
+    await fill('#alliance-create-form', { name: 'Traders' });
+    await page.locator('#alliance-create-form button[type=submit]').click();
+    await text('#notice', 'Alliance created');
+    await text('#alliance-name', 'Traders');
+    await text('#alliance-role', 'Administrator');
+    assert.equal(await page.locator('#alliance-create-form').isVisible(), false);
+    await page.locator('#nav-characters').click();
+    await text('#character-alliance', 'Traders');
     await page.locator('#nav-account').click();
     await visible(page.locator('#account'));
     await text('#pending-email', valid.email);
@@ -211,6 +242,7 @@ let characters = [];
     assert.equal(await page.locator('#web-name').textContent(), '');
     assert.equal(await page.locator('#console-nav').isVisible(), false);
     assert.equal(await page.locator('#character-name').textContent(), '');
+    assert.equal(await page.locator('#alliance-name').textContent(), '');
     await page.locator('#show-forgot').click();
     await visible(page.locator('#forgot'));
     await fill('#forgot-form', { username: valid.web_username, email: valid.email });

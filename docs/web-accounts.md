@@ -115,10 +115,23 @@ account, including their alliance name and role. The private database
 operation `private.account.web_characters` uses the player ID from the
 website session. It does not accept a player ID from the browser.
 The website can select a character for display without a game session.
-This is a read-only foundation for later plugin settings and alliance
-management. Future changes must check character ownership and alliance
-permissions in the server, not trust the browser's selected character.
-No new database tables are needed for this view.
+This context will also be used for plugin settings.
+
+## Create an alliance
+
+The website uses `create_alliance($token, \%params, $callback)` with
+`character_id` and `name`. The player ID comes from the session. The
+worker first checks that the character belongs to the player. It checks
+ownership and membership again in the existing `alliance.create`
+transaction. The selected character must not already belong to an
+alliance.
+
+An owned character's live alliance delivery is paused during the write.
+The server applies the confirmed membership to all of that character's
+game connections, even if the website request times out or signs out.
+An uncertain database result invalidates cached membership. No new
+database tables are needed. Other management actions will use the same
+ownership and server-side permission checks.
 
 ## Before deployment
 

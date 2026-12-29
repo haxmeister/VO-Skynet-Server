@@ -57,6 +57,15 @@ use Skynet::Web::HTTP;
               alliance_role => undef },
         ] } });
     }
+    sub create_alliance ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['create_alliance', $token, $params];
+        return $cb->({ ok => 0, error => 'Character not found on this account' }) if $params->{character_id} == 99;
+        return $cb->({ ok => 0, error => 'Alliance name already in use' }) if $params->{name} eq 'Taken';
+        return $cb->({ ok => 0, error => 'Character already belongs to an alliance' }) if $params->{character_id} == 11;
+        return $cb->({ ok => 0, error => 'Database request timed out' }) if $params->{name} eq 'Timeout';
+        $cb->({ ok => 1, result => { alliance => { id => 6, name => $params->{name},
+            admin_character_id => 12, role => 'administrator', private => 'secret' }, members => ['private'] } });
+    }
     sub change_game_credentials ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['change', $token, $params];
         $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
@@ -187,6 +196,33 @@ is(status(request(path => $character_path, body => '{}',
     headers => { Cookie => $old })), 405, 'character list is read-only');
 is(status(request(method => 'GET', path => $character_path, body => '',
     headers => { Cookie => $old, Origin => 'https://evil.test' })), 403, 'character list rejects other origins');
+
+my $create_path = '/api/alliance/create';
+my $create_body = '{"character_id":12,"name":"Traders"}';
+my %create_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.30');
+is(status(request(path => $create_path, body => $create_body, headers => { 'X-Real-IP' => '192.0.2.30' })),
+    401, 'alliance creation requires website cookie');
+is(status(request(path => $create_path, body => $create_body, headers => { %create_headers, Origin => 'https://evil.test' })),
+    403, 'cross-origin creation denied');
+is(status(request(path => $create_path, body => $create_body, headers => { %create_headers, 'X-Skynet-CSRF' => undef })),
+    403, 'creation requires CSRF header');
+is(status(request(method => 'GET', path => $create_path, body => '', headers => \%create_headers)),
+    405, 'GET cannot create alliance');
+is(status(request(path => $create_path, body => '{"character_id":12,"name":"Traders","player_id":99}', headers => \%create_headers)),
+    400, 'forged player ID rejected');
+my $alliance_created = request(path => $create_path, body => $create_body, headers => \%create_headers);
+is(status($alliance_created), 201, 'alliance created');
+is_deeply(Skynet::Protocol::decode($alliance_created->{reply}{body})->{result}, {
+    alliance => { id => 6, name => 'Traders', admin_character_id => 12, role => 'administrator' },
+}, 'only public alliance context returned');
+is_deeply(headers($alliance_created, 'set-cookie'), [], 'creation retains website session');
+is_deeply($accounts->{calls}[-1], ['create_alliance', 'a' x 64, { character_id => 12, name => 'Traders' }],
+    'adapter forwards only intended fields');
+for my $case ([99, 'Traders', 404], [12, 'Taken', 409], [11, 'Other', 409], [12, 'Timeout', 503]) {
+    my ($id, $name, $status) = @$case;
+    is(status(request(path => $create_path, body => Skynet::Protocol::encode({ character_id => $id, name => $name }),
+        headers => \%create_headers)), $status, "creation status $status");
+}
 
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');

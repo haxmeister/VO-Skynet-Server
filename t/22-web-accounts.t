@@ -119,9 +119,20 @@ $fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $i
 my $explorer = $fixture->sqlite_last_insert_rowid;
 $fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $other->{result}{player_id}, 'Miner');
 my $other_miner = $fixture->sqlite_last_insert_rowid;
-$fixture->do('INSERT INTO alliances (name, admin_character_id) VALUES (?, ?)', undef, 'ITO', $miner);
-my $alliance = $fixture->sqlite_last_insert_rowid;
-$fixture->do('UPDATE characters SET alliance_id = ? WHERE id IN (?, ?)', undef, $alliance, $miner, $trader);
+# Use the website to create the actual alliance with the Miner online.
+my $created = web_call('create_alliance', $token, { character_id => $miner, name => 'ITO' });
+ok($created->{ok}, 'website creates alliance for owned character');
+my $alliance = $created->{result}{alliance}{id};
+is($created->{result}{alliance}{admin_character_id}, $miner, 'creator becomes administrator');
+is($server->active_character($miner)->alliance_id, $alliance, 'live character membership updated');
+ok($server->active_character($miner)->alliance_admin, 'live administrator role updated');
+is(web_call('create_alliance', $token, { character_id => $miner, name => 'Another' })->{error},
+    'Character already belongs to an alliance', 'cannot create another alliance while a member');
+is(web_call('create_alliance', $token, { character_id => $trader, name => 'ito' })->{error},
+    'Alliance name already in use', 'duplicate case-insensitive name rejected');
+is(web_call('create_alliance', $token, { character_id => $other_miner, name => 'Stolen' })->{error},
+    'Character not found on this account', 'cannot create alliance using another account character');
+$fixture->do('UPDATE characters SET alliance_id = ? WHERE id = ?', undef, $alliance, $trader);
 is_deeply(web_call('characters', $token)->{result}, { characters => [
     { id => $explorer, name => 'Explorer', alliance_id => undef, alliance_name => undef, alliance_role => undef },
     { id => $miner, name => 'Miner', alliance_id => $alliance, alliance_name => 'ITO', alliance_role => 'administrator' },
@@ -157,6 +168,12 @@ is(web_call('details', $other_login->{session_token})->{result}{game_username}, 
 is_deeply(web_call('characters', $other_login->{session_token})->{result}, { characters => [
     { id => $other_miner, name => 'Miner', alliance_id => undef, alliance_name => undef, alliance_role => undef },
 ] }, 'other account sees only its own same-named character');
+my $offline_created = web_call('create_alliance', $other_login->{session_token}, {
+    character_id => $other_miner, name => 'Offline Alliance',
+});
+ok($offline_created->{ok}, 'website creates alliance for offline character');
+is(web_call('characters', $other_login->{session_token})->{result}{characters}[0]{alliance_role},
+    'administrator', 'offline character is administrator');
 ok($web->logout($fresh)->{ok}, 'website logout');
 ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');
 

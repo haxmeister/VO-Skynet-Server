@@ -18,6 +18,15 @@ use Skynet::Web::Accounts;
     package Local::Server;
     sub new ($class) { bless { db => Local::Database->new }, $class }
     sub database ($self) { $self->{db} }
+    sub begin_membership_change ($self, $id) {
+        return 0 if $self->{membership_pending}{$id};
+        $self->{membership_pending}{$id} = 1;
+        return 1;
+    }
+    sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance) {
+        delete $self->{membership_pending}{$id};
+        push @{ $self->{membership_results} }, [$id, $reply, $confirmed, $alliance];
+    }
     sub change_game_credentials ($self, $params, $cb) {
         $self->database->request('rotate', $params, $cb);
     }
@@ -271,5 +280,78 @@ $service->logout($other_player);
 $cb->({ ok => 1, result => $character_result });
 ok(!$characters->{ok}, 'logout before reply prevents character disclosure');
 ok(!exists($characters->{result}), 'expired session gets no character data');
+
+# Website creation validates input and checks ownership before pausing live sessions.
+my $created;
+my $create = { character_id => 11, name => 'ITO', player_id => 99 };
+my $on_create = sub ($reply) { $created = $reply };
+$service->create_alliance(undef, $create, $on_create);
+is($created->{error}, 'Website login required', 'creation requires session');
+for my $bad ({ %$create, character_id => 0 }, { %$create, character_id => [] },
+    { %$create, name => '  ' }, { %$create, name => 'x' x 65 }, { %$create, name => [] }) {
+    $service->create_alliance($token, $bad, $on_create);
+    ok(!$created->{ok}, 'invalid alliance fields rejected');
+    ok(!defined($server->database->take), 'invalid fields never reach worker');
+}
+$service->create_alliance($token, $create, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'account.character_select', 'ownership checked first');
+is_deeply($params, { player_id => 7, character_id => 11 }, 'player derived from session');
+ok(!$server->{membership_pending}{11}, 'no membership pause before ownership proof');
+$cb->({ ok => 0, error => 'Character not found on this account' });
+ok(!$created->{ok}, 'foreign character denied');
+ok(!defined($server->database->take), 'foreign character never reaches mutation');
+ok(!$server->{membership_pending}{11}, 'foreign character never paused');
+
+$service->create_alliance($token, $create, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { id => 11, alliance_id => 5 } });
+is($created->{error}, 'Character already belongs to an alliance', 'existing membership rejected');
+ok(!defined($server->database->take), 'no duplicate membership write');
+
+$service->create_alliance($token, $create, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$service->logout($token);
+$cb->({ ok => 1, result => { id => 11, alliance_id => undef } });
+is($created->{error}, 'Website login required', 'logout during ownership check prevents mutation');
+ok(!defined($server->database->take), 'no write after session revoked');
+
+$token = login(7)->{session_token};
+$service->create_alliance($token, $create, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { id => 11, alliance_id => undef } });
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.create', 'reuse existing alliance transaction');
+is_deeply($params, { player_id => 7, character_id => 11, name => 'ITO' }, 'only authorized fields sent');
+ok($server->{membership_pending}{11}, 'live membership paused during write');
+ok(ref($settled) eq 'CODE', 'settlement retained independently of caller');
+$service->create_alliance($token, $create, $on_create);
+my (undef, undef, $second_check) = @{ $server->database->take };
+$second_check->({ ok => 1, result => { id => 11, alliance_id => undef } });
+is($created->{error}, 'Membership change pending', 'concurrent mutation rejected');
+ok(!defined($server->database->take), 'no concurrent write');
+$cb->({ ok => 0, error => 'Database request timed out' });
+ok(!$created->{ok}, 'caller sees timeout');
+ok($server->{membership_pending}{11}, 'timeout does not release membership pause');
+$service->logout($token);
+my $alliance = { id => 5, name => 'ITO', admin_character_id => 11, role => 'administrator' };
+my $committed = { ok => 1, result => { alliance => $alliance } };
+$settled->($committed, 1);
+is_deeply($server->{membership_results}[-1], [11, $committed, 1, $alliance],
+    'late commit updates shared membership despite sign-out');
+ok(!$server->{membership_pending}{11}, 'settlement releases pause');
+
+$token = login(7)->{session_token};
+$service->create_alliance($token, $create, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { id => 11, alliance_id => undef } });
+($op, $params, $cb, $settled) = @{ $server->database->take };
+my $failed = { ok => 0, error => 'Database IPC failed' };
+$settled->($failed, 0);
+$cb->($failed);
+is_deeply($server->{membership_results}[-1], [11, $failed, 0, undef],
+    'uncertain commit invalidates live authority');
+ok(!$server->{membership_pending}{11}, 'uncertain settlement releases pause');
+ok(!$created->{ok}, 'uncertain reply is an error');
 
 done_testing;

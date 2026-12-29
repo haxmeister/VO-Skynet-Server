@@ -205,6 +205,20 @@ is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{
     { characters => [{ id => $logged_in->{character}{id}, name => 'Pilot',
         alliance_id => undef, alliance_name => undef, alliance_role => undef }] },
     'game login links a character visible on website');
+my $alliance_fields = { character_id => $logged_in->{character}{id}, name => 'HTTP Alliance' };
+is(request('POST', '/api/alliance/create', $alliance_fields, 'X-Real-IP' => '192.0.2.31')->{status},
+    401, 'alliance create requires cookie on real HTTP listener');
+my $alliance_response = request('POST', '/api/alliance/create', $alliance_fields, Cookie => $cookie, 'X-Real-IP' => '192.0.2.31');
+is($alliance_response->{status}, 201, 'real HTTP alliance creation succeeds');
+my $created_alliance = $alliance_response->{body}{result}{alliance};
+is_deeply($created_alliance, { id => $created_alliance->{id}, name => 'HTTP Alliance',
+    admin_character_id => $logged_in->{character}{id}, role => 'administrator' }, 'safe alliance response');
+is(request('GET', '/api/account/characters', undef, Cookie => $cookie, 'X-Real-IP' => '192.0.2.31')
+    ->{body}{result}{characters}[0]{alliance_id}, $created_alliance->{id}, 'website sees new alliance');
+is($server->active_character($logged_in->{character}{id})->alliance_id, $created_alliance->{id},
+    'game connection immediately has new alliance');
+is(request('POST', '/api/alliance/create', { %$alliance_fields, name => 'Another' }, Cookie => $cookie,
+    'X-Real-IP' => '192.0.2.31')->{status}, 409, 'same character cannot create another alliance');
 
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {
