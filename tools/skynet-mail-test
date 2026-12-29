@@ -7,7 +7,7 @@ use Skynet::Mail;
 use Skynet::Mail::Template;
 
 my ($recipient) = @ARGV;
-die "Usage: perl tools/skynet-mail-test recipient@example.org\n"
+die "Usage: perl tools/skynet-mail-test recipient\@example.org\n"
     unless @ARGV == 1 && Skynet::Mail::Template::valid_address($recipient);
 
 my $loop = Linux::Event::Loop->new;

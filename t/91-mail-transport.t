@@ -6,6 +6,8 @@ use Linux::Event::Loop;
 use Linux::Event::Kernel::Timer;
 use Skynet::Mail;
 
+is(system($^X, '-c', 'tools/skynet-mail-test'), 0, 'mail test tool compiles');
+
 my $loop = Linux::Event::Loop->new;
 my $dir = tempdir(CLEANUP => 1);
 my $params = { kind => 'test', to => 'test@example.org' };
