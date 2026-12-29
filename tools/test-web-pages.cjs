@@ -137,6 +137,18 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
         Object.assign(character, { alliance_id: null, alliance_name: null, alliance_role: null });
         return answer(200);
       }
+      if (path === '/api/alliance/transfer') {
+        const actor = characters.find(entry => String(entry.id) === fields.character_id);
+        const target = characters.find(entry => entry.id === fields.target_character_id);
+        assert.equal(actor.alliance_role, 'administrator');
+        assert.equal(target.alliance_role, 'member');
+        assert.equal(actor.alliance_id, target.alliance_id);
+        actor.alliance_role = 'member';
+        actor.permissions = ['asteroid_read', 'standing_read'];
+        target.alliance_role = 'administrator';
+        target.permissions = [];
+        return answer(200);
+      }
       if (path === '/api/alliance/remove') {
         assert.deepEqual(fields, { character_id: '11', target_character_id: 13 });
         const character = characters.find(entry => entry.id === 13);
@@ -314,6 +326,27 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     await page.locator('#character-select').selectOption('11');
     await text('#alliance-member-list', 'Explorer');
     assert.equal(await page.locator('#alliance-leave').isVisible(), false);
+    const transferButton = explorerRow.getByRole('button', { name: 'Transfer administration' });
+    const beforeTransfer = writes;
+    page.once('dialog', dialog => dialog.dismiss());
+    await transferButton.click();
+    assert.equal(writes, beforeTransfer, 'cancelled transfer sends no request');
+    page.once('dialog', dialog => dialog.accept());
+    await transferButton.click();
+    await text('#notice', 'Administration transferred');
+    await text('#alliance-role', 'Member');
+    await visible(page.locator('#alliance-leave'));
+    assert.equal(await page.locator('#alliance-member-list button').count(), 0);
+    assert.equal(await page.locator('#alliance-permission-editor').isVisible(), false);
+    await page.locator('#character-select').selectOption('13');
+    await text('#alliance-role', 'Administrator');
+    assert.equal(await page.locator('#alliance-leave').isVisible(), false);
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#alliance-member-list .alliance-row').filter({ hasText: 'Miner' }).getByRole('button', { name: 'Transfer administration' }).click();
+    await text('#notice', 'Administration transferred');
+    await text('#alliance-role', 'Member');
+    await page.locator('#character-select').selectOption('11');
+    await text('#alliance-role', 'Administrator');
     page.once('dialog', dialog => dialog.accept());
     await page.locator('#alliance-member-list .alliance-row').filter({ hasText: 'Explorer' }).getByRole('button', { name: 'Remove' }).click();
     await text('#notice', 'Member removed');

@@ -301,6 +301,31 @@ is(request('POST', '/api/alliance/remove', { character_id => $creator_id, target
 is_deeply(request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http)->{body}{result},
     { alliance => undef, members => [] }, 'removed character has no alliance or roster');
 
+# Transfer through the real HTTPS account API.
+my %transfer_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.35');
+my $transfer_fields = { character_id => $creator_id, target_character_id => $invitee };
+$sent_invite = request('POST', '/api/alliance/invite', $transfer_fields, %transfer_http);
+is($sent_invite->{status}, 201, 'invite member for transfer');
+is(request('POST', '/api/alliance/accept', { character_id => $invitee,
+    invitation_id => $sent_invite->{body}{result}{invitation}{id} }, %transfer_http)->{status},
+    200, 'member joins for transfer');
+is(request('POST', '/api/alliance/transfer', { character_id => $invitee, target_character_id => $creator_id }, %transfer_http)->{status},
+    403, 'regular member cannot transfer');
+is(request('POST', '/api/alliance/transfer', { %$transfer_fields, target_character_id => $other_leader }, %transfer_http)->{status},
+    404, 'other alliance cannot receive transfer');
+my $transfer = request('POST', '/api/alliance/transfer', $transfer_fields, %transfer_http);
+is($transfer->{status}, 200, 'real HTTP transfer succeeds');
+is_deeply($transfer->{body}{result}, {}, 'transfer returns acknowledgement only');
+is(request('POST', '/api/alliance/status', { character_id => $creator_id }, %transfer_http)->{body}{result}{alliance}{role},
+    'member', 'former administrator now member');
+is(request('POST', '/api/alliance/status', { character_id => $invitee }, %transfer_http)->{body}{result}{alliance}{role},
+    'administrator', 'target now administrator');
+ok(!$server->active_character($creator_id)->alliance_admin, 'live former administrator updated');
+is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %transfer_http)->{status},
+    200, 'former administrator can leave');
+is(request('POST', '/api/alliance/leave', { character_id => $invitee }, %transfer_http)->{status},
+    409, 'new administrator cannot leave');
+
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {
     username => 'WebPilot', password => $signup->{web_password},

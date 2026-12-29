@@ -20,9 +20,9 @@ use Skynet::Web::Accounts;
     sub database ($self) { $self->{db} }
     sub invalidate_standing_access ($self, $id) { push @{ $self->{standing_invalidated} }, $id }
     sub active_character ($self, $id) { return $self->{active_characters}{$id} }
-    sub begin_membership_change ($self, $id) {
-        return 0 if $self->{membership_pending}{$id};
-        $self->{membership_pending}{$id} = 1;
+    sub begin_membership_change ($self, $id, @others) {
+        return 0 if grep { $self->{membership_pending}{$_} } ($id, @others);
+        $self->{membership_pending}{$_} = 1 for ($id, @others);
         return 1;
     }
     sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance) {
@@ -529,4 +529,65 @@ $cb->($permission_roster);
 $settled->({ ok => 0, error => 'Database IPC failed' }, 0);
 $cb->({ ok => 0, error => 'Database IPC failed' });
 is_deeply($server->{standing_invalidated}, [12, 12], 'uncertain permission commit invalidates cached access');
+# Both sides of a transfer must remain paused until the worker settles.
+my $transfer_fields = { character_id => 11, target_character_id => 12, player_id => 99 };
+$service->alliance_transfer(undef, $transfer_fields, $on_create);
+is($created->{error}, 'Website login required', 'transfer requires website session');
+$service->alliance_transfer($token, { %$transfer_fields, target_character_id => [] }, $on_create);
+is($created->{error}, 'Invalid target_character_id', 'invalid transfer target rejected');
+ok(!defined $server->database->take, 'invalid target not dispatched');
+for my $case (
+    [$transfer_fields, { ok => 1, result => { alliance => { %$alliance, role => 'member' }, members => [] } },
+        'Alliance administrator required'],
+    [{ %$transfer_fields, target_character_id => 11 }, $roster, 'Cannot transfer administration to yourself'],
+    [{ %$transfer_fields, target_character_id => 99 }, $roster, 'Target is not a member of this alliance'],
+) {
+    my ($fields, $status, $error) = @$case;
+    $service->alliance_transfer($token, $fields, $on_create);
+    ($op, $params, $cb) = @{ $server->database->take };
+    is($op, 'alliance.status', 'transfer checks current status');
+    is_deeply($params, { player_id => 7, character_id => 11 }, 'transfer preflight uses trusted owner');
+    $cb->($status);
+    is($created->{error}, $error, 'invalid transfer denied');
+    ok(!defined $server->database->take, 'invalid transfer never dispatched');
+}
+$server->begin_membership_change(12);
+$service->alliance_transfer($token, $transfer_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+is($created->{error}, 'Membership change pending', 'busy target prevents transfer');
+ok(!$server->{membership_pending}{11} && $server->{membership_pending}{12}, 'failed transfer acquires neither pause');
+ok(!defined $server->database->take, 'busy transfer never dispatched');
+delete $server->{membership_pending}{12};
+$service->alliance_transfer($token, $transfer_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'private.alliance.transfer', 'transfer uses a website-only worker operation');
+is_deeply($params, { player_id => 7, character_id => 11, target_character_id => 12 }, 'transfer uses trusted identity');
+ok($server->{membership_pending}{11} && $server->{membership_pending}{12}, 'both characters paused');
+$cb->({ ok => 0, error => 'Database request timed out' });
+ok($server->{membership_pending}{11} && $server->{membership_pending}{12}, 'timeout retains both pauses');
+$service->logout($token);
+my $transferred = { ok => 1, result => { alliance => { %$alliance, role => 'member', admin_character_id => 12 } } };
+$settled->($transferred, 1);
+is_deeply([@{ $server->{membership_results} }[-2, -1]], [
+    [11, $transferred, 1, $transferred->{result}{alliance}],
+    [12, $transferred, 1, $transferred->{result}{alliance}],
+], 'late settlement updates both roles after logout');
+ok(!$server->{membership_pending}{11} && !$server->{membership_pending}{12}, 'both pauses released');
+
+$token = login(7)->{session_token};
+$service->alliance_transfer($token, $transfer_fields, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->($roster);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+my $uncertain_transfer = { ok => 0, error => 'Database IPC failed' };
+$settled->($uncertain_transfer, 0);
+$cb->($uncertain_transfer);
+is_deeply([@{ $server->{membership_results} }[-2, -1]], [
+    [11, $uncertain_transfer, 0, undef], [12, $uncertain_transfer, 0, undef],
+], 'uncertain transfer invalidates both memberships');
+ok(!$server->{membership_pending}{11} && !$server->{membership_pending}{12}, 'uncertain settlement releases both pauses');
+
 done_testing;

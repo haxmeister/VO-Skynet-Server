@@ -57,9 +57,13 @@ and clears the character's remaining invitations.
 The **Members** list is available to every member of an alliance. Regular
 members can leave using **Leave alliance**. Only the administrator can
 remove another member. Both actions ask for confirmation. The
-administrator must transfer administration before leaving; transfer is
-not yet implemented. Leaving or removal clears the affected character's
-alliance permissions and updates connected game sessions.
+administrator can choose **Transfer administration** beside another
+member and confirm the change. The former administrator becomes a regular
+member with the default permissions and may then leave. The new
+administrator gains full authority. The alliance, its data, and pending
+invitations stay intact. Leaving or removal clears the affected
+character's alliance permissions. All three actions update connected
+game sessions.
 
 Administrators can select **Permissions** beside a regular member.
 Check or uncheck a permission to grant or revoke it immediately. The
@@ -131,6 +135,7 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/alliance/decline | character_id, invitation_id |
 | POST | /api/alliance/leave | character_id |
 | POST | /api/alliance/remove | character_id, target_character_id |
+| POST | /api/alliance/transfer | character_id, target_character_id |
 | POST | /api/alliance/permission-grant | character_id, target_character_id, permission |
 | POST | /api/alliance/permission-revoke | character_id, target_character_id, permission |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
@@ -202,6 +207,13 @@ membership, then rechecks authority in the existing worker transaction.
 Missing administrator permission returns 403, a target outside the
 alliance returns 404, and an attempt to leave or remove the administrator
 returns 409. The administrator cannot remove themselves.
+
+Transfer requires the current administrator and another member of the
+same alliance. It returns HTTP 200 with an empty result, 403 for a
+non-administrator, 404 for an unrelated target, or 409 for self-transfer
+or a pending membership change. Both affected characters' live
+membership and standing access are refreshed when the worker settles.
+Transfer is available only through the authenticated website API.
 
 Permission grant and revoke use the same fields and rules as the
 [game alliance API](api.md#alliancepermission_grant). Only the

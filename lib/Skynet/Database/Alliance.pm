@@ -270,7 +270,7 @@ sub decline ($self, $p) {
     return $self->_ok();
 }
 
-# Let a regular member leave; keep the administrator in place until transfer is implemented.
+# Let a regular member leave; an administrator must transfer authority first.
 sub leave ($self, $p) {
     return $self->_transaction(sub {
         my $member = $self->_member($p) or return $self->_error('Character not found');
@@ -294,6 +294,33 @@ sub remove ($self, $p) {
         }, undef, $p->{target_character_id}, $member->{alliance_id});
         return $self->_error('Target is not a member of this alliance') unless $updated > 0;
         $self->_clear_permissions($member->{alliance_id}, $p->{target_character_id});
+        return $self->status($p);
+    });
+}
+
+# Transfer authority without changing the alliance or its membership.
+sub transfer ($self, $p) {
+    return $self->_transaction(sub {
+        my $member = $self->_member($p);
+        return $self->_error('Alliance administrator required') unless $self->_admin($member);
+        my $target_id = $p->{target_character_id};
+        return $self->_error('Cannot transfer administration to yourself') if $target_id == $member->{id};
+        my $dbh = $self->{dbh};
+        my $alliance_id = $member->{alliance_id};
+        my ($target) = $dbh->selectrow_array(q{
+            SELECT id FROM characters WHERE id = ? AND alliance_id = ?
+        }, undef, $target_id, $alliance_id);
+        return $self->_error('Target is not a member of this alliance') unless defined $target;
+        $dbh->do('UPDATE alliances SET admin_character_id = ? WHERE id = ?', undef, $target_id, $alliance_id);
+        # The new administrator has implicit authority. The former administrator
+        # receives the same default grants as any newly joined member.
+        $self->_clear_permissions($alliance_id, $_) for ($member->{id}, $target_id);
+        for my $permission (@DEFAULT_PERMISSIONS) {
+            $dbh->do(q{
+                INSERT INTO alliance_permissions (alliance_id, character_id, permission)
+                VALUES (?, ?, ?)
+            }, undef, $alliance_id, $member->{id}, $permission);
+        }
         return $self->status($p);
     });
 }

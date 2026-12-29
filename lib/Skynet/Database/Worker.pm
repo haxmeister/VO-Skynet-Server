@@ -248,6 +248,7 @@ sub execute ($self, $request) {
         'alliance.decline' => ['alliances', 'decline'],
         'alliance.leave' => ['alliances', 'leave'],
         'alliance.remove' => ['alliances', 'remove'],
+        'private.alliance.transfer' => ['alliances', 'transfer'],
         'alliance.permission_grant' => ['alliances', 'permission_grant'],
         'alliance.permission_revoke' => ['alliances', 'permission_revoke'],
     );

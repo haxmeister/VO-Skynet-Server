@@ -136,7 +136,8 @@ They can also send invitations (when permitted), and accept or decline
 invitations to their own characters. Invitations can be sent to
 characters in other alliances and declined without leaving. Members can view the alliance roster
 and leave; administrators can remove other members and manage their
-individual permissions.
+individual permissions. Administrators can transfer authority to another
+member through the website, then leave as a regular member.
 The character selector is also the foundation for future plugin settings
 and additional alliance management.
 The server supports managed-account login on a public TCP listener.

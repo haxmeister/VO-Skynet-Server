@@ -176,6 +176,21 @@ Standing and warranty changes use a settlement callback to invalidate
 the target's cached access even if the HTTP caller times out or signs
 out. No new database tables or game RPCs are needed.
 
+## Transfer administration
+
+The `alliance_transfer` method accepts the website session token,
+`character_id`, `target_character_id` and a callback. Only the current
+administrator may transfer to another member of the same alliance.
+The worker checks authority again and updates the administrator and
+permission grants in one transaction. The outgoing administrator
+receives the default member grants; the incoming administrator receives
+all rights implicitly. No other membership or alliance data changes.
+
+Both characters' live membership is paused together until the worker
+settles, even if the website session ends or the request times out.
+An uncertain result invalidates both characters' cached membership.
+The operation is not exposed on the game port.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

@@ -148,7 +148,7 @@ my $html = <<'HTML';
         <div id="alliance-leave-controls" hidden>
           <button type="button" id="alliance-leave" class="danger">Leave alliance</button>
         </div>
-        <p id="alliance-admin-notice" hidden>Administrators cannot leave until administration transfer is available.</p>
+        <p id="alliance-admin-notice" hidden>Transfer administration to another member before leaving.</p>
       </section>
       <section id="alliance-invitations" class="section-heading" hidden>
         <h2>Invitations</h2>
@@ -533,6 +533,7 @@ function allianceError(error) {
     'Character name required', 'Invalid target_character_id', 'Invalid invitation_id',
     'Alliance administrator required', 'Target is not a member of this alliance',
     'Character is not in an alliance', 'Cannot remove the administrator',
+    'Cannot transfer administration to yourself',
     'Administrator cannot leave until administration is transferred',
     'Invalid permission', 'Unknown alliance permission', 'Administrator permissions are implicit'
   ];
@@ -567,15 +568,18 @@ async function changeMembership(action, member = undefined) {
   if (!character || character.alliance_id == null) return;
   const prompt = action === 'leave'
     ? 'Leave ' + character.alliance_name + ' as ' + character.name + '?'
-    : 'Remove ' + member.name + ' (ID ' + member.id + ') from ' + character.alliance_name + '?';
+    : action === 'transfer'
+      ? 'Transfer administration of ' + character.alliance_name + ' to ' + member.name + ' (ID ' + member.id + ')? '
+        + 'You will become a regular member with default permissions. Only the new administrator can transfer administration back.'
+      : 'Remove ' + member.name + ' (ID ' + member.id + ') from ' + character.alliance_name + '?';
   if (!window.confirm(prompt)) return;
   message();
   try {
     const fields = { character_id: selectedCharacter };
-    if (action === 'remove') fields.target_character_id = member.id;
+    if (action !== 'leave') fields.target_character_id = member.id;
     await api('/api/alliance/' + action, fields);
     if (await readAccount({ expired: true, panel: 'alliance' })) {
-      message(action === 'leave' ? 'Alliance left.' : 'Member removed.');
+      message(action === 'leave' ? 'Alliance left.' : action === 'transfer' ? 'Administration transferred.' : 'Member removed.');
     }
   } catch (error) {
     await allianceFailure(error, true);
@@ -637,7 +641,7 @@ function renderRoster(result) {
       buttons.push(allianceButton('Permissions', () => showPermissionEditor(result, member), true));
       const remove = allianceButton('Remove', () => changeMembership('remove', member));
       remove.className = 'danger';
-      buttons.push(remove);
+      buttons.push(allianceButton('Transfer administration', () => changeMembership('transfer', member), true), remove);
     }
     list.append(allianceRow(title, ...buttons));
   }

@@ -231,9 +231,9 @@ sub alliance_id ($self, $client) {
 
 # Pause alliance delivery to a character while the worker changes membership.
 # Only one membership mutation for the same character may be in flight.
-sub begin_membership_change ($self, $id) {
-    return 0 if $self->{membership_pending}{$id};
-    $self->{membership_pending}{$id} = 1;
+sub begin_membership_change ($self, $id, @others) {
+    return 0 if grep { $self->{membership_pending}{$_} } ($id, @others);
+    $self->{membership_pending}{$_} = 1 for ($id, @others);
     return 1;
 }
 

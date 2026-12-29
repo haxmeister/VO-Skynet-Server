@@ -311,6 +311,55 @@ is($verify_db->selectrow_array('SELECT count(*) FROM alliance_permissions WHERE 
     0, 'removed member has no old permission grants');
 $verify_db->disconnect;
 
+# Rejoin and transfer authority while both characters are online.
+$again = web_call('alliance_invite', $fresh, { character_id => $miner, target_character_id => $other_miner });
+ok($again->{ok}, 'invite member for transfer');
+ok(web_call('alliance_accept', $other_token, { character_id => $other_miner,
+    invitation_id => $again->{result}{invitation}{id} })->{ok}, 'member rejoins for transfer');
+ok(web_call('alliance_permission_grant', $fresh, $grant)->{ok}, 'target has explicit grant before promotion');
+my ($member_socket, $member_select, $member_input) = ($socket, $select, $input);
+$socket = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $server->port,
+    Proto => 'tcp', Timeout => 3) or BAIL_OUT("Connect failed: $!");
+$select = IO::Select->new($socket);
+$input = '';
+send_messages({ action => 'account.login', username => 'NewPilot',
+    password => $next_pass, character_name => 'Miner' });
+is(receive()->{character}{id}, $miner, 'administrator also online');
+ok($server->active_character($miner)->alliance_admin, 'old administrator initially has authority');
+ok(!$server->active_character($other_miner)->alliance_admin, 'target initially a regular member');
+send_messages({ action => 'private.alliance.transfer', target_character_id => $other_miner },
+    { action => 'system.ping' });
+is_deeply(receive(), { action => 'system.pong' }, 'game port cannot transfer administration');
+my $transfer = { character_id => $miner, target_character_id => $other_miner };
+is(web_call('alliance_transfer', $other_token, { character_id => $other_miner, target_character_id => $miner })->{error},
+    'Alliance administrator required', 'member cannot transfer');
+is(web_call('alliance_transfer', $fresh, { %$transfer, target_character_id => $miner })->{error},
+    'Cannot transfer administration to yourself', 'self transfer rejected');
+is(web_call('alliance_transfer', $fresh, { %$transfer, target_character_id => $explorer })->{error},
+    'Target is not a member of this alliance', 'foreign transfer rejected');
+my $changed_admin = web_call('alliance_transfer', $fresh, $transfer);
+ok($changed_admin->{ok}, 'transfer succeeds through website');
+is($changed_admin->{result}{alliance}{id}, $alliance, 'same alliance after transfer');
+is($changed_admin->{result}{alliance}{admin_character_id}, $other_miner, 'new administrator recorded');
+is_deeply($changed_admin->{result}{alliance}{permissions},
+    [qw(asteroid_read asteroid_write presence_read sighting_receive sighting_report standing_read)],
+    'former administrator receives default grants only');
+ok(!$server->active_character($miner)->alliance_admin, 'live former administrator loses authority');
+ok($server->active_character($other_miner)->alliance_admin, 'live new administrator gains authority');
+my $new_admin = web_call('alliance_status', $other_token, { character_id => $other_miner });
+is($new_admin->{result}{alliance}{role}, 'administrator', 'new administrator sees correct role');
+ok(scalar(grep($_ eq 'warranty_write', @{ $new_admin->{result}{alliance}{permissions} })), 'new administrator has implicit grants');
+is(web_call('alliance_permission_grant', $fresh, $grant)->{error},
+    'Alliance administrator required', 'former administrator cannot grant rights');
+is(web_call('alliance_leave', $other_token, { character_id => $other_miner })->{error},
+    'Administrator cannot leave until administration is transferred', 'new administrator cannot leave');
+ok(web_call('alliance_leave', $fresh, { character_id => $miner })->{ok}, 'former administrator may leave');
+is($server->active_character($miner)->alliance_id, undef, 'former administrator live membership clears');
+is(web_call('alliance_status', $other_token, { character_id => $other_miner })->{result}{alliance}{id},
+    $alliance, 'alliance survives departure');
+close $socket;
+($socket, $select, $input) = ($member_socket, $member_select, $member_input);
+
 ok($web->logout($fresh)->{ok}, 'website logout');
 ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');
 

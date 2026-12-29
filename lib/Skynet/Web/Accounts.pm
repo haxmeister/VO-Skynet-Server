@@ -248,7 +248,8 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
     # Status, lookup, invitations, invite and decline do not alter live
     # membership. The existing worker methods enforce the selected identity.
     my $permission_change = $operation =~ /\Aalliance\.permission_(?:grant|revoke)\z/;
-    if (!$permission_change && $operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
+    my $transfer = $operation eq 'private.alliance.transfer';
+    if (!$transfer && !$permission_change && $operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
         return $self->_request($operation, { %identity, %fields }, $respond);
     }
 
@@ -256,7 +257,7 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
     # must not interfere with another player's alliance delivery.
     # Removal must first prove the caller administers the target's alliance,
     # not merely owns the selected character. Never pause an unrelated target.
-    my $preflight = ($operation eq 'alliance.remove' || $permission_change) ? 'alliance.status' : 'account.character_select';
+    my $preflight = ($operation eq 'alliance.remove' || $permission_change || $transfer) ? 'alliance.status' : 'account.character_select';
     return $self->_request($preflight, \%identity, sub ($owned) {
         my $current = $self->_session($token, 0);
         return $callback->(_error('Website login required'))
@@ -264,12 +265,13 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
         return $callback->($owned) unless $owned->{ok};
         my $affected_id = $id;
         my $current_alliance;
-        if ($operation eq 'alliance.remove' || $permission_change) {
+        if ($operation eq 'alliance.remove' || $permission_change || $transfer) {
             my $alliance = $owned->{result}{alliance};
             return $callback->(_error('Alliance administrator required'))
                 unless $alliance && $alliance->{role} eq 'administrator';
             $affected_id = $fields{target_character_id};
-            return $callback->(_error($permission_change ? 'Administrator permissions are implicit' : 'Cannot remove the administrator'))
+            return $callback->(_error($permission_change ? 'Administrator permissions are implicit'
+                : $transfer ? 'Cannot transfer administration to yourself' : 'Cannot remove the administrator'))
                 if $affected_id == $id;
             return $callback->(_error('Unknown alliance permission'))
                 if $permission_change && !grep { $_ eq $fields{permission} } @{ $alliance->{permissions} };
@@ -304,13 +306,16 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
             }
             return $database->request($operation, { %identity, %fields }, $respond, $settled);
         }
-        if ($operation eq 'alliance.remove') {
+        if ($operation eq 'alliance.remove' || $transfer) {
             my $target = $server->active_character($affected_id);
             return $callback->(_error('Target is not a member of this alliance'))
                 if $target && (!defined($target->alliance_id) || $target->alliance_id != $current_alliance);
         }
+        # Transfer changes the authority of both characters. Acquire both
+        # pauses together; a busy target must not leave the caller paused.
+        my @affected = $transfer ? ($id, $affected_id) : ($affected_id);
         return $callback->(_error('Membership change pending'))
-            unless $server->begin_membership_change($affected_id);
+            unless $server->begin_membership_change(@affected);
         weaken($server);
 
         # Reuse the game transaction. Settle even after timeout or sign-out.
@@ -321,7 +326,9 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
                 # not the removed character's new membership.
                 my $alliance = $reply->{ok} && $operation ne 'alliance.remove'
                     ? $reply->{result}{alliance} : undef;
-                $server->finish_membership_change($affected_id, $reply, $confirmed, $alliance);
+                # Character membership uses the shared admin_character_id,
+                # not the role of the character who requested the change.
+                $server->finish_membership_change($_, $reply, $confirmed, $alliance) for @affected;
             });
     });
 }
@@ -353,6 +360,10 @@ sub alliance_leave ($self, $token, $params, $callback) {
 }
 sub alliance_remove ($self, $token, $params, $callback) {
     return $self->_alliance_operation($token, $params, $callback, 'alliance.remove', 'target_character_id');
+}
+
+sub alliance_transfer ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.transfer', 'target_character_id');
 }
 
 sub alliance_permission_grant ($self, $token, $params, $callback) {

@@ -103,6 +103,12 @@ use Skynet::Web::HTTP;
         return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
         $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
     }
+    sub alliance_transfer ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} != 11;
+        return $cb->({ ok => 0, error => 'Cannot transfer administration to yourself' }) if $params->{target_character_id} == 11;
+        return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
+        $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
+    }
     sub alliance_permission_grant ($self, $token, $params, $cb) {
         return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} != 11;
         return $cb->({ ok => 0, error => 'Administrator permissions are implicit' }) if $params->{target_character_id} == 11;
@@ -344,6 +350,23 @@ for my $case ([12, 11, 'invite', 403], [11, 11, 'invite', 409],
     is(status(request(path => '/api/alliance/permission-grant',
         body => Skynet::Protocol::encode({ character_id => $actor, target_character_id => $target, permission => $permission }),
         headers => \%permission_headers)), $expected, 'permission failure mapped');
+}
+my %transfer_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.35');
+my $transfer_body = '{"character_id":11,"target_character_id":12}';
+is(status(request(path => '/api/alliance/transfer', body => $transfer_body,
+    headers => { 'X-Real-IP' => '192.0.2.35' })), 401, 'transfer requires session');
+is(status(request(path => '/api/alliance/transfer', body => $transfer_body,
+    headers => { %transfer_headers, Origin => 'https://other.test' })), 403, 'transfer denies foreign origin');
+is(status(request(path => '/api/alliance/transfer', body => '{"character_id":11,"target_character_id":12,"player_id":99}',
+    headers => \%transfer_headers)), 400, 'transfer rejects forged identity');
+my $transfer = request(path => '/api/alliance/transfer', body => $transfer_body, headers => \%transfer_headers);
+is(status($transfer), 200, 'transfer succeeds');
+is_deeply(Skynet::Protocol::decode($transfer->{reply}{body})->{result}, {}, 'transfer acknowledgement only');
+for my $case ([12, 11, 403], [11, 11, 409], [11, 99, 404]) {
+    my ($actor, $target, $expected) = @$case;
+    is(status(request(path => '/api/alliance/transfer',
+        body => Skynet::Protocol::encode({ character_id => $actor, target_character_id => $target }),
+        headers => \%transfer_headers)), $expected, 'transfer error mapped');
 }
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');

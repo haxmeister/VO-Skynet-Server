@@ -472,8 +472,8 @@ Only the chosen invitation is removed.
 ### alliance.leave
 
 Leave the selected character's current alliance. Regular members only;
-an administrator cannot leave until administration transfer or disbanding
-is implemented. No parameters.
+an administrator must first transfer administration to another member
+through the [account website](web-http.md#account-website). No parameters.
 
 ```json
 {"action":"alliance.leave"}

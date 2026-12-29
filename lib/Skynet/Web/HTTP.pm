@@ -176,7 +176,8 @@ sub _failure ($tx, $action, $reply) {
             || $error eq 'Target already belongs to this alliance' || $error eq 'Invitation already exists'
             || $error eq 'Character is not in an alliance' || $error eq 'Cannot remove the administrator'
             || $error eq 'Administrator cannot leave until administration is transferred'
-            || $error eq 'Administrator permissions are implicit';
+            || $error eq 'Administrator permissions are implicit'
+            || $error eq 'Cannot transfer administration to yourself';
         return _error($tx, 400, $error)
             if $error eq 'Invalid character ID'
             || $error eq 'Alliance name must be nonblank and at most 64 characters'
@@ -271,7 +272,7 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         my $invitation = $result->{invitation};
         $safe{invitation} = { map { $_ => $invitation->{$_} } qw(id alliance_id character_id) };
     }
-    elsif ($action eq 'alliance_decline' || $action eq 'alliance_leave' || $action eq 'alliance_remove'
+    elsif ($action eq 'alliance_decline' || $action eq 'alliance_leave' || $action eq 'alliance_remove' || $action eq 'alliance_transfer'
         || $action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') {
         # Acknowledgement only.
     }
@@ -320,6 +321,7 @@ sub handle ($self, $tx, $req) {
         '/api/alliance/decline' => ['POST', 'alliance_decline'],
         '/api/alliance/leave' => ['POST', 'alliance_leave'],
         '/api/alliance/remove' => ['POST', 'alliance_remove'],
+        '/api/alliance/transfer' => ['POST', 'alliance_transfer'],
         '/api/alliance/permission-grant' => ['POST', 'alliance_permission_grant'],
         '/api/alliance/permission-revoke' => ['POST', 'alliance_permission_revoke'],
         '/api/account/register' => ['POST', 'register'],
@@ -367,7 +369,7 @@ sub handle ($self, $tx, $req) {
             : $action eq 'login' ? qw(username password)
             : ($action eq 'create_alliance' || $action eq 'alliance_find_character') ? qw(character_id name)
             : ($action eq 'alliance_status' || $action eq 'alliance_invitations' || $action eq 'alliance_leave') ? qw(character_id)
-            : ($action eq 'alliance_invite' || $action eq 'alliance_remove') ? qw(character_id target_character_id)
+            : ($action eq 'alliance_invite' || $action eq 'alliance_remove' || $action eq 'alliance_transfer') ? qw(character_id target_character_id)
             : ($action eq 'alliance_accept' || $action eq 'alliance_decline') ? qw(character_id invitation_id)
             : ($action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') ? qw(character_id target_character_id permission)
             : $action eq 'change' ? qw(web_password game_username game_password)
@@ -432,7 +434,7 @@ sub handle ($self, $tx, $req) {
     elsif ($action eq 'alliance_status' || $action eq 'alliance_find_character'
         || $action eq 'alliance_invite' || $action eq 'alliance_invitations'
         || $action eq 'alliance_accept' || $action eq 'alliance_decline'
-        || $action eq 'alliance_leave' || $action eq 'alliance_remove'
+        || $action eq 'alliance_leave' || $action eq 'alliance_remove' || $action eq 'alliance_transfer'
         || $action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') {
         $accounts->$action($token, $fields, $cb);
     }
