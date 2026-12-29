@@ -44,7 +44,12 @@ open **Alliance**, enter a unique name and choose **Create alliance**.
 That character becomes the administrator. A character already in an
 alliance cannot create another one. Characters do not need to be online.
 If the game is connected, its server-side membership is updated too.
-Invitations and other alliance changes are not available on the website yet.
+An administrator or member with invitation permission can use **Invite
+a character** to find an exact character name and send an invitation.
+If several characters have the same name, choose the correct character
+ID. An unallied character can accept or decline an invitation on the
+same page. Accepting joins that alliance, grants the usual member
+permissions, and clears the character's remaining invitations.
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -102,6 +107,12 @@ allow CORS. Requests use exact paths without query strings.
 | GET | /api/account | None |
 | GET | /api/account/characters | None |
 | POST | /api/alliance/create | character_id, name |
+| POST | /api/alliance/status | character_id |
+| POST | /api/alliance/find-character | character_id, name |
+| POST | /api/alliance/invite | character_id, target_character_id |
+| POST | /api/alliance/invitations | character_id |
+| POST | /api/alliance/accept | character_id, invitation_id |
+| POST | /api/alliance/decline | character_id, invitation_id |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
@@ -142,6 +153,21 @@ Invalid fields return 400, an unavailable or foreign character returns
 membership change returns 409. A 503 may mean the result is not known.
 Refresh the character list before retrying. Creation keeps the current
 website session and does not require the game to be connected.
+
+Invitation routes use the same website session and same-origin POST
+policy, including the read-only status, lookup and invitation list
+requests. Every operation checks ownership of the selected character.
+Status gives the current alliance and effective permissions, or null
+when unallied. Lookup returns exact-name matches with only character
+IDs and names. Sending an invitation requires invitation permission
+and an unallied target; success returns HTTP 201 with the invitation
+ID, target character ID and alliance ID. Invitations lists only those
+addressed to the selected character (ID, alliance ID and name, inviter
+name). Accept and decline require the invitation ID addressed to that
+character. Accept returns the joined alliance; decline returns an empty
+result. Missing permission returns 403; unknown or inaccessible
+characters or invitations return 404; duplicate invitations or existing
+memberships return 409. Refresh after an uncertain result.
 
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns

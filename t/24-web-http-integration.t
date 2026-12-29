@@ -220,6 +220,33 @@ is($server->active_character($logged_in->{character}{id})->alliance_id, $created
 is(request('POST', '/api/alliance/create', { %$alliance_fields, name => 'Another' }, Cookie => $cookie,
     'X-Real-IP' => '192.0.2.31')->{status}, 409, 'same character cannot create another alliance');
 
+# Exercise the invitation routes over the real listener with a linked offline character.
+my $invitation_fixture = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+$invitation_fixture->sqlite_busy_timeout(1000);
+$invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Invitee');
+my $invitee = $invitation_fixture->sqlite_last_insert_rowid;
+$invitation_fixture->disconnect;
+my %invite_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.33');
+my $creator_id = $logged_in->{character}{id};
+my $found = request('POST', '/api/alliance/find-character', { character_id => $creator_id, name => 'Invitee' }, %invite_http);
+is_deeply($found->{body}{result}{characters}, [{ id => $invitee, name => 'Invitee' }], 'real HTTP exact-name lookup');
+my $sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
+is($sent_invite->{status}, 201, 'real HTTP invitation sent');
+my $sent_id = $sent_invite->{body}{result}{invitation}{id};
+my $inbox = request('POST', '/api/alliance/invitations', { character_id => $invitee }, %invite_http);
+is_deeply($inbox->{body}{result}{invitations}, [{ id => $sent_id, alliance_id => $created_alliance->{id},
+    alliance_name => 'HTTP Alliance', invited_by => 'Pilot' }], 'real HTTP invitation inbox');
+is(request('POST', '/api/alliance/decline', { character_id => $invitee, invitation_id => $sent_id }, %invite_http)->{status},
+    200, 'real HTTP decline succeeds');
+$sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
+$sent_id = $sent_invite->{body}{result}{invitation}{id};
+my $accept = request('POST', '/api/alliance/accept', { character_id => $invitee, invitation_id => $sent_id }, %invite_http);
+is($accept->{status}, 200, 'real HTTP acceptance succeeds');
+is($accept->{body}{result}{alliance}{role}, 'member', 'accepted character is member');
+my $member_status = request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http);
+is($member_status->{body}{result}{alliance}{id}, $created_alliance->{id}, 'member status matches new alliance');
+ok(!scalar(grep($_ eq 'invite', @{ $member_status->{body}{result}{alliance}{permissions} })), 'member lacks invite grant');
+
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {
     username => 'WebPilot', password => $signup->{web_password},

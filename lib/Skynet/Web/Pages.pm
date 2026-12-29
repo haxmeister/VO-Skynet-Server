@@ -128,6 +128,21 @@ my $html = <<'HTML';
         <p>Creating an alliance makes the selected character its administrator.</p>
         <button type="submit">Create alliance</button>
       </form>
+      <section id="alliance-invitations" class="section-heading" hidden>
+        <h2>Invitations</h2>
+        <p id="invitation-status" role="status"></p>
+        <div id="invitation-list" class="alliance-list"></div>
+      </section>
+      <section id="alliance-invite-section" class="section-heading" hidden>
+        <h2>Invite a character</h2>
+        <form id="alliance-find-form" method="post" action="/api/alliance/find-character">
+          <label>Exact character name<input name="name" required autocomplete="off"></label>
+          <button type="submit">Find character</button>
+        </form>
+        <p id="alliance-find-status" role="status"></p>
+        <div id="alliance-find-results" class="alliance-list"></div>
+      </section>
+      <p id="alliance-extra-status" role="status" hidden></p>
       <button type="button" class="link refresh" id="refresh-alliance">Refresh alliance</button>
     </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
@@ -218,7 +233,13 @@ fieldset p { margin: 0; font-size: .87rem; }
 dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
 dd { margin: 0; font-weight: 650; }
 .section-heading { padding-top: 1rem; border-top: 1px solid var(--line); }
-#change-form, #email-form, #alliance-create-form { max-width: 32rem; }
+#change-form, #email-form, #alliance-create-form, #alliance-find-form { max-width: 32rem; }
+#alliance-invitations, #alliance-invite-section { margin-top: 1.5rem; }
+.alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
+.alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
+.alliance-row span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
+.alliance-row button { padding: .5rem .85rem; }
+#alliance-find-status, #alliance-extra-status { margin-top: 1rem; }
 #email-form { margin-bottom: 2rem; }
 #email-status, #pending-email { overflow-wrap: anywhere; }
 .refresh { margin-top: 1.25rem; }
@@ -233,7 +254,7 @@ my $js = <<'JS';
 
 const byId = id => document.getElementById(id);
 const panels = ['loading', 'login', 'register', 'account', 'characters', 'alliance', 'verify', 'forgot', 'reset'];
-const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form', 'alliance-create-form'].map(byId);
+const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form', 'alliance-create-form', 'alliance-find-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
 let verificationToken;
@@ -359,7 +380,20 @@ function fillAccount(result) {
 
 // The selector is a browser-only context, not a new login or a claim of
 // authority. A later character operation must verify ownership on the server.
+function clearInvitationControls() {
+  byId('alliance-invitations').hidden = true;
+  byId('alliance-invite-section').hidden = true;
+  byId('alliance-extra-status').hidden = true;
+  byId('alliance-extra-status').textContent = '';
+  byId('invitation-list').replaceChildren();
+  byId('invitation-status').textContent = '';
+  byId('alliance-find-results').replaceChildren();
+  byId('alliance-find-status').textContent = '';
+  byId('alliance-find-form').reset();
+}
+
 function renderAlliance(character) {
+  clearInvitationControls();
   const status = byId('alliance-status');
   const form = byId('alliance-create-form');
   byId('alliance-info').hidden = !character;
@@ -415,6 +449,103 @@ function setCharacters(list, unavailable = false) {
   renderCharacter();
 }
 
+function allianceButton(label, callback, secondary = false) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.disabled = busy;
+  if (secondary) button.className = 'secondary';
+  button.addEventListener('click', () => run(callback));
+  return button;
+}
+
+function allianceRow(text, ...buttons) {
+  const row = document.createElement('div');
+  row.className = 'alliance-row';
+  const label = document.createElement('span');
+  label.textContent = text;
+  row.append(label, ...buttons);
+  return row;
+}
+
+function invitationError(error) {
+  if (error.status === 429) return 'Too many requests. Wait a little and try again.';
+  const allowed = [
+    'Alliance invitation permission required', 'Invitation not found', 'Target character not found',
+    'Character not found on this account', 'Character already belongs to an alliance',
+    'Target already belongs to an alliance', 'Invitation already exists', 'Membership change pending',
+    'Character name required', 'Invalid target_character_id', 'Invalid invitation_id'
+  ];
+  if (allowed.includes(error.detail)) return error.detail + '.';
+  return 'Alliance request could not be confirmed. Refresh before trying again.';
+}
+
+async function allianceFailure(error, refresh = false) {
+  if (error.status === 401) {
+    show('login');
+    message('Your website session has ended. Please sign in again.', 'error');
+    return;
+  }
+  if (refresh && error.status !== 429 && !await readAccount({ expired: true, panel: 'alliance' })) return;
+  message(invitationError(error), 'error');
+}
+
+async function changeInvitation(action, invitationId) {
+  message();
+  try {
+    await api('/api/alliance/' + action, { character_id: selectedCharacter, invitation_id: invitationId });
+    if (await readAccount({ expired: true, panel: 'alliance' })) {
+      message(action === 'accept' ? 'Alliance joined.' : 'Invitation declined.');
+    }
+  } catch (error) {
+    await allianceFailure(error, true);
+  }
+}
+
+async function loadAlliance() {
+  clearInvitationControls();
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  if (!character) return;
+  try {
+    if (character.alliance_id == null) {
+      const result = await api('/api/alliance/invitations', { character_id: selectedCharacter });
+      const list = byId('invitation-list');
+      for (const invitation of result.invitations) {
+        list.append(allianceRow(invitation.alliance_name + ' — invited by ' + invitation.invited_by,
+          allianceButton('Accept', () => changeInvitation('accept', invitation.id)),
+          allianceButton('Decline', () => changeInvitation('decline', invitation.id), true)));
+      }
+      byId('invitation-status').textContent = result.invitations.length ? '' : 'No pending invitations.';
+      byId('alliance-invitations').hidden = false;
+    } else {
+      const result = await api('/api/alliance/status', { character_id: selectedCharacter });
+      if (!result.alliance || String(result.alliance.id) !== String(character.alliance_id)) {
+        byId('alliance-extra-status').textContent = 'Membership changed. Refresh the alliance.';
+        byId('alliance-extra-status').hidden = false;
+        return;
+      }
+      byId('alliance-invite-section').hidden = !result.alliance.permissions.includes('invite');
+    }
+  } catch (error) {
+    if (error.status === 401) throw error;
+    byId('alliance-extra-status').textContent = 'Alliance invitations could not be loaded. Refresh to try again.';
+    byId('alliance-extra-status').hidden = false;
+  }
+}
+
+async function sendInvitation(targetId) {
+  message();
+  try {
+    await api('/api/alliance/invite', { character_id: selectedCharacter, target_character_id: targetId });
+    byId('alliance-find-results').replaceChildren();
+    byId('alliance-find-status').textContent = '';
+    byId('alliance-find-form').reset();
+    message('Invitation sent.');
+  } catch (error) {
+    await allianceFailure(error, error.status === 403 || error.status === 404 || error.status === 503);
+  }
+}
+
 async function readAccount({ expired = false, panel = 'account' } = {}) {
   try {
     const details = await api('/api/account');
@@ -428,6 +559,7 @@ async function readAccount({ expired = false, panel = 'account' } = {}) {
       if (error.status === 401) throw error;
       setCharacters([], true);
     }
+    if (panel === 'alliance') await loadAlliance();
     show(panel);
     return true;
   } catch (error) {
@@ -612,6 +744,10 @@ byId('character-select').addEventListener('change', () => {
   byId('alliance-create-form').reset();
   message();
   renderCharacter();
+  if (!byId('alliance').hidden) run(async () => {
+    try { await loadAlliance(); }
+    catch (error) { await allianceFailure(error); }
+  });
 });
 for (const view of ['account', 'characters', 'alliance']) {
   byId('nav-' + view).addEventListener('click', () => run(async () => {
@@ -626,6 +762,23 @@ byId('refresh-characters').addEventListener('click', () => run(async () => {
 byId('refresh-alliance').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'alliance' });
+}));
+submit(byId('alliance-find-form'), fields => run(async () => {
+  message();
+  const results = byId('alliance-find-results');
+  results.replaceChildren();
+  byId('alliance-find-status').textContent = '';
+  try {
+    const found = await api('/api/alliance/find-character', { character_id: selectedCharacter, name: fields.name });
+    const characters = found.characters.filter(character => String(character.id) !== selectedCharacter);
+    for (const character of characters) {
+      results.append(allianceRow(character.name + ' (ID ' + character.id + ')',
+        allianceButton('Invite', () => sendInvitation(character.id))));
+    }
+    byId('alliance-find-status').textContent = characters.length ? '' : 'No matching characters found.';
+  } catch (error) {
+    await allianceFailure(error);
+  }
 }));
 submit(byId('alliance-create-form'), fields => run(async () => {
   message();

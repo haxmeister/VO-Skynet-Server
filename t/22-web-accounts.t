@@ -138,10 +138,35 @@ is_deeply(web_call('characters', $token)->{result}, { characters => [
     { id => $miner, name => 'Miner', alliance_id => $alliance, alliance_name => 'ITO', alliance_role => 'administrator' },
     { id => $trader, name => 'Trader', alliance_id => $alliance, alliance_name => 'ITO', alliance_role => 'member' },
 ] }, 'owned characters sorted by name with current alliance roles');
+is(web_call('alliance_invite', $token, { character_id => $trader, target_character_id => $explorer })->{error},
+    'Alliance invitation permission required', 'regular member without grant cannot invite');
 $fixture->do('UPDATE characters SET alliance_id = NULL WHERE id = ?', undef, $trader);
 is(web_call('characters', $token)->{result}{characters}[2]{alliance_id}, undef,
     'subsequent read reflects membership change');
 $fixture->disconnect;
+my $status = web_call('alliance_status', $token, { character_id => $miner });
+ok(scalar(grep($_ eq 'invite', @{ $status->{result}{alliance}{permissions} })), 'administrator has invitation permission');
+is_deeply(web_call('alliance_find_character', $token, { character_id => $miner, name => 'Miner' })->{result}{characters},
+    [{ id => $miner, name => 'Miner' }, { id => $other_miner, name => 'Miner' }],
+    'exact name lookup distinguishes same-named characters by ID');
+my $invitation = web_call('alliance_invite', $token, { character_id => $miner, target_character_id => $other_miner });
+ok($invitation->{ok}, 'administrator invites another account');
+my $invitation_id = $invitation->{result}{invitation}{id};
+is(web_call('alliance_invite', $token, { character_id => $miner, target_character_id => $other_miner })->{error},
+    'Invitation already exists', 'duplicate invitation rejected');
+ok(!web_call('alliance_invitations', $token, { character_id => $other_miner })->{ok}, 'cannot read foreign invitations');
+ok(!web_call('alliance_accept', $token, { character_id => $other_miner, invitation_id => $invitation_id })->{ok},
+    'cannot accept foreign character invitation');
+is(web_call('alliance_accept', $token, { character_id => $trader, invitation_id => $invitation_id })->{error},
+    'Invitation not found', 'another owned character cannot steal invitation');
+is(web_call('alliance_decline', $token, { character_id => $trader, invitation_id => $invitation_id })->{error},
+    'Invitation not found', 'another owned character cannot decline invitation');
+my $decline = web_call('alliance_invite', $token, { character_id => $miner, target_character_id => $trader });
+ok($decline->{ok}, 'invite second character');
+ok(web_call('alliance_decline', $token, { character_id => $trader, invitation_id => $decline->{result}{invitation}{id} })->{ok},
+    'recipient declines invitation');
+is_deeply(web_call('alliance_invitations', $token, { character_id => $trader })->{result}{invitations}, [],
+    'declined invitation removed');
 
 sub rotate ($session, %overrides) {
     return web_call('change_game_credentials', $session, {
@@ -168,11 +193,23 @@ is(web_call('details', $other_login->{session_token})->{result}{game_username}, 
 is_deeply(web_call('characters', $other_login->{session_token})->{result}, { characters => [
     { id => $other_miner, name => 'Miner', alliance_id => undef, alliance_name => undef, alliance_role => undef },
 ] }, 'other account sees only its own same-named character');
-my $offline_created = web_call('create_alliance', $other_login->{session_token}, {
-    character_id => $other_miner, name => 'Offline Alliance',
+my $other_token = $other_login->{session_token};
+is_deeply(web_call('alliance_invitations', $other_token, { character_id => $other_miner })->{result}{invitations},
+    [{ id => $invitation_id, alliance_id => $alliance, alliance_name => 'ITO', invited_by => 'Miner' }],
+    'invited account receives only its invitation');
+my $join = web_call('alliance_accept', $other_token, { character_id => $other_miner, invitation_id => $invitation_id });
+ok($join->{ok}, 'offline character accepts invitation');
+is($join->{result}{alliance}{role}, 'member', 'accepted character becomes member');
+ok(scalar(grep($_ eq 'asteroid_read', @{ $join->{result}{alliance}{permissions} })), 'default grants applied by game transaction');
+is_deeply(web_call('alliance_invitations', $other_token, { character_id => $other_miner })->{result}{invitations}, [],
+    'accepted invitation removed');
+is(web_call('characters', $other_token)->{result}{characters}[0]{alliance_id}, $alliance,
+    'accepted character joins correct alliance');
+my $offline_created = web_call('create_alliance', $fresh, {
+    character_id => $explorer, name => 'Offline Alliance',
 });
 ok($offline_created->{ok}, 'website creates alliance for offline character');
-is(web_call('characters', $other_login->{session_token})->{result}{characters}[0]{alliance_role},
+is(web_call('characters', $fresh)->{result}{characters}[0]{alliance_role},
     'administrator', 'offline character is administrator');
 ok($web->logout($fresh)->{ok}, 'website logout');
 ok(!web_call('details', $fresh)->{ok}, 'logged-out website token unusable');

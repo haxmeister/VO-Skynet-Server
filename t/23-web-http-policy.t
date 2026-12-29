@@ -66,6 +66,28 @@ use Skynet::Web::HTTP;
         $cb->({ ok => 1, result => { alliance => { id => 6, name => $params->{name},
             admin_character_id => 12, role => 'administrator', private => 'secret' }, members => ['private'] } });
     }
+    sub alliance_status ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => 'administrator',
+            admin_character_id => 11, permissions => ['invite'], private => 'secret' } } });
+    }
+    sub alliance_find_character ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { characters => [{ id => 12, name => 'Trader', player_id => 8 }] } });
+    }
+    sub alliance_invite ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Alliance invitation permission required' }) if $params->{character_id} == 12;
+        $cb->({ ok => 1, result => { invitation => { id => 17, alliance_id => 5, character_id => 12, private => 'secret' } } });
+    }
+    sub alliance_invitations ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { invitations => [{ id => 17, alliance_id => 5, alliance_name => 'ITO',
+            invited_by => 'Pilot', player_id => 99 }] } });
+    }
+    sub alliance_accept ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => 'member', admin_character_id => 11 } } });
+    }
+    sub alliance_decline ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Invitation not found' }) if $params->{invitation_id} == 99;
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
     sub change_game_credentials ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['change', $token, $params];
         $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
@@ -223,6 +245,37 @@ for my $case ([99, 'Traders', 404], [12, 'Taken', 409], [11, 'Other', 409], [12,
     is(status(request(path => $create_path, body => Skynet::Protocol::encode({ character_id => $id, name => $name }),
         headers => \%create_headers)), $status, "creation status $status");
 }
+
+# Every invitation route has a fixed field allowlist and the same session/CSRF policy.
+my %invite_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.32');
+for my $case (
+    ['status', { character_id => 11 }, 200, { alliance => { id => 5, name => 'ITO',
+        admin_character_id => 11, role => 'administrator', permissions => ['invite'] } }],
+    ['find-character', { character_id => 11, name => 'Trader' }, 200, { characters => [{ id => 12, name => 'Trader' }] }],
+    ['invite', { character_id => 11, target_character_id => 12 }, 201,
+        { invitation => { id => 17, alliance_id => 5, character_id => 12 } }],
+    ['invitations', { character_id => 12 }, 200, { invitations => [{ id => 17, alliance_id => 5,
+        alliance_name => 'ITO', invited_by => 'Pilot' }] }],
+    ['accept', { character_id => 12, invitation_id => 17 }, 200,
+        { alliance => { id => 5, name => 'ITO', admin_character_id => 11, role => 'member' } }],
+    ['decline', { character_id => 12, invitation_id => 17 }, 200, {}],
+) {
+    my ($route, $fields, $expected, $result) = @$case;
+    my $path = "/api/alliance/$route";
+    my $body = Skynet::Protocol::encode($fields);
+    is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => '192.0.2.32' })), 401, "$route requires session");
+    is(status(request(path => $path, body => $body, headers => { %invite_headers, Origin => 'https://other.test' })),
+        403, "$route denies cross-origin requests");
+    is(status(request(path => $path, body => Skynet::Protocol::encode({ %$fields, player_id => 99 }), headers => \%invite_headers)),
+        400, "$route rejects forged owner field");
+    my $reply = request(path => $path, body => $body, headers => \%invite_headers);
+    is(status($reply), $expected, "$route succeeds");
+    is_deeply(Skynet::Protocol::decode($reply->{reply}{body})->{result}, $result, "$route safe response");
+}
+is(status(request(path => '/api/alliance/invite', body => '{"character_id":12,"target_character_id":99}', headers => \%invite_headers)),
+    403, 'invitation permission failure mapped');
+is(status(request(path => '/api/alliance/decline', body => '{"character_id":12,"invitation_id":99}', headers => \%invite_headers)),
+    404, 'unknown invitation mapped');
 
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');

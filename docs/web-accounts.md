@@ -133,6 +133,19 @@ An uncertain database result invalidates cached membership. No new
 database tables are needed. Other management actions will use the same
 ownership and server-side permission checks.
 
+## Invitations
+
+The website calls the existing worker methods for alliance status,
+character lookup, invite, invitations, accept and decline. The
+`alliance_status`, `alliance_find_character`, `alliance_invite`,
+`alliance_invitations`, `alliance_accept` and `alliance_decline`
+service methods all take the website token, a hash of fields containing
+the selected character ID, and a callback. The player ID always comes
+from the website session. The worker checks ownership, invitation
+permission and the intended recipient. Accepting uses the same live
+membership settlement as creating an alliance. No new tables or game
+RPCs are needed.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

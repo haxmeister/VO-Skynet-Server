@@ -161,17 +161,24 @@ sub _failure ($tx, $action, $reply) {
     if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending|Mail service unavailable)/) {
         return _error($tx, 503, 'Service unavailable; check account details before retrying a change');
     }
-    if ($action eq 'create_alliance') {
+    if ($action eq 'create_alliance' || $action =~ /\Aalliance_/) {
         return _error($tx, 404, 'Character not found on this account')
             if $error eq 'Character not found' || $error eq 'Character not found on this account';
+        return _error($tx, 404, $error)
+            if $error eq 'Invitation not found' || $error eq 'Target character not found';
+        return _error($tx, 403, 'Alliance invitation permission required')
+            if $error eq 'Alliance invitation permission required';
         return _error($tx, 409, $error)
             if $error eq 'Alliance name already in use'
             || $error eq 'Character already belongs to an alliance'
-            || $error eq 'Membership change pending';
+            || $error eq 'Membership change pending'
+            || $error eq 'Target already belongs to an alliance' || $error eq 'Invitation already exists';
         return _error($tx, 400, $error)
             if $error eq 'Invalid character ID'
-            || $error eq 'Alliance name must be nonblank and at most 64 characters';
-        return _error($tx, 503, 'Alliance creation could not be confirmed; refresh characters before retrying');
+            || $error eq 'Alliance name must be nonblank and at most 64 characters'
+            || $error eq 'Character name required'
+            || $error eq 'Invalid target_character_id' || $error eq 'Invalid invitation_id';
+        return _error($tx, 503, 'Alliance request could not be confirmed; refresh before retrying');
     }
     return _error($tx, 401, 'Invalid username or password') if $action eq 'login';
     return _error($tx, 403, 'Website authentication failed') if $error eq 'Website authentication failed';
@@ -229,9 +236,26 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
             +{ map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role) }
         } @{ $result->{characters} }];
     }
-    elsif ($action eq 'create_alliance') {
+    elsif ($action eq 'create_alliance' || $action eq 'alliance_accept' || $action eq 'alliance_status') {
         my $alliance = $result->{alliance};
-        $safe{alliance} = { map { $_ => $alliance->{$_} } qw(id name admin_character_id role) };
+        $safe{alliance} = $alliance ? { map { $_ => $alliance->{$_} } qw(id name admin_character_id role) } : undef;
+        $safe{alliance}{permissions} = $alliance->{permissions} if $alliance && $action eq 'alliance_status';
+    }
+    elsif ($action eq 'alliance_find_character') {
+        $safe{characters} = [map { +{ id => $_->{id}, name => $_->{name} } } @{ $result->{characters} }];
+    }
+    elsif ($action eq 'alliance_invitations') {
+        $safe{invitations} = [map {
+            my $invitation = $_;
+            +{ map { $_ => $invitation->{$_} } qw(id alliance_id alliance_name invited_by) }
+        } @{ $result->{invitations} }];
+    }
+    elsif ($action eq 'alliance_invite') {
+        my $invitation = $result->{invitation};
+        $safe{invitation} = { map { $_ => $invitation->{$_} } qw(id alliance_id character_id) };
+    }
+    elsif ($action eq 'alliance_decline') {
+        # Acknowledgement only.
     }
     elsif ($action eq 'change') {
         @safe{qw(player_id game_username)} = @$result{qw(player_id username)};
@@ -247,7 +271,7 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         $safe{verification_queued} = $result->{verification_queued} ? 1 : 0
             if $action eq 'register' && exists $result->{verification_queued};
     }
-    my $sent = _respond($tx, ($action eq 'register' || $action eq 'create_alliance') ? 201 : 200, { ok => 1, result => \%safe }, @headers);
+    my $sent = _respond($tx, ($action eq 'register' || $action eq 'create_alliance' || $action eq 'alliance_invite') ? 201 : 200, { ok => 1, result => \%safe }, @headers);
     $accounts->logout($new_token) if !$sent && defined $new_token;
     return;
 }
@@ -270,6 +294,12 @@ sub handle ($self, $tx, $req) {
         '/api/account' => ['GET', 'details'],
         '/api/account/characters' => ['GET', 'characters'],
         '/api/alliance/create' => ['POST', 'create_alliance'],
+        '/api/alliance/status' => ['POST', 'alliance_status'],
+        '/api/alliance/find-character' => ['POST', 'alliance_find_character'],
+        '/api/alliance/invite' => ['POST', 'alliance_invite'],
+        '/api/alliance/invitations' => ['POST', 'alliance_invitations'],
+        '/api/alliance/accept' => ['POST', 'alliance_accept'],
+        '/api/alliance/decline' => ['POST', 'alliance_decline'],
         '/api/account/register' => ['POST', 'register'],
         '/api/account/login' => ['POST', 'login'],
         '/api/account/game-credentials' => ['POST', 'change'],
@@ -313,7 +343,10 @@ sub handle ($self, $tx, $req) {
         my %allowed = map { $_ => 1 } $action eq 'register'
             ? qw(web_username web_password game_username game_password email)
             : $action eq 'login' ? qw(username password)
-            : $action eq 'create_alliance' ? qw(character_id name)
+            : ($action eq 'create_alliance' || $action eq 'alliance_find_character') ? qw(character_id name)
+            : ($action eq 'alliance_status' || $action eq 'alliance_invitations') ? qw(character_id)
+            : $action eq 'alliance_invite' ? qw(character_id target_character_id)
+            : ($action eq 'alliance_accept' || $action eq 'alliance_decline') ? qw(character_id invitation_id)
             : $action eq 'change' ? qw(web_password game_username game_password)
             : $action eq 'request_email' ? qw(email web_password)
             : $action eq 'verify_email' ? qw(token)
@@ -330,7 +363,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action eq 'change' || $action eq 'request_email') {
+    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action =~ /\Aalliance_/ || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -372,6 +405,11 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'create_alliance') {
         $accounts->create_alliance($token, $fields, $cb);
+    }
+    elsif ($action eq 'alliance_status' || $action eq 'alliance_find_character'
+        || $action eq 'alliance_invite' || $action eq 'alliance_invitations'
+        || $action eq 'alliance_accept' || $action eq 'alliance_decline') {
+        $accounts->$action($token, $fields, $cb);
     }
     elsif ($action eq 'change') {
         $accounts->change_game_credentials($token, $fields, $cb);

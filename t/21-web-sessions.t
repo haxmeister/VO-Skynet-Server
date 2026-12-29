@@ -354,4 +354,50 @@ is_deeply($server->{membership_results}[-1], [11, $failed, 0, undef],
 ok(!$server->{membership_pending}{11}, 'uncertain settlement releases pause');
 ok(!$created->{ok}, 'uncertain reply is an error');
 
+# Invitation reads and writes bind the selected character to the session.
+for my $case (
+    ['alliance_status', 'alliance.status', {}],
+    ['alliance_find_character', 'alliance.find_character', { name => 'Trader' }],
+    ['alliance_invite', 'alliance.invite', { target_character_id => 12 }],
+    ['alliance_invitations', 'alliance.invitations', {}],
+    ['alliance_decline', 'alliance.decline', { invitation_id => 17 }],
+) {
+    my ($method, $operation, $fields) = @$case;
+    $service->$method($token, { character_id => 11, player_id => 99, %$fields }, $on_create);
+    ($op, $params, $cb, $settled) = @{ $server->database->take };
+    is($op, $operation, "$method reuses worker operation");
+    is_deeply($params, { player_id => 7, character_id => 11, %$fields }, 'only authorized identity and fields');
+    ok(!$settled, 'non-membership operation does not pause live sessions');
+    $cb->({ ok => 1, result => {} });
+    ok($created->{ok}, 'reply returned');
+    $service->$method(undef, { character_id => 11, %$fields }, $on_create);
+    is($created->{error}, 'Website login required', 'session required');
+    ok(!defined $server->database->take, 'no unauthorized worker request');
+}
+$service->alliance_invite($token, { character_id => 11, target_character_id => 'bad' }, $on_create);
+is($created->{error}, 'Invalid target_character_id', 'invalid invitation target rejected');
+$service->alliance_decline($token, { character_id => 11, invitation_id => 0 }, $on_create);
+is($created->{error}, 'Invalid invitation_id', 'invalid invitation ID rejected');
+ok(!defined $server->database->take, 'invalid IDs never reach worker');
+$service->alliance_accept($token, { character_id => 11, invitation_id => 17 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'account.character_select', 'accept verifies ownership before pause');
+$cb->({ ok => 0, error => 'Character not found on this account' });
+ok(!$created->{ok} && !$server->{membership_pending}{11}, 'foreign accept cannot pause character');
+ok(!defined $server->database->take, 'no foreign mutation');
+$service->alliance_accept($token, { character_id => 11, invitation_id => 17 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+$cb->({ ok => 1, result => { id => 11, alliance_id => undef } });
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'alliance.accept', 'accept reuses game transaction');
+is_deeply($params, { player_id => 7, character_id => 11, invitation_id => 17 }, 'accept uses session owner');
+ok($server->{membership_pending}{11}, 'accept pauses live delivery');
+my $joined = { ok => 1, result => { alliance => { %$alliance, role => 'member' } } };
+$service->logout($token);
+$settled->($joined, 1);
+$cb->($joined);
+is($created->{error}, 'Website login required', 'no reply data after sign-out');
+is_deeply($server->{membership_results}[-1], [11, $joined, 1, $joined->{result}{alliance}],
+    'accepted membership still applied to live character');
+ok(!$server->{membership_pending}{11}, 'accept releases membership pause');
 done_testing;

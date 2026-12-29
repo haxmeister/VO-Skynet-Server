@@ -25,6 +25,7 @@ let writes = 0, failChange = false, failLogout = false;
 let verifiedEmail = null, pendingEmail = valid.email;
 let websitePassword = valid.web_password;
 let characters = [];
+let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 
 (async () => {
   const browser = await chromium.launch({
@@ -71,6 +72,37 @@ let characters = [];
         if (!registered || fields.username !== valid.web_username || fields.password !== websitePassword) return answer(401);
         loggedIn = true;
         return answer(200);
+      }
+      if (path === '/api/alliance/status') {
+        const character = characters.find(entry => String(entry.id) === fields.character_id);
+        return answer(200, { alliance: character.alliance_id == null ? null : {
+          id: character.alliance_id, name: character.alliance_name, role: character.alliance_role,
+          permissions: character.alliance_role === 'administrator' ? ['invite'] : []
+        } });
+      }
+      if (path === '/api/alliance/invitations') {
+        return answer(200, { invitations: fields.character_id === '13' ? invitations : [] });
+      }
+      if (path === '/api/alliance/find-character') {
+        assert.deepEqual(fields, { character_id: '11', name: 'Explorer' });
+        return answer(200, { characters: [{ id: 13, name: 'Explorer' }] });
+      }
+      if (path === '/api/alliance/invite') {
+        assert.deepEqual(fields, { character_id: '11', target_character_id: 13 });
+        invitations.push({ id: 22, alliance_id: 5, alliance_name: 'ITO', invited_by: 'Miner' });
+        return answer(201, { invitation: { id: 22, alliance_id: 5, character_id: 13 } });
+      }
+      if (path === '/api/alliance/decline') {
+        assert.deepEqual(fields, { character_id: '13', invitation_id: 21 });
+        invitations = invitations.filter(entry => entry.id !== 21);
+        return answer(200);
+      }
+      if (path === '/api/alliance/accept') {
+        assert.deepEqual(fields, { character_id: '13', invitation_id: 22 });
+        const character = characters.find(entry => entry.id === 13);
+        Object.assign(character, { alliance_id: 5, alliance_name: 'ITO', alliance_role: 'member' });
+        invitations = [];
+        return answer(200, { alliance: { id: 5, name: 'ITO', role: 'member', admin_character_id: 11 } });
       }
       if (path === '/api/alliance/create') {
         assert.equal(loggedIn, true);
@@ -162,7 +194,8 @@ let characters = [];
     await text('#character-status', 'No characters are linked yet');
     characters = [
       { id: 11, name: 'Miner', alliance_id: 5, alliance_name: 'ITO', alliance_role: 'administrator' },
-      { id: 12, name: 'Trader', alliance_id: null, alliance_name: null, alliance_role: null }
+      { id: 12, name: 'Trader', alliance_id: null, alliance_name: null, alliance_role: null },
+      { id: 13, name: 'Explorer', alliance_id: null, alliance_name: null, alliance_role: null }
     ];
     await page.locator('#refresh-characters').click();
     await text('#character-name', 'Miner');
@@ -183,6 +216,22 @@ let characters = [];
     await page.locator('#character-select').selectOption('11');
     await text('#alliance-name', 'ITO');
     assert.equal(await page.locator('#alliance-create-form').isVisible(), false);
+    await visible(page.locator('#alliance-invite-section'));
+    await fill('#alliance-find-form', { name: 'Explorer' });
+    await page.locator('#alliance-find-form button[type=submit]').click();
+    await text('#alliance-find-results', 'Explorer (ID 13)');
+    await page.locator('#alliance-find-results button').click();
+    await text('#notice', 'Invitation sent');
+    await page.locator('#character-select').selectOption('13');
+    await text('#invitation-list', 'Other Alliance');
+    await page.locator('#invitation-list .alliance-row').filter({ hasText: 'Other Alliance' }).getByRole('button', { name: 'Decline' }).click();
+    await text('#notice', 'Invitation declined');
+    await text('#invitation-list', 'ITO');
+    await page.locator('#invitation-list .alliance-row').filter({ hasText: 'ITO' }).getByRole('button', { name: 'Accept' }).click();
+    await text('#notice', 'Alliance joined');
+    await text('#alliance-role', 'Member');
+    assert.equal(await page.locator('#alliance-invite-section').isVisible(), false);
+    assert.equal(await page.locator('#alliance-invitations').isVisible(), false);
     await page.locator('#character-select').selectOption('12');
     await fill('#alliance-create-form', { name: 'ITO' });
     await page.locator('#alliance-create-form button[type=submit]').click();

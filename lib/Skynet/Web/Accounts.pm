@@ -206,22 +206,49 @@ sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
 }
 
-# Create an alliance for an owned character, even when it is not online.
-sub create_alliance ($self, $token, $params, $callback) {
+# Run only named alliance operations for a character owned by the website
+# session. The worker checks ownership and alliance permissions.
+sub _alliance_operation ($self, $token, $params, $callback, $operation, $field = undef) {
     croak 'params must be a hash reference' unless ref($params) eq 'HASH';
     croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
     my $session = $self->_session($token)
         or return $callback->(_error('Website login required'));
-    my ($id, $name) = @$params{qw(character_id name)};
+    my $id = $params->{character_id};
     return $callback->(_error('Invalid character ID'))
         unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
-    return $callback->(_error('Alliance name must be nonblank and at most 64 characters'))
-        unless defined($name) && !ref($name) && $name =~ /\S/ && length($name) <= 64;
     $id = 0 + $id;
     my %identity = (player_id => $session->{player_id}, character_id => $id);
+    my %fields;
+    if (defined $field) {
+        my $value = $params->{$field};
+        if ($field eq 'name') {
+            return $callback->(_error($operation eq 'alliance.create'
+                ? 'Alliance name must be nonblank and at most 64 characters' : 'Character name required'))
+                unless defined($value) && !ref($value) && $value =~ /\S/
+                    && ($operation ne 'alliance.create' || length($value) <= 64);
+        }
+        else {
+            return $callback->(_error("Invalid $field"))
+                unless defined($value) && !ref($value) && $value =~ /\A[1-9][0-9]{0,14}\z/;
+            $value = 0 + $value;
+        }
+        $fields{$field} = $value;
+    }
+    my $respond = sub ($reply) {
+        my $active = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $active && $active == $session;
+        return $callback->($reply);
+    };
 
-    # Verify ownership before pausing live sessions. Otherwise a forged
-    # character ID could interfere with another player's alliance delivery.
+    # Status, lookup, invitations, invite and decline do not alter live
+    # membership. The existing worker methods enforce the selected identity.
+    if ($operation ne 'alliance.create' && $operation ne 'alliance.accept') {
+        return $self->_request($operation, { %identity, %fields }, $respond);
+    }
+
+    # Check ownership before pausing live sessions. A forged character ID
+    # must not interfere with another player's alliance delivery.
     return $self->_request('account.character_select', \%identity, sub ($owned) {
         my $current = $self->_session($token, 0);
         return $callback->(_error('Website login required'))
@@ -237,21 +264,36 @@ sub create_alliance ($self, $token, $params, $callback) {
             unless $server->begin_membership_change($id);
         weaken($server);
 
-        # The same worker transaction used by the game checks ownership
-        # and membership again. Settle even after timeout or sign-out.
-        return $database->request('alliance.create', { %identity, name => $name },
-            sub ($reply) {
-                my $active = $self->_session($token, 0);
-                return $callback->(_error('Website login required'))
-                    unless $active && $active == $session;
-                return $callback->($reply);
-            },
+        # Reuse the game transaction. Settle even after timeout or sign-out.
+        return $database->request($operation, { %identity, %fields }, $respond,
             sub ($reply, $confirmed) {
                 return unless $server;
                 my $alliance = $reply->{ok} ? $reply->{result}{alliance} : undef;
                 $server->finish_membership_change($id, $reply, $confirmed, $alliance);
             });
     });
+}
+
+sub create_alliance ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.create', 'name');
+}
+sub alliance_status ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.status');
+}
+sub alliance_find_character ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.find_character', 'name');
+}
+sub alliance_invite ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.invite', 'target_character_id');
+}
+sub alliance_invitations ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.invitations');
+}
+sub alliance_accept ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.accept', 'invitation_id');
+}
+sub alliance_decline ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'alliance.decline', 'invitation_id');
 }
 
 # Stage a new email or resend the link. The worker rechecks the website password.
