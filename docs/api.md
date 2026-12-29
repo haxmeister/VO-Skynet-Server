@@ -401,7 +401,9 @@ means no match. Player account names are not returned.
 
 ### alliance.invite
 
-Invite a character who has no alliance. Requires `invite` permission.
+Invite a character who is not a member of the sending alliance. Requires
+`invite` permission. The target may already belong to another alliance.
+The invitation does not change their membership.
 
 Required `target_character_id`: the character's Skynet ID.
 
@@ -414,11 +416,13 @@ Required `target_character_id`: the character's Skynet ID.
 ```
 
 The recipient must accept the invitation; this call does not make them
-a member. A duplicate pending invitation from the same alliance fails.
+a member. A duplicate pending invitation from the same alliance fails,
+as does an invitation to a current member of the sending alliance.
 
 ### alliance.invitations
 
-List invitations addressed to the selected character. No parameters.
+List invitations addressed to the selected character, including while
+the character belongs to an alliance. No parameters.
 
 ```json
 {"action":"alliance.invitations"}
@@ -434,7 +438,9 @@ List invitations addressed to the selected character. No parameters.
 ### alliance.accept
 
 Accept an invitation addressed to the selected character. The character
-must not already belong to an alliance.
+must not already belong to an alliance. An allied recipient can decline
+or keep the invitation and accept after leaving their current alliance.
+A failed acceptance or leaving an alliance does not delete the invitation.
 
 Required `invitation_id`: the ID from `alliance.invitations`.
 
@@ -448,7 +454,8 @@ other pending invitations.
 
 ### alliance.decline
 
-Decline an invitation addressed to the selected character.
+Decline an invitation addressed to the selected character, whether or not
+they belong to an alliance.
 
 Required `invitation_id`: the ID from `alliance.invitations`.
 

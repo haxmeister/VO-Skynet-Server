@@ -202,7 +202,7 @@ sub find_character ($self, $p) {
     return $self->_ok(characters => $characters);
 }
 
-# Invite an unallied character when the selected character has invitation permission.
+# Invite a character outside the sender's alliance when invitation is permitted.
 sub invite ($self, $p) {
     return $self->_transaction(sub {
         my $member = $self->_member($p);
@@ -211,7 +211,8 @@ sub invite ($self, $p) {
         my $target = $dbh->selectrow_hashref(
             'SELECT id, name, alliance_id FROM characters WHERE id = ?', undef, $p->{target_character_id},
         ) or return $self->_error('Target character not found');
-        return $self->_error('Target already belongs to an alliance') if defined $target->{alliance_id};
+        return $self->_error('Target already belongs to this alliance')
+            if defined($target->{alliance_id}) && $target->{alliance_id} == $member->{alliance_id};
         my $inserted = $dbh->do(q{
             INSERT INTO alliance_invitations (alliance_id, character_id, invited_by) VALUES (?, ?, ?)
             ON CONFLICT(alliance_id, character_id) DO NOTHING

@@ -126,7 +126,18 @@ is_deeply(alliance($a, 'find_character', name => 'Member Pilot')->{characters},
     [{ id => $bid, name => 'Member Pilot' }], 'find character by name without exposing account data');
 ok(!alliance($alt, 'invite', target_character_id => $bid, character_id => $aid)->{ok},
     'alternate character cannot borrow administrator permissions');
-ok(!alliance($a, 'invite', target_character_id => $cid)->{ok}, 'cannot invite an allied character');
+my $cross_invite = alliance($a, 'invite', target_character_id => $cid);
+ok($cross_invite->{ok}, 'can invite a character in another alliance');
+my $cross_id = $cross_invite->{invitation}{id};
+is_deeply(alliance($c, 'invitations')->{invitations}, [{
+    id => $cross_id, alliance_id => $ito->{alliance}{id}, alliance_name => 'ITO',
+    invited_by => 'Founder Pilot!',
+}], 'allied recipient sees cross-alliance invitation');
+ok(!alliance($c, 'accept', invitation_id => $cross_id)->{ok}, 'allied recipient must leave before accepting');
+ok(alliance($c, 'decline', invitation_id => $cross_id)->{ok}, 'allied administrator can decline');
+is_deeply(alliance($c, 'invitations')->{invitations}, [], 'declined invitation removed');
+is(alliance($c, 'status')->{alliance}{id}, $other->{alliance}{id}, 'decline does not change existing membership');
+ok(!alliance($a, 'invite', target_character_id => $aid)->{ok}, 'cannot invite own alliance administrator');
 my $invite = alliance($a, 'invite', target_character_id => $bid);
 ok($invite->{ok}, 'administrator invites character');
 my $iid = $invite->{invitation}{id};
@@ -216,8 +227,13 @@ ok(!alliance($desktop, 'status')->{alliance}, 'desktop sees same removal without
 my $rejoin = alliance($a, 'invite', target_character_id => $bid)->{invitation}{id};
 ok(alliance($b, 'accept', invitation_id => $rejoin)->{ok}, 'removed member may rejoin');
 is_deeply(alliance($b, 'status')->{alliance}{permissions}, ['asteroid_read', 'asteroid_write', 'presence_read', 'sighting_receive', 'sighting_report', 'standing_read'], 'rejoining does not restore removed grants');
-ok(alliance($b, 'leave')->{ok}, 'member leaves again');
+ok(!alliance($a, 'invite', target_character_id => $bid)->{ok}, 'cannot invite a current member of same alliance');
 my $invited_again = alliance($c, 'invite', target_character_id => $bid)->{invitation}{id};
+ok($invited_again, 'other alliance can invite current member');
+ok(!alliance($b, 'accept', invitation_id => $invited_again)->{ok}, 'cannot accept while allied');
+is(alliance($b, 'invitations')->{invitations}[0]{id}, $invited_again, 'failed acceptance preserves invite');
+ok(alliance($b, 'leave')->{ok}, 'member leaves again');
+is(alliance($b, 'invitations')->{invitations}[0]{id}, $invited_again, 'invite survives leaving');
 ok(alliance($desktop, 'accept', invitation_id => $invited_again)->{ok},
     'desktop can accept without affecting game character selection');
 is(alliance($b, 'status')->{alliance}{id}, $other->{alliance}{id}, 'game session sees new alliance');

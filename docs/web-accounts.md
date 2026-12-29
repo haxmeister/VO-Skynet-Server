@@ -142,7 +142,10 @@ character lookup, invite, invitations, accept and decline. The
 service methods all take the website token, a hash of fields containing
 the selected character ID, and a callback. The player ID always comes
 from the website session. The worker checks ownership, invitation
-permission and the intended recipient. Accepting uses the same live
+permission and the intended recipient. Characters may receive and
+decline invitations while allied. They must leave before accepting.
+Invitations survive leaving an alliance. Sending an invitation to a
+member of the sender's own alliance is rejected. Accepting uses the same live
 membership settlement as creating an alliance. No new tables or game
 RPCs are needed.
 

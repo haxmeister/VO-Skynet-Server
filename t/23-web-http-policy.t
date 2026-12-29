@@ -78,6 +78,7 @@ use Skynet::Web::HTTP;
     }
     sub alliance_invite ($self, $token, $params, $cb) {
         return $cb->({ ok => 0, error => 'Alliance invitation permission required' }) if $params->{character_id} == 12;
+        return $cb->({ ok => 0, error => 'Target already belongs to this alliance' }) if $params->{target_character_id} == 11;
         $cb->({ ok => 1, result => { invitation => { id => 17, alliance_id => 5, character_id => 12, private => 'secret' } } });
     }
     sub alliance_invitations ($self, $token, $params, $cb) {
@@ -292,6 +293,11 @@ for my $case (
 }
 is(status(request(path => '/api/alliance/invite', body => '{"character_id":12,"target_character_id":99}', headers => \%invite_headers)),
     403, 'invitation permission failure mapped');
+my $same_alliance_invite = request(path => '/api/alliance/invite',
+    body => '{"character_id":11,"target_character_id":11}', headers => \%invite_headers);
+is(status($same_alliance_invite), 409, 'same alliance invitation conflict');
+is(Skynet::Protocol::decode($same_alliance_invite->{reply}{body})->{error},
+    'Target already belongs to this alliance', 'same alliance error text is preserved');
 is(status(request(path => '/api/alliance/decline', body => '{"character_id":12,"invitation_id":99}', headers => \%invite_headers)),
     404, 'unknown invitation mapped');
 

@@ -26,6 +26,7 @@ let verifiedEmail = null, pendingEmail = valid.email;
 let websitePassword = valid.web_password;
 let characters = [];
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
+let traderInvitations = [];
 
 (async () => {
   const browser = await chromium.launch({
@@ -83,18 +84,30 @@ let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", in
           .map(entry => ({ id: entry.id, name: entry.name, role: entry.alliance_role })) });
       }
       if (path === '/api/alliance/invitations') {
-        return answer(200, { invitations: fields.character_id === '13' ? invitations : [] });
+        return answer(200, { invitations: fields.character_id === '13' ? invitations : fields.character_id === '12' ? traderInvitations : [] });
       }
       if (path === '/api/alliance/find-character') {
-        assert.deepEqual(fields, { character_id: '11', name: 'Explorer' });
-        return answer(200, { characters: [{ id: 13, name: 'Explorer' }] });
+        assert.equal(fields.character_id, '11');
+        assert.ok(['Explorer', 'Trader'].includes(fields.name));
+        return answer(200, { characters: [{ id: fields.name === 'Explorer' ? 13 : 12, name: fields.name }] });
       }
       if (path === '/api/alliance/invite') {
+        if (fields.target_character_id === 12) {
+          assert.deepEqual(fields, { character_id: '11', target_character_id: 12 });
+          assert.equal(characters.find(entry => entry.id === 12).alliance_id, 6);
+          traderInvitations.push({ id: 23, alliance_id: 5, alliance_name: 'ITO', invited_by: 'Miner' });
+          return answer(201, { invitation: { id: 23, alliance_id: 5, character_id: 12 } });
+        }
         assert.deepEqual(fields, { character_id: '11', target_character_id: 13 });
         invitations.push({ id: 22, alliance_id: 5, alliance_name: 'ITO', invited_by: 'Miner' });
         return answer(201, { invitation: { id: 22, alliance_id: 5, character_id: 13 } });
       }
       if (path === '/api/alliance/decline') {
+        if (fields.character_id === '12') {
+          assert.deepEqual(fields, { character_id: '12', invitation_id: 23 });
+          traderInvitations = [];
+          return answer(200);
+        }
         assert.deepEqual(fields, { character_id: '13', invitation_id: 21 });
         invitations = invitations.filter(entry => entry.id !== 21);
         return answer(200);
@@ -102,6 +115,7 @@ let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", in
       if (path === '/api/alliance/accept') {
         assert.deepEqual(fields, { character_id: '13', invitation_id: 22 });
         const character = characters.find(entry => entry.id === 13);
+        assert.equal(character.alliance_id, null);
         Object.assign(character, { alliance_id: 5, alliance_name: 'ITO', alliance_role: 'member' });
         invitations = [];
         return answer(200, { alliance: { id: 5, name: 'ITO', role: 'member', admin_character_id: 11 } });
@@ -247,7 +261,8 @@ let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", in
     await text('#notice', 'Alliance joined');
     await text('#alliance-role', 'Member');
     assert.equal(await page.locator('#alliance-invite-section').isVisible(), false);
-    assert.equal(await page.locator('#alliance-invitations').isVisible(), false);
+    await visible(page.locator('#alliance-invitations'));
+    await text('#invitation-status', 'No pending invitations');
     await text('#alliance-member-list', 'Miner');
     await visible(page.locator('#alliance-leave'));
     assert.equal(await page.locator('#alliance-member-list button').count(), 0);
@@ -285,6 +300,21 @@ let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", in
     await fill('#alliance-create-form', { name: 'Traders' });
     await page.locator('#alliance-create-form button[type=submit]').click();
     await text('#notice', 'Alliance created');
+    await text('#alliance-name', 'Traders');
+    await page.locator('#character-select').selectOption('11');
+    await visible(page.locator('#alliance-invite-section'));
+    await fill('#alliance-find-form', { name: 'Trader' });
+    await page.locator('#alliance-find-form button[type=submit]').click();
+    await text('#alliance-find-results', 'Trader (ID 12)');
+    await page.locator('#alliance-find-results button').click();
+    await text('#notice', 'Invitation sent');
+    await page.locator('#character-select').selectOption('12');
+    await text('#invitation-list', 'ITO');
+    await text('#invitation-status', 'Leave your current alliance before accepting');
+    assert.equal(await page.locator('#invitation-list').getByRole('button', { name: 'Accept' }).count(), 0);
+    await page.locator('#invitation-list').getByRole('button', { name: 'Decline' }).click();
+    await text('#notice', 'Invitation declined');
+    await text('#invitation-status', 'No pending invitations');
     await text('#alliance-name', 'Traders');
     await text('#alliance-role', 'Administrator');
     assert.equal(await page.locator('#alliance-create-form').isVisible(), false);

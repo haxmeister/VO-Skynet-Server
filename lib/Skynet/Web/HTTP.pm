@@ -173,7 +173,7 @@ sub _failure ($tx, $action, $reply) {
             if $error eq 'Alliance name already in use'
             || $error eq 'Character already belongs to an alliance'
             || $error eq 'Membership change pending'
-            || $error eq 'Target already belongs to an alliance' || $error eq 'Invitation already exists'
+            || $error eq 'Target already belongs to this alliance' || $error eq 'Invitation already exists'
             || $error eq 'Character is not in an alliance' || $error eq 'Cannot remove the administrator'
             || $error eq 'Administrator cannot leave until administration is transferred';
         return _error($tx, 400, $error)

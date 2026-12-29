@@ -47,9 +47,12 @@ If the game is connected, its server-side membership is updated too.
 An administrator or member with invitation permission can use **Invite
 a character** to find an exact character name and send an invitation.
 If several characters have the same name, choose the correct character
-ID. An unallied character can accept or decline an invitation on the
-same page. Accepting joins that alliance, grants the usual member
-permissions, and clears the character's remaining invitations.
+ID. You can invite characters who belong to another alliance, but not
+members of your own. Every character can view and decline pending
+invitations. An allied character must leave their current alliance
+before accepting; the invitation remains available after leaving.
+Accepting joins that alliance, grants the usual member permissions,
+and clears the character's remaining invitations.
 
 The **Members** list is available to every member of an alliance. Regular
 members can leave using **Leave alliance**. Only the administrator can
@@ -170,11 +173,13 @@ Status gives the current alliance and effective permissions, or null
 when unallied. It also returns a `members` array with each member's
 `id`, `name` and `role` (empty when unallied). Lookup returns exact-name matches with only character
 IDs and names. Sending an invitation requires invitation permission
-and an unallied target; success returns HTTP 201 with the invitation
+and a target outside the sender's alliance; success returns HTTP 201 with the invitation
 ID, target character ID and alliance ID. Invitations lists only those
 addressed to the selected character (ID, alliance ID and name, inviter
-name). Accept and decline require the invitation ID addressed to that
-character. Accept returns the joined alliance; decline returns an empty
+name), even if the character belongs to an alliance. Accept and decline
+require the invitation ID addressed to that character. Accept requires
+the character to have no current alliance; decline works regardless of
+membership. Accept returns the joined alliance; decline returns an empty
 result. Missing permission returns 403; unknown or inaccessible
 characters or invitations return 404; duplicate invitations or existing
 memberships return 409. Refresh after an uncertain result.

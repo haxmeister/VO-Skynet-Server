@@ -488,7 +488,7 @@ function allianceError(error) {
   const allowed = [
     'Alliance invitation permission required', 'Invitation not found', 'Target character not found',
     'Character not found on this account', 'Character already belongs to an alliance',
-    'Target already belongs to an alliance', 'Invitation already exists', 'Membership change pending',
+    'Target already belongs to this alliance', 'Invitation already exists', 'Membership change pending',
     'Character name required', 'Invalid target_character_id', 'Invalid invitation_id',
     'Alliance administrator required', 'Target is not a member of this alliance',
     'Character is not in an alliance', 'Cannot remove the administrator',
@@ -564,27 +564,37 @@ async function loadAlliance() {
   clearAllianceControls();
   const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
   if (!character) return;
+  // Invitations are independent of current membership. Always show the
+  // inbox so an allied player can decline without leaving their alliance.
   try {
-    if (character.alliance_id == null) {
-      const result = await api('/api/alliance/invitations', { character_id: selectedCharacter });
-      const list = byId('invitation-list');
-      for (const invitation of result.invitations) {
-        list.append(allianceRow(invitation.alliance_name + ' — invited by ' + invitation.invited_by,
-          allianceButton('Accept', () => changeInvitation('accept', invitation.id)),
-          allianceButton('Decline', () => changeInvitation('decline', invitation.id), true)));
+    const result = await api('/api/alliance/invitations', { character_id: selectedCharacter });
+    const list = byId('invitation-list');
+    for (const invitation of result.invitations) {
+      const buttons = [];
+      if (character.alliance_id == null) {
+        buttons.push(allianceButton('Accept', () => changeInvitation('accept', invitation.id)));
       }
-      byId('invitation-status').textContent = result.invitations.length ? '' : 'No pending invitations.';
-      byId('alliance-invitations').hidden = false;
-    } else {
-      const result = await api('/api/alliance/status', { character_id: selectedCharacter });
-      if (!result.alliance || String(result.alliance.id) !== String(character.alliance_id)) {
-        byId('alliance-extra-status').textContent = 'Membership changed. Refresh the alliance.';
-        byId('alliance-extra-status').hidden = false;
-        return;
-      }
-      renderRoster(result);
-      byId('alliance-invite-section').hidden = !result.alliance.permissions.includes('invite');
+      buttons.push(allianceButton('Decline', () => changeInvitation('decline', invitation.id), true));
+      list.append(allianceRow(invitation.alliance_name + ' — invited by ' + invitation.invited_by, ...buttons));
     }
+    byId('invitation-status').textContent = !result.invitations.length ? 'No pending invitations.'
+      : character.alliance_id == null ? '' : 'Leave your current alliance before accepting an invitation.';
+    byId('alliance-invitations').hidden = false;
+  } catch (error) {
+    if (error.status === 401) throw error;
+    byId('invitation-status').textContent = 'Invitations could not be loaded. Refresh to try again.';
+    byId('alliance-invitations').hidden = false;
+  }
+  if (character.alliance_id == null) return;
+  try {
+    const result = await api('/api/alliance/status', { character_id: selectedCharacter });
+    if (!result.alliance || String(result.alliance.id) !== String(character.alliance_id)) {
+      byId('alliance-extra-status').textContent = 'Membership changed. Refresh the alliance.';
+      byId('alliance-extra-status').hidden = false;
+      return;
+    }
+    renderRoster(result);
+    byId('alliance-invite-section').hidden = !result.alliance.permissions.includes('invite');
   } catch (error) {
     if (error.status === 401) throw error;
     byId('alliance-extra-status').textContent = 'Alliance details could not be loaded. Refresh to try again.';

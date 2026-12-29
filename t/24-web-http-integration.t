@@ -225,6 +225,8 @@ my $invitation_fixture = DBI->connect("dbi:SQLite:dbname=$path", '', '', { Raise
 $invitation_fixture->sqlite_busy_timeout(1000);
 $invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Invitee');
 my $invitee = $invitation_fixture->sqlite_last_insert_rowid;
+$invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Other Leader');
+my $other_leader = $invitation_fixture->sqlite_last_insert_rowid;
 $invitation_fixture->disconnect;
 my %invite_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.33');
 my $creator_id = $logged_in->{character}{id};
@@ -255,8 +257,28 @@ is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %invi
     409, 'real HTTP administrator cannot leave');
 is(request('POST', '/api/alliance/remove', { character_id => $invitee, target_character_id => $creator_id }, %invite_http)->{status},
     403, 'real HTTP regular member cannot remove');
+my $second_alliance = request('POST', '/api/alliance/create', { character_id => $other_leader,
+    name => 'Other HTTP Alliance' }, %invite_http);
+is($second_alliance->{status}, 201, 'second alliance created');
+my $cross = request('POST', '/api/alliance/invite', { character_id => $other_leader, target_character_id => $invitee }, %invite_http);
+is($cross->{status}, 201, 'real HTTP invitation to allied character succeeds');
+my $cross_id = $cross->{body}{result}{invitation}{id};
+is(request('POST', '/api/alliance/invitations', { character_id => $invitee }, %invite_http)
+    ->{body}{result}{invitations}[0]{id}, $cross_id, 'allied character sees pending invitation');
+is(request('POST', '/api/alliance/accept', { character_id => $invitee, invitation_id => $cross_id }, %invite_http)->{status},
+    409, 'allied recipient cannot accept yet');
+is(request('POST', '/api/alliance/decline', { character_id => $invitee, invitation_id => $cross_id }, %invite_http)->{status},
+    200, 'allied recipient may decline via HTTP');
+is(request('POST', '/api/alliance/status', { character_id => $invitee }, %invite_http)
+    ->{body}{result}{alliance}{id}, $created_alliance->{id}, 'decline leaves membership unchanged');
+$cross = request('POST', '/api/alliance/invite', { character_id => $other_leader, target_character_id => $invitee }, %invite_http);
+$cross_id = $cross->{body}{result}{invitation}{id};
 is(request('POST', '/api/alliance/leave', { character_id => $invitee }, %invite_http)->{status},
     200, 'real HTTP member leaves');
+is(request('POST', '/api/alliance/invitations', { character_id => $invitee }, %invite_http)
+    ->{body}{result}{invitations}[0]{id}, $cross_id, 'cross-alliance invitation survives leaving');
+is(request('POST', '/api/alliance/decline', { character_id => $invitee, invitation_id => $cross_id }, %invite_http)->{status},
+    200, 'former member can decline retained invitation');
 $sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
 $sent_id = $sent_invite->{body}{result}{invitation}{id};
 is(request('POST', '/api/alliance/accept', { character_id => $invitee, invitation_id => $sent_id }, %invite_http)->{status},

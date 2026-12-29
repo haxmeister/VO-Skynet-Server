@@ -235,10 +235,38 @@ send_messages({ action => 'account.login', username => 'OtherGame',
     password => 'other game passphrase', character_name => 'Miner' });
 is(receive()->{character}{id}, $other_miner, 'member now online');
 is($server->active_character($other_miner)->alliance_id, $alliance, 'live member initially allied');
+my $outside_alliance = $offline_created->{result}{alliance}{id};
+my $cross_invite = web_call('alliance_invite', $fresh, {
+    character_id => $explorer, target_character_id => $other_miner,
+});
+ok($cross_invite->{ok}, 'website invites member of another alliance');
+my $cross_id = $cross_invite->{result}{invitation}{id};
+is_deeply(web_call('alliance_invitations', $other_token, { character_id => $other_miner })->{result}{invitations},
+    [{ id => $cross_id, alliance_id => $outside_alliance, alliance_name => 'Offline Alliance', invited_by => 'Explorer' }],
+    'allied recipient sees cross-alliance invitation');
+is(web_call('alliance_accept', $other_token, { character_id => $other_miner, invitation_id => $cross_id })->{error},
+    'Character already belongs to an alliance', 'allied character cannot accept yet');
+ok(web_call('alliance_decline', $other_token, { character_id => $other_miner, invitation_id => $cross_id })->{ok},
+    'allied character can decline');
+is_deeply(web_call('alliance_invitations', $other_token, { character_id => $other_miner })->{result}{invitations},
+    [], 'declined invitation disappears');
+is($server->active_character($other_miner)->alliance_id, $alliance, 'decline leaves live membership untouched');
+is(web_call('alliance_invite', $fresh, { character_id => $miner, target_character_id => $other_miner })->{error},
+    'Target already belongs to this alliance', 'same alliance invitation remains forbidden');
+$cross_invite = web_call('alliance_invite', $fresh, { character_id => $explorer, target_character_id => $other_miner });
+ok($cross_invite->{ok}, 'other alliance can invite again after decline');
+$cross_id = $cross_invite->{result}{invitation}{id};
 ok(web_call('alliance_leave', $other_token, { character_id => $other_miner })->{ok},
     'online member leaves through website');
 is($server->active_character($other_miner)->alliance_id, undef, 'leave clears live membership');
 is(web_call('characters', $other_token)->{result}{characters}[0]{alliance_id}, undef, 'leave clears stored membership');
+is(web_call('alliance_invitations', $other_token, { character_id => $other_miner })->{result}{invitations}[0]{id},
+    $cross_id, 'cross-alliance invitation survives leaving');
+ok(web_call('alliance_accept', $other_token, { character_id => $other_miner, invitation_id => $cross_id })->{ok},
+    'former member can accept pending cross-alliance invitation');
+is($server->active_character($other_miner)->alliance_id, $outside_alliance, 'live character joins new alliance');
+ok(web_call('alliance_remove', $fresh, { character_id => $explorer, target_character_id => $other_miner })->{ok},
+    'new alliance administrator removes member');
 my $again = web_call('alliance_invite', $fresh, { character_id => $miner, target_character_id => $other_miner });
 ok($again->{ok}, 'invite former member again');
 ok(web_call('alliance_accept', $other_token, { character_id => $other_miner,
