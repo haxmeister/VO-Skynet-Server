@@ -180,7 +180,9 @@ table linked to the existing player ID. The `players` username and password
 hash remain game-only. Migration does not grant website access to any
 existing account. Version 13 adds `player_web_email` with separate verified
 and pending addresses, a verification token hash and its expiry. No existing
-credentials or permissions change.
+credentials or permissions change. Version 14 adds separate password reset
+token hashes and expiration times to that table. Recovery changes only the
+website password and revokes that player's website sessions.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.

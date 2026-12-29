@@ -36,6 +36,7 @@ my $html = <<'HTML';
         <label>Website password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
         <button type="submit">Sign in</button>
       </form>
+      <button type="button" class="link refresh" id="show-forgot">Forgot password?</button>
       <div class="switch">New to Skynet? <button type="button" class="link" id="show-register">Create an account</button></div>
     </section>
     <section id="register" class="panel wide" aria-labelledby="register-title" hidden>
@@ -45,7 +46,7 @@ my $html = <<'HTML';
         <div class="credentials">
           <fieldset>
             <legend>Website login</legend>
-            <p>Use this only on the secure account website. Never enter it in the game. Keep it safe: website password recovery is not available yet.</p>
+            <p>Use this only on the secure account website. Never enter it in the game. Verify your email address so you can recover this password if needed.</p>
             <label>Email address<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
             <label>Website username<input name="web_username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
             <label>Website password<input name="web_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
@@ -101,6 +102,27 @@ my $html = <<'HTML';
       <p>Confirm this email address for the Skynet account that requested the link. If you did not request it, do not continue.</p>
       <button type="button" id="verify-confirm">Verify email</button>
       <button type="button" class="link" id="verify-cancel">Return to account</button>
+    </section>
+    <section id="forgot" class="panel" aria-labelledby="forgot-title" hidden>
+      <h1 id="forgot-title" tabindex="-1">Forgot password?</h1>
+      <p>Enter your website username and verified email address.</p>
+      <form id="forgot-form" method="post" action="/api/account/password/request">
+        <label>Website username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
+        <label>Verified email address<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+        <button type="submit">Send reset link</button>
+      </form>
+      <div class="switch"><button type="button" class="link" id="forgot-cancel">Return to sign in</button></div>
+    </section>
+    <section id="reset" class="panel" aria-labelledby="reset-title" hidden>
+      <h1 id="reset-title" tabindex="-1">Reset website password</h1>
+      <p>Choose a new website password of 10–256 characters. Your game login will not change.</p>
+      <form id="reset-form" method="post" action="/api/account/password/reset">
+        <label>New website password<input name="web_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+        <label>Confirm website password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+        <p class="warning">Use a different password from your game or Vendetta Online login.</p>
+        <button type="submit">Save new password</button>
+      </form>
+      <div class="switch"><button type="button" class="link" id="reset-cancel">Return to sign in</button></div>
     </section>
   </main>
   <footer>Skynet for Vendetta Online</footer>
@@ -171,11 +193,12 @@ my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const panels = ['loading', 'login', 'register', 'account', 'verify'];
-const forms = ['login-form', 'register-form', 'change-form', 'email-form'].map(byId);
+const panels = ['loading', 'login', 'register', 'account', 'verify', 'forgot', 'reset'];
+const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
 let verificationToken;
+let resetToken;
 
 function message(text = '', kind = 'info') {
   notice.textContent = text;
@@ -240,6 +263,12 @@ function errorText(error, action) {
   if (error.status === 403) return action === 'change' || action === 'email'
     ? 'Website authentication failed. Check your current website password.'
     : 'The request was not authorized. Reload the page and try again.';
+  if (action === 'reset') {
+    if (error.status === 410) return 'This reset link is invalid, expired or already used. Request another link.';
+    if (error.status === 409) return 'Choose a password different from your old website and game passwords.';
+    if (error.status === 400) return 'Use a password of 10–256 characters.';
+    return 'The reset could not be confirmed. Try signing in with your new password before requesting another link.';
+  }
   if (error.status === 409) return 'Those credentials could not be used. Try another username or password.';
   if (error.status === 400) {
     if (action === 'verify') return 'This verification link is invalid, expired or already used. Sign in to request a new one.';
@@ -314,6 +343,42 @@ submit(byId('login-form'), fields => run(async () => {
     await readAccount({ expired: true });
   } catch (error) { message(errorText(error, 'login'), 'error'); }
 }));
+
+// A reset request always displays the same acknowledgement.
+submit(byId('forgot-form'), fields => run(async () => {
+  message();
+  try {
+    await api('/api/account/password/request', fields);
+    byId('login-form').elements.username.value = fields.username;
+    byId('forgot-form').reset();
+    show('login');
+    message('If those details match a verified account, a password reset link will be sent. Check your inbox and junk folder.');
+  } catch (error) { message(errorText(error, 'forgot'), 'error'); }
+}));
+
+submit(byId('reset-form'), fields => {
+  if (!resetToken) return;
+  if (fields.web_password !== fields.confirm_password) {
+    message('The website password confirmation does not match.', 'error');
+    return;
+  }
+  run(async () => {
+    message();
+    clearPasswords();
+    try {
+      await api('/api/account/password/reset', { token: resetToken, web_password: fields.web_password });
+      resetToken = undefined;
+      show('login');
+      message('Website password reset. Sign in with your new password.');
+    } catch (error) {
+      if (error.status === 410) {
+        resetToken = undefined;
+        show('forgot');
+      }
+      message(errorText(error, 'reset'), 'error');
+    }
+  });
+});
 
 submit(byId('register-form'), fields => {
   if (fields.web_password !== fields.confirm_password) {
@@ -411,6 +476,17 @@ byId('logout').addEventListener('click', () => run(async () => {
     message('Signed out.');
   } catch (error) { message(errorText(error, 'logout'), 'error'); }
 }));
+byId('show-forgot').addEventListener('click', () => {
+  if (busy) return;
+  byId('forgot-form').elements.username.value = byId('login-form').elements.username.value;
+  switchTo('forgot');
+});
+byId('forgot-cancel').addEventListener('click', () => switchTo('login'));
+byId('reset-cancel').addEventListener('click', () => {
+  if (busy) return;
+  resetToken = undefined;
+  switchTo('login');
+});
 byId('show-register').addEventListener('click', () => switchTo('register'));
 byId('show-login').addEventListener('click', () => switchTo('login'));
 byId('retry').addEventListener('click', () => run(async () => {
@@ -433,13 +509,18 @@ window.addEventListener('pageshow', event => {
 // Links place the secret in the fragment, which is not sent in an HTTP URL.
 // Remove it immediately and wait for an intentional click before redeeming.
 window.addEventListener('hashchange', () => {
-  if (/^#verify=[0-9a-f]{64}$/.test(window.location.hash)) window.location.reload();
+  if (/^#(?:verify|reset)=[0-9a-f]{64}$/.test(window.location.hash)) window.location.reload();
 });
-const verification = /^#verify=([0-9a-f]{64})$/.exec(window.location.hash);
-if (verification) {
-  verificationToken = verification[1];
+const recovery = /^#(verify|reset)=([0-9a-f]{64})$/.exec(window.location.hash);
+if (recovery) {
   history.replaceState(null, '', '/');
-  show('verify');
+  if (recovery[1] === 'verify') {
+    verificationToken = recovery[2];
+    show('verify');
+  } else {
+    resetToken = recovery[2];
+    show('reset');
+  }
 } else {
   show('loading');
   run(() => readAccount());

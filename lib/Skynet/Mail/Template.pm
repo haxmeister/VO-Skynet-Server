@@ -72,7 +72,7 @@ sub message (%option) {
     } elsif ($kind eq 'reset') {
         ($subject, $heading, $body, $button, $note) = (
             'Reset your Skynet website password', 'Reset your website password',
-            'Follow the link below to choose a new website password. Your game password will not change.',
+            'Follow the link below to choose a new website password. This link expires in 30 minutes and can be used only once. Your game password will not change.',
             'Reset password', 'If you did not request this, you can ignore this message.',
         );
     } else {

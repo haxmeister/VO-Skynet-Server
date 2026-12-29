@@ -164,6 +164,13 @@ sub _failure ($tx, $action, $reply) {
     return _error($tx, 401, 'Invalid username or password') if $action eq 'login';
     return _error($tx, 403, 'Website authentication failed') if $error eq 'Website authentication failed';
     return _error($tx, 400, 'Invalid or expired verification link') if $action eq 'verify_email';
+    if ($action eq 'reset_password') {
+        return _error($tx, 410, 'Invalid or expired password reset link')
+            if $error eq 'Invalid or expired password reset link';
+        return _error($tx, 409, 'Choose a password different from your old website and game passwords')
+            if $error eq 'Choose a different website password';
+        return _error($tx, 400, 'New passwords must contain 10-256 characters');
+    }
     return _error($tx, 400, 'Invalid email address') if $error eq 'Invalid email address';
     return _error($tx, 409, 'Unable to use those account credentials')
         if $error =~ /(?:already in use|already exist|could not be changed)/;
@@ -210,8 +217,8 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
     elsif ($action eq 'request_email') {
         $safe{verification_queued} = $result->{verification_queued} ? 1 : 0;
     }
-    elsif ($action eq 'verify_email') {
-        # The token never returns account data or a session.
+    elsif ($action eq 'verify_email' || $action eq 'request_password_reset' || $action eq 'reset_password') {
+        # Token operations never return account data or a session.
     }
     else {
         @safe{qw(player_id web_username)} = @$result{qw(player_id username)};
@@ -244,6 +251,8 @@ sub handle ($self, $tx, $req) {
         '/api/account/game-credentials' => ['POST', 'change'],
         '/api/account/email' => ['POST', 'request_email'],
         '/api/account/email/verify' => ['POST', 'verify_email'],
+        '/api/account/password/request' => ['POST', 'request_password_reset'],
+        '/api/account/password/reset' => ['POST', 'reset_password'],
         '/api/account/logout' => ['POST', 'logout'],
     );
     my $route = $routes{$req->target} or return _error($tx, 404, 'Not found');
@@ -282,7 +291,9 @@ sub handle ($self, $tx, $req) {
             : $action eq 'login' ? qw(username password)
             : $action eq 'change' ? qw(web_password game_username game_password)
             : $action eq 'request_email' ? qw(email web_password)
-            : $action eq 'verify_email' ? qw(token) : ();
+            : $action eq 'verify_email' ? qw(token)
+            : $action eq 'request_password_reset' ? qw(username email)
+            : $action eq 'reset_password' ? qw(token web_password) : ();
         return _error($tx, 400, 'Unexpected account field') if grep { !$allowed{$_} } keys %$fields;
     }
     else {
@@ -314,7 +325,15 @@ sub handle ($self, $tx, $req) {
     elsif ($action eq 'request_email') {
         @auth_rules = (["email-ip:$ip", 3, 600], ['email-session:' . sha256_hex($token), 3, 600]);
     }
-    return _limited($tx, ($action eq 'register' || $action eq 'request_email') ? 600 : 60)
+    elsif ($action eq 'request_password_reset') {
+        my $name = $fields->{username};
+        $name = defined($name) && !ref($name) && $name =~ /\A[A-Za-z0-9_]{3,32}\z/ ? lc($name) : 'invalid';
+        @auth_rules = (["reset-request-ip:$ip", 3, 600], ["reset-request-name:$name", 3, 600]);
+    }
+    elsif ($action eq 'reset_password') {
+        @auth_rules = (["reset-ip:$ip", 5, 60]);
+    }
+    return _limited($tx, ($action eq 'register' || $action eq 'request_email' || $action eq 'request_password_reset') ? 600 : 60)
         if @auth_rules && !$self->_allow(['auth', 40, 60], @auth_rules);
 
     # The worker returns asynchronously. Hold the transaction until completion;
@@ -331,6 +350,12 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'verify_email') {
         $accounts->verify_email($fields, $cb);
+    }
+    elsif ($action eq 'request_password_reset') {
+        $accounts->request_password_reset($fields, $cb);
+    }
+    elsif ($action eq 'reset_password') {
+        $accounts->reset_password($fields, $cb);
     }
     elsif ($action eq 'login') {
         $accounts->login($fields, $cb);

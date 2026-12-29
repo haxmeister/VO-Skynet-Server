@@ -72,7 +72,11 @@ arrive, sign in and request another. The previously verified address
 remains in place until the replacement is verified. See
 [website accounts](web-accounts.md) for details.
 
-Password recovery is not enabled yet.
+Players with a verified email address can use **Forgot password?** on
+the login page. The reset email uses the same styling and contains a
+one-use link valid for 30 minutes. Requests give the same acknowledgement
+whether or not the account and address match. The sender uses the verified
+address saved in the database, not an address supplied by the request.
 
 ## Automated tests
 

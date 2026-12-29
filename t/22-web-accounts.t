@@ -97,6 +97,8 @@ send_messages(
     { action => 'private.account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.web_details', player_id => $id },
     { action => 'private.account.register_managed', web_username => 'Fake' },
+    { action => 'private.account.request_password_reset', username => 'WebOwner' },
+    { action => 'private.account.reset_password', token => 'fake' },
     { action => 'system.ping' },
 );
 is_deeply(receive(), { action => 'system.pong' }, 'website operations are not game RPCs');

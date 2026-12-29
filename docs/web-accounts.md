@@ -22,6 +22,8 @@ inside event dispatch.
 | `details` | Session token, callback | Returns the session owner's ID, usernames and verified/pending email addresses. |
 | `request_email` | Session token, fields, callback | Requires the current website password; sends a new verification link. |
 | `verify_email` | Fields, callback | Redeems a one-time email token. Does not log in. |
+| `request_password_reset` | Fields, callback | Requests a reset link for a matching website username and verified email. |
+| `reset_password` | Fields, callback | Uses a one-time reset token to change only the website password. |
 | `change_game_credentials` | Session token, fields, callback | Requires the current website password and changes only game credentials. |
 | `logout` | Session token | Ends that website session and returns `{ ok => 1 }`, even if already expired. |
 | `clear_sessions` | None | Ends all website sessions when the server stops. |
@@ -68,8 +70,33 @@ Redeeming the token promotes the pending address, removes the pending
 token and leaves the game and website credentials unchanged. A resend
 invalidates the previous link. A previously verified address remains
 verified until a new address is confirmed. The same mailbox may be used
-by more than one account; email is not a login name. Recovery will be a
-separate feature.
+by more than one account; email is not a login name.
+
+## Website password recovery
+
+The recovery request accepts `username` (website username) and `email`.
+It always returns the same acknowledgement, even if nothing matches.
+Only a matching, verified address receives mail. The database stores a
+separate SHA-256 hash of a random 256-bit reset token for 30 minutes.
+A new reset request replaces the previous token. Confirming a changed
+email address also cancels any outstanding reset link.
+
+The reset email link uses the HTTPS site with the token in a fragment.
+The page removes the fragment and asks the player to choose a new
+website password. The POST takes `token` and `web_password`. It does
+not require a website session and does not create one.
+
+The database worker checks the token, expiry and new password. The new
+password must be 10–256 characters and different from the old website
+and game passwords. It stores the new Argon2id hash and consumes the
+token in one transaction. Any pending email change is cancelled, and
+existing website sessions for that account are revoked, even if the
+browser disconnected before the database replied. If a database IPC
+failure leaves the reset target unknown, all website sessions are
+cleared as a precaution. Game logins and sessions are unchanged.
+
+If a reset result is uncertain, try signing in with the new password
+before requesting another link.
 
 ## Website sessions
 

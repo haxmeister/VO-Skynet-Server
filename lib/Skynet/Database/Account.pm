@@ -57,6 +57,13 @@ sub create_email_schema ($class, $dbh) {
     });
 }
 
+# Version 14 adds independent reset tokens to verified email records.
+sub create_reset_schema ($class, $dbh) {
+    $dbh->do('ALTER TABLE player_web_email ADD COLUMN reset_token_hash TEXT');
+    $dbh->do('ALTER TABLE player_web_email ADD COLUMN reset_expires_at INTEGER');
+    $dbh->do('CREATE UNIQUE INDEX player_web_reset_token ON player_web_email(reset_token_hash)');
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -245,11 +252,92 @@ sub verify_email ($self, $params) {
     my $changed = $self->{dbh}->do(q{
         UPDATE player_web_email
         SET verified_email = pending_email, pending_email = NULL,
-            token_hash = NULL, expires_at = NULL
+            token_hash = NULL, expires_at = NULL,
+            reset_token_hash = NULL, reset_expires_at = NULL
         WHERE token_hash = ? AND expires_at > ?
     }, undef, $hash, time);
     return { ok => 0, error => 'Invalid or expired verification link' } unless $changed > 0;
     return { ok => 1, result => {} };
+}
+
+# Only a matching website username and verified address can request a
+# reset. Return the stored address privately; never send to a supplied address.
+sub request_password_reset ($self, $params) {
+    my ($username, $email, $hash) = @$params{qw(username email reset_token_hash)};
+    my $empty = { ok => 1, result => {} };
+    return $empty unless defined($username) && !ref($username)
+        && $username =~ /\A[A-Za-z0-9_]{3,32}\z/
+        && _valid_email_request($email, $hash);
+    my $dbh = $self->{dbh};
+    my $updated = $dbh->do(q{
+        UPDATE player_web_email
+        SET reset_token_hash = ?, reset_expires_at = ?
+        WHERE player_id = (SELECT player_id FROM player_web_credentials WHERE username = ?)
+          AND verified_email = ? COLLATE NOCASE
+    }, undef, $hash, time + 1800, $username, $email);
+    return $empty unless $updated > 0;
+    my ($stored_email) = $dbh->selectrow_array(
+        'SELECT verified_email FROM player_web_email WHERE reset_token_hash = ?',
+        undef, $hash,
+    );
+    return defined($stored_email) ? { ok => 1, result => { email => $stored_email } } : $empty;
+}
+
+# Atomically replace the website password and consume the reset token.
+# Cancel outstanding email changes so a compromised old website password
+# cannot later be used to take over recovery through a pending address.
+sub reset_password ($self, $params) {
+    my ($hash, $password) = @$params{qw(reset_token_hash web_password)};
+    my $invalid = { ok => 0, error => 'Invalid or expired password reset link' };
+    return $invalid unless defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
+    return { ok => 0, error => 'New passwords must contain 10-256 characters' }
+        unless defined($password) && !ref($password) && length($password) >= 10 && length($password) <= 256;
+
+    my $dbh = $self->{dbh};
+    my $reply = $invalid;
+    $dbh->begin_work;
+    my $completed = eval {
+        my $account = $dbh->selectrow_hashref(q{
+            SELECT w.player_id, w.password_hash AS web_hash, p.password_hash AS game_hash
+            FROM player_web_email e
+            JOIN player_web_credentials w ON w.player_id = e.player_id
+            JOIN players p ON p.id = e.player_id
+            WHERE e.reset_token_hash = ? AND e.reset_expires_at > ?
+              AND e.verified_email IS NOT NULL
+        }, undef, $hash, time);
+        if ($account) {
+            my $bytes = encode_utf8($password);
+            if (argon2id_verify($account->{game_hash}, $bytes)
+                || argon2id_verify($account->{web_hash}, $bytes)) {
+                $reply = { ok => 0, error => 'Choose a different website password' };
+            } else {
+                my $new_hash = $self->_hash_password($password);
+                my $id = $account->{player_id};
+                my $consumed = $dbh->do(q{
+                    UPDATE player_web_email
+                    SET reset_token_hash = NULL, reset_expires_at = NULL,
+                        pending_email = NULL, token_hash = NULL, expires_at = NULL
+                    WHERE player_id = ? AND reset_token_hash = ? AND reset_expires_at > ?
+                }, undef, $id, $hash, time);
+                if ($consumed > 0) {
+                    my $changed = $dbh->do(q{
+                        UPDATE player_web_credentials SET password_hash = ?
+                        WHERE player_id = ? AND password_hash = ?
+                    }, undef, $new_hash, $id, $account->{web_hash});
+                    die "Website credentials changed during reset\n" unless $changed > 0;
+                    $reply = { ok => 1, result => { player_id => 0 + $id } };
+                }
+            }
+        }
+        if ($reply->{ok}) { $dbh->commit }
+        else { $dbh->rollback }
+        1;
+    };
+    unless ($completed) {
+        eval { $dbh->rollback unless $dbh->{AutoCommit} };
+        die "Website password reset failed\n";
+    }
+    return $reply;
 }
 
 # Change only the game credentials for a website-owned player.

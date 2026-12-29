@@ -52,6 +52,17 @@ use Skynet::Web::HTTP;
         push @{ $self->{calls} }, ['change', $token, $params];
         $cb->({ ok => 1, result => { player_id => 7, username => 'NewPilot' }, session_token => 'b' x 64 });
     }
+    sub request_password_reset ($self, $params, $cb) {
+        push @{ $self->{calls} }, ['request_password_reset', $params];
+        # Deliberately include private fields; the adapter must not echo them.
+        $cb->({ ok => 1, result => { email => 'private@example.org', token => 'secret' } });
+    }
+    sub reset_password ($self, $params, $cb) {
+        push @{ $self->{calls} }, ['reset_password', $params];
+        return $cb->({ ok => 0, error => 'Invalid or expired password reset link' })
+            if $params->{token} eq 'expired';
+        $cb->({ ok => 1, result => { player_id => 7, token => 'secret' } });
+    }
     sub logout ($self, $token) { push @{ $self->{logouts} }, $token; return { ok => 1 } }
 }
 
@@ -89,7 +100,7 @@ is_deeply(headers($page, 'content-type'), ['text/html; charset=utf-8'], 'HTML MI
 like($page->{reply}{body}, qr{<script src="/assets/account.js" defer></script>}, 'external script only');
 like($page->{reply}{body}, qr{<link rel="stylesheet" href="/assets/account.css">}, 'external stylesheet');
 my @new_password_inputs = $page->{reply}{body} =~ /(<input\b[^>]*autocomplete="new-password"[^>]*>)/g;
-is(scalar @new_password_inputs, 4, 'four new-password fields');
+is(scalar @new_password_inputs, 6, 'six new-password fields');
 like($_, qr/\bminlength="10"(?:\s|>)/, 'new-password field accepts 10 characters') for @new_password_inputs;
 my $csp = headers($page, 'content-security-policy')->[0];
 like($csp, qr/script-src 'self'/, 'same-origin script only');
@@ -172,6 +183,33 @@ for (1..3) {
     is(status(request(path => '/api/account/register', body => '{"web_username":"Owner"}')), 201, 'signup within rate limit');
 }
 is(status(request(path => '/api/account/register', body => '{"web_username":"Owner"}')), 429, 'signup rate limit enforced');
+
+# Recovery uses the same proxy/CSRF policy without requiring a cookie.
+my $recovery_path = '/api/account/password/request';
+my $request_body = '{"username":"Owner","email":"owner@example.org"}';
+is(status(request(path => $recovery_path, body => $request_body, headers => { Origin => 'https://other.test' })),
+    403, 'cross-origin reset request rejected');
+my $recovery = request(path => $recovery_path, body => $request_body);
+is(status($recovery), 200, 'reset request permitted without session');
+is_deeply(Skynet::Protocol::decode($recovery->{reply}{body}), { ok => 1, result => {} },
+    'generic reset acknowledgement hides private fields');
+for my $ip ('192.0.2.9', '192.0.2.10') {
+    is(status(request(path => $recovery_path, body => $request_body, headers => { 'X-Real-IP' => $ip })),
+        200, 'reset request within name limit');
+}
+is(status(request(path => $recovery_path, body => '{"username":"OWNER","email":"owner@example.org"}',
+    headers => { 'X-Real-IP' => '192.0.2.11' })), 429, 'reset request username limit spans addresses and case');
+my $reset_path = '/api/account/password/reset';
+my $reset_body = '{"token":"test","web_password":"new password"}';
+is(status(request(method => 'GET', path => $reset_path, body => '')), 405, 'GET rejected for reset');
+is(status(request(path => $reset_path, body => $reset_body, headers => { 'X-Skynet-CSRF' => undef })),
+    403, 'reset requires anti-CSRF header');
+is(status(request(path => $reset_path, body => '{"token":"expired","web_password":"new password"}')),
+    410, 'expired reset link maps to 410');
+my $reset = request(path => $reset_path, body => $reset_body);
+is(status($reset), 200, 'reset without website session');
+is_deeply(Skynet::Protocol::decode($reset->{reply}{body}), { ok => 1, result => {} }, 'reset returns no account data');
+is_deeply(headers($reset, 'set-cookie'), [], 'reset does not issue cookie');
 
 # A late successful login must not leave a usable orphan session after disconnect.
 $accounts->{delay} = 1;

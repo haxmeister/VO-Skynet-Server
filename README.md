@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 12 Skynet databases are migrated to version 13
+database. Version 1 through 13 Skynet databases are migrated to version 14
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -90,6 +90,8 @@ Version 12 adds separate website login credentials. Existing game accounts
 keep their IDs and passwords; they receive no website login automatically.
 Version 13 adds pending and verified email addresses. Existing accounts can
 add email from the account page; they are not locked out.
+Version 14 adds one-use website password reset tokens for verified email
+addresses. It does not change existing logins.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -133,7 +135,9 @@ per username and across the server.
 The [mail module](docs/mail.md) sends styled verification messages through
 msmtp without blocking the server. New website accounts supply an email
 address. Existing accounts can add or change theirs after signing in.
-Website password recovery is not enabled yet.
+Players with verified email can recover their website password using
+**Forgot password?** on the login page. Recovery does not change the game
+password or disconnect game sessions.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

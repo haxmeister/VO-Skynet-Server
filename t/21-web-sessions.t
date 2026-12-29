@@ -8,8 +8,8 @@ use Skynet::Web::Accounts;
 {
     package Local::Database;
     sub new ($class) { bless { pending => [] }, $class }
-    sub request ($self, $operation, $params, $cb) {
-        push @{ $self->{pending} }, [$operation, $params, $cb];
+    sub request ($self, $operation, $params, $cb, $settled = undef) {
+        push @{ $self->{pending} }, [$operation, $params, $cb, $settled];
         return scalar @{ $self->{pending} };
     }
     sub take ($self) { shift @{ $self->{pending} } }
@@ -197,5 +197,57 @@ is($params->{player_id}, 7, 'email change derives player ID from session');
 $cb->({ ok => 0, error => 'Website authentication failed' });
 ok(!$requested->{ok}, 'wrong website password rejected');
 is(scalar @{ $mailer->{messages} }, 1, 'failed change sends no email');
+
+# Reset requests reveal neither the match nor the delivery status.
+my $recovery;
+$service->request_password_reset({ username => 'WebOwner', email => 'wrong@example.org' },
+    sub ($reply) { $recovery = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'private.account.request_password_reset', 'recovery lookup private');
+$cb->({ ok => 1, result => {} });
+my $generic = $recovery;
+is_deeply($generic, { ok => 1, result => {} }, 'unmatched request generic');
+is(scalar @{ $mailer->{messages} }, 1, 'unmatched request sends no mail');
+$service->request_password_reset({ username => 'WebOwner', email => 'PILOT@example.org' },
+    sub ($reply) { $recovery = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+my $reset_hash = $params->{reset_token_hash};
+like($reset_hash, qr/\A[0-9a-f]{64}\z/, 'only reset token hash goes to worker');
+$cb->({ ok => 1, result => { email => 'pilot@example.org' } });
+is_deeply($recovery, $generic, 'matching request has identical reply');
+my $recovery_message = $mailer->{messages}[1];
+is($recovery_message->{to}, 'pilot@example.org', 'send only to stored verified address');
+is($recovery_message->{kind}, 'reset', 'reset template selected');
+my ($reset_token) = $recovery_message->{url} =~ m{\Ahttps://skynet\.test/#reset=([0-9a-f]{64})\z};
+ok(defined($reset_token), 'reset secret in fragment');
+is(sha256_hex($reset_token // ''), $reset_hash, 'link token matches stored digest');
+
+# A delayed committed reset revokes every session for its player, but
+# never affects other players' sessions on a confirmed success.
+my $another_session = login(7)->{session_token};
+my $other_player = login(8)->{session_token};
+my $reset_result;
+$service->reset_password({ token => $reset_token, web_password => 'different website password' },
+    sub ($reply) { $reset_result = $reply });
+my $settled;
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'private.account.reset_password', 'reset uses private operation');
+is_deeply($params, { reset_token_hash => $reset_hash, web_password => 'different website password' }, 'reset IPC has digest and new password');
+ok(ref($settled) eq 'CODE', 'settlement retained for late commit');
+$cb->({ ok => 0, error => 'Database request timed out' });
+ok(!$reset_result->{ok}, 'caller sees timeout');
+$settled->({ ok => 1, result => { player_id => 7 } }, 1);
+ok(!details($token)->{ok}, 'old target session revoked after delayed commit');
+ok(!details($another_session)->{ok}, 'all target sessions revoked');
+ok(details($other_player, 8)->{ok}, 'other account unaffected');
+
+my $uncertain = login(7)->{session_token};
+$service->reset_password({ token => $reset_token, web_password => 'different website password' },
+    sub ($reply) { $reset_result = $reply });
+($op, $params, $cb, $settled) = @{ $server->database->take };
+$settled->({ ok => 0, error => 'Database IPC failed' }, 0);
+$cb->({ ok => 0, error => 'Database IPC failed' });
+ok(!details($uncertain)->{ok}, 'uncertain commit fails closed');
+ok(!details($other_player, 8)->{ok}, 'unknown target on IPC failure invalidates all website sessions');
 
 done_testing;

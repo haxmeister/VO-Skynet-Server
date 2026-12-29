@@ -112,7 +112,7 @@ my $created = request('POST', '/api/account/register', $signup);
 is($created->{status}, 201, 'real HTTP signup');
 is($created->{body}{result}{verification_queued}, 1, 'verification was queued');
 
-sub take_email_token ($recipient) {
+sub take_email_token ($recipient, $purpose = 'verify') {
     wait_until(sub { -f "$dir/mail" }) or BAIL_OUT('Verification mail not captured');
     open my $fh, '<:raw', "$dir/mail" or die $!;
     my $mail = do { local $/; <$fh> };
@@ -120,7 +120,7 @@ sub take_email_token ($recipient) {
     unlink "$dir/mail" or die $!;
     like($mail, qr/To: <\Q$recipient\E>/, 'verification mail recipient');
     my ($encoded) = $mail =~ /Content-Type: text\/plain[^\r]*\r\nContent-Transfer-Encoding: base64\r\n\r\n(.*?)--skynet_multipart_alternative/s;
-    my ($token) = decode_base64($encoded // '') =~ m{https://skynet\.test/#verify=([0-9a-f]{64})};
+    my ($token) = decode_base64($encoded // '') =~ m{https://skynet\.test/#\Q$purpose\E=([0-9a-f]{64})};
     ok(defined($token), 'email contains verification token at configured HTTPS origin');
     return $token // BAIL_OUT('No verification token in message');
 }
@@ -197,6 +197,63 @@ ok(wait_until(sub {
 }), 'game login replied') or BAIL_OUT('No game login result');
 my $logged_in = take_message(\$input);
 is($logged_in->{player}{id}, $id, 'website signup authenticates on the public game listener');
+
+# Recovery must not expose account existence or change game credentials.
+my $second_login = request('POST', '/api/account/login', {
+    username => 'WebPilot', password => $signup->{web_password},
+});
+is($second_login->{status}, 200, 'second website session created');
+my $second_cookie = $second_login->{cookie};
+my $reset_request = { username => 'WebPilot', email => $signup->{email} };
+my $unknown = request('POST', '/api/account/password/request', { %$reset_request, username => 'Unknown' });
+my $wrong_email = request('POST', '/api/account/password/request', { %$reset_request, email => 'wrong@example.org' });
+is($unknown->{status}, 200, 'unknown account gets generic response');
+is_deeply($unknown->{body}, $wrong_email->{body}, 'incorrect address gets same response');
+my $reset_mail = request('POST', '/api/account/password/request', $reset_request);
+is($reset_mail->{status}, 200, 'reset request accepted');
+is_deeply($reset_mail->{body}, $unknown->{body}, 'valid and invalid requests have identical JSON');
+ok(!defined($reset_mail->{cookie}), 'reset request does not issue session');
+my $reset_token = take_email_token($signup->{email}, 'reset');
+is(request('POST', '/api/account/password/request', $reset_request)->{status}, 429, 'reset requests rate limited');
+my $new_web_password = 'NewWebPass123';
+my $reset_fields = { token => $reset_token, web_password => $new_web_password };
+is(request('GET', '/api/account/password/reset')->{status}, 405, 'GET does not consume reset token');
+is(request('POST', '/api/account/password/reset', $reset_fields, Origin => 'https://elsewhere.test')->{status},
+    403, 'cross-origin reset rejected');
+is(request('POST', '/api/account/password/reset', { %$reset_fields, token => '0' x 64 })->{status},
+    410, 'unknown reset token rejected');
+is(request('POST', '/api/account/password/reset', { %$reset_fields, web_password => $signup->{game_password} })->{status},
+    409, 'game password cannot become website password');
+my $reset = request('POST', '/api/account/password/reset', $reset_fields);
+is($reset->{status}, 200, 'website password reset via email');
+is_deeply($reset->{body}{result}, {}, 'reset returns no account data');
+ok(!defined($reset->{cookie}), 'reset does not log in');
+is(request('POST', '/api/account/password/reset', $reset_fields)->{status},
+    410, 'reset link single use');
+is(request('GET', '/api/account', undef, Cookie => $cookie)->{status}, 401, 'first website session revoked');
+is(request('GET', '/api/account', undef, Cookie => $second_cookie)->{status}, 401, 'second website session revoked');
+is(request('POST', '/api/account/login', { username => 'WebPilot', password => $signup->{web_password} })->{status},
+    401, 'old website password rejected');
+my $new_login = request('POST', '/api/account/login', { username => 'WebPilot', password => $new_web_password });
+is($new_login->{status}, 200, 'new website password works');
+$cookie = $new_login->{cookie};
+$signup->{web_password} = $new_web_password;
+my $after_reset = request('GET', '/api/account', undef, Cookie => $cookie)->{body}{result};
+is($after_reset->{pending_email}, undef, 'pending email change cancelled');
+is($after_reset->{email}, $signup->{email}, 'verified email preserved');
+is($after_reset->{game_username}, 'GamePilot', 'game username preserved');
+is($server->connection_count, 1, 'existing game session remains connected');
+my $ping = frame_message({ action => 'system.ping' });
+is(syswrite($game, $ping), length($ping), 'game ping still works after reset');
+ok(wait_until(sub {
+    if ($select->can_read(0)) {
+        my $n = sysread($game, my $bytes, 4096);
+        BAIL_OUT('Unexpected game disconnect after website password reset') unless $n;
+        $input .= $bytes;
+    }
+    return has_frame($input);
+}), 'game still responds');
+is_deeply(take_message(\$input), { action => 'system.pong' }, 'game session unaffected by reset');
 
 my $changed = request('POST', '/api/account/game-credentials', {
     web_password => $signup->{web_password}, game_username => 'NewPilot',

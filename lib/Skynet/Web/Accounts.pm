@@ -113,13 +113,14 @@ sub _request ($self, $operation, $params, $callback) {
 
 # Queue only after SQLite has committed the pending token. Delivery is
 # independent of the HTTP transaction; a failed send can be retried in settings.
-sub _send_verification ($self, $email, $token) {
+sub _send_account_link ($self, $kind, $email, $token) {
     return 0 unless $self->{mail};
+    my $fragment = $kind eq 'verification' ? '#verify=' : '#reset=';
     my $job = eval {
         $self->{mail}->send({
-            kind => 'verification', to => $email, url => $self->{website} . '#verify=' . $token,
+            kind => $kind, to => $email, url => $self->{website} . $fragment . $token,
         }, sub ($reply) {
-            warn "Email verification delivery failed\n" unless $reply->{ok};
+            warn "Account email delivery failed\n" unless $reply->{ok};
         });
     };
     return defined($job) ? 1 : 0;
@@ -155,7 +156,7 @@ sub register ($self, $params, $callback) {
     $fields{email_token_hash} = _token_key($token);
     return $self->_request('private.account.register_managed', \%fields, sub ($reply) {
         return $callback->($reply) unless $reply->{ok};
-        $reply->{result}{verification_queued} = $self->_send_verification($email, $token);
+        $reply->{result}{verification_queued} = $self->_send_account_link('verification', $email, $token);
         return $callback->($reply);
     });
 }
@@ -213,7 +214,7 @@ sub request_email ($self, $session_token, $params, $callback) {
         email_token_hash => _token_key($token),
     }, sub ($reply) {
         return $callback->($reply) unless $reply->{ok};
-        $reply->{result}{verification_queued} = $self->_send_verification($email, $token);
+        $reply->{result}{verification_queued} = $self->_send_account_link('verification', $email, $token);
         return $callback->($reply);
     });
 }
@@ -226,6 +227,61 @@ sub verify_email ($self, $params, $callback) {
     my $key = _token_key($params->{token});
     return $callback->(_error('Invalid or expired verification link')) unless defined $key;
     return $self->_request('private.account.verify_email', { email_token_hash => $key }, $callback);
+}
+
+# Always acknowledge a reset request the same way, whether the account,
+# verified address or mail sender is available. Do not expose delivery state.
+sub request_password_reset ($self, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $ack = { ok => 1, result => {} };
+    my ($username, $email) = @$params{qw(username email)};
+    return $callback->($ack) unless $self->{mail} && _valid_username($username)
+        && Skynet::Mail::Template::valid_address($email);
+    my $token = eval { _random_token() };
+    return $callback->($ack) unless defined $token;
+    return $self->_request('private.account.request_password_reset', {
+        username => $username, email => $email, reset_token_hash => _token_key($token),
+    }, sub ($reply) {
+        $callback->($ack);
+        if ($reply->{ok} && defined($reply->{result}{email})) {
+            $self->_send_account_link('reset', $reply->{result}{email}, $token);
+        }
+        return;
+    });
+}
+
+# Consume the token in the worker. Settle session revocation even if the
+# browser disconnects or the database request exceeds its caller's timeout.
+sub reset_password ($self, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $key = _token_key($params->{token});
+    return $callback->(_error('Invalid or expired password reset link')) unless defined $key;
+    my $password = $params->{web_password};
+    return $callback->(_error('New passwords must contain 10-256 characters'))
+        unless _valid_password($password, MIN_PASSWORD);
+    my $server = $self->{server};
+    my $db = $server ? $server->database : undef;
+    return $callback->(_error('Database unavailable')) unless $db;
+    return $db->request('private.account.reset_password', {
+        reset_token_hash => $key, web_password => $password,
+    }, sub ($reply) {
+        return $callback->($reply) unless $reply->{ok};
+        # Account identity is for session revocation only, not the browser.
+        return $callback->({ ok => 1, result => {} });
+    }, sub ($reply, $confirmed) {
+        # We cannot determine the target of an uncertain token-based write.
+        # Fail closed rather than leave a possibly reset account signed in.
+        return $self->clear_sessions unless $confirmed;
+        return unless $reply->{ok};
+        my $id = $reply->{result}{player_id};
+        return $self->clear_sessions unless defined $id;
+        for my $session_key (keys %{ $self->{sessions} }) {
+            delete $self->{sessions}{$session_key}
+                if $self->{sessions}{$session_key}{player_id} == $id;
+        }
+    });
 }
 
 # Authorize game credential changes using the website session and current password.

@@ -33,7 +33,8 @@ separate game login. Sign in with the website password, review the player
 ID and both usernames, then use **Change game credentials** to replace
 the game login. The website password and player ID do not change.
 Sign out when finished. Never enter the website password in the game.
-Website password recovery and password changes are not implemented yet.
+Use **Forgot password?** to recover the website password with a verified
+email address. The game password and game sessions do not change.
 
 The page clears password fields after sending a request and does not
 save credentials or session tokens in web storage. Your browser may offer
@@ -90,6 +91,8 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
 | POST | /api/account/email | email, web_password |
 | POST | /api/account/email/verify | token |
+| POST | /api/account/password/request | username, email |
+| POST | /api/account/password/reset | token, web_password |
 | POST | /api/account/logout | Empty object |
 
 Replies contain `ok` and either `result` or `error` (logout only needs
@@ -99,12 +102,17 @@ when it could not be queued). This does not confirm delivery. Account
 details include `email` (verified) and `pending_email`, each null if absent.
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns
-no account details or session cookie. Password recovery is not enabled yet.
+no account details or session cookie. Password reset requests return an
+identical empty success result whether the username and verified email
+match or not. Reset uses a one-use 30-minute token. A successful reset
+changes only the website password, cancels pending email changes and
+revokes existing website sessions for that account. It issues no session
+cookie. A used, invalid or expired reset link returns HTTP 410.
 Login and game credential changes place a website session token only in
 the Set-Cookie header; it is never in the JSON body. The
 `__Host-skynet_session` cookie is Secure, HttpOnly, SameSite=Strict and
 has Path=/ with no Domain. Logging out removes the session and expires
-the cookie. Each successful credential change replaces the website cookie
+the cookie. Each successful game credential change replaces the website cookie
 and closes old game sessions for that player.
 
 HTTP 401 means login is required or credentials were rejected; 403
@@ -123,11 +131,13 @@ Fixed-window limits are per server process:
 | Requests | Limit |
 | --- | --- |
 | All API requests | 240/minute overall, 60/minute per IP |
-| Signup, login, credential changes and email requests combined | 40/minute overall |
+| Signup, login, credential changes, email and reset requests combined | 40/minute overall |
 | Login | 10/minute per IP, 8/minute per website username (case-insensitive) |
 | Signup | 3 per 10 minutes per IP |
 | Credential changes | 5/minute per IP and 5/minute per website session |
 | Email requests | 3 per 10 minutes per IP and per website session |
+| Password reset requests | 3 per 10 minutes per IP and per website username |
+| Password reset submissions | 5/minute per IP |
 
 IPv6 limits use the /64 prefix. The rate table is bounded to 4,096 keys
 and fails closed when full. Limits reset when the server restarts. These

@@ -23,6 +23,7 @@ const valid = {
 let loggedIn = false, registered = false, gameUsername = valid.game_username;
 let writes = 0, failChange = false, failLogout = false;
 let verifiedEmail = null, pendingEmail = valid.email;
+let websitePassword = valid.web_password;
 
 (async () => {
   const browser = await chromium.launch({
@@ -63,7 +64,7 @@ let verifiedEmail = null, pendingEmail = valid.email;
         return answer(201, { verification_queued: 1 });
       }
       if (path === '/api/account/login') {
-        if (!registered || fields.username !== valid.web_username || fields.password !== valid.web_password) return answer(401);
+        if (!registered || fields.username !== valid.web_username || fields.password !== websitePassword) return answer(401);
         loggedIn = true;
         return answer(200);
       }
@@ -76,6 +77,18 @@ let verifiedEmail = null, pendingEmail = valid.email;
         assert.equal(fields.token, 'a'.repeat(64));
         verifiedEmail = pendingEmail;
         pendingEmail = null;
+        return answer(200);
+      }
+      if (path === '/api/account/password/request') {
+        assert.deepEqual(fields, { username: valid.web_username, email: valid.email });
+        return answer(200);
+      }
+      if (path === '/api/account/password/reset') {
+        assert.equal(fields.token, 'b'.repeat(64));
+        assert.equal(fields.web_password, 'replacement website password');
+        websitePassword = fields.web_password;
+        pendingEmail = null;
+        loggedIn = false;
         return answer(200);
       }
       if (path === '/api/account/game-credentials') {
@@ -170,6 +183,30 @@ let verifiedEmail = null, pendingEmail = valid.email;
     await text('#notice', 'Signed out');
     await visible(page.locator('#login'));
     assert.equal(await page.locator('#web-name').textContent(), '');
+    await page.locator('#show-forgot').click();
+    await visible(page.locator('#forgot'));
+    await fill('#forgot-form', { username: valid.web_username, email: valid.email });
+    await page.locator('#forgot-form button[type=submit]').click();
+    await text('#notice', 'If those details match a verified account');
+    const beforeReset = writes;
+    await page.goto('about:blank');
+    await page.goto(base + '/#reset=' + 'b'.repeat(64));
+    await visible(page.locator('#reset'));
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(writes, beforeReset);
+    await fill('#reset-form', { web_password: 'replacement website password', confirm_password: 'incorrect confirmation' });
+    await page.locator('#reset-form button[type=submit]').click();
+    await text('#notice', 'confirmation does not match');
+    assert.equal(writes, beforeReset);
+    await fill('#reset-form', { confirm_password: 'replacement website password' });
+    await page.locator('#reset-form button[type=submit]').click();
+    await text('#notice', 'Website password reset');
+    await fill('#login-form', { username: valid.web_username, password: 'replacement website password' });
+    await page.locator('#login-form button[type=submit]').click();
+    await visible(page.locator('#account'));
+    await text('#game-name', 'NewPilot');
+    await page.locator('#logout').click();
+    await text('#notice', 'Signed out');
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
     await page.setViewportSize({ width: 375, height: 812 });
     await page.locator('#show-register').click();
