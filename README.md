@@ -128,6 +128,9 @@ signup, login, account details, game credential changes and logout.
 The server supports managed-account login on a public TCP listener.
 Game login does not use the HTTPS proxy. Remote login attempts are limited
 per username and across the server.
+The [mail module](docs/mail.md) can send styled test messages through msmtp
+without blocking the server. Account email verification and password recovery
+are not enabled yet.
 
 The desktop client supports account registration, login, character
 selection, alliance management, public and alliance chat, and alliance

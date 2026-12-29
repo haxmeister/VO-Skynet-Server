@@ -1,0 +1,23 @@
+#!/usr/bin/env perl
+use v5.36;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Linux::Event::Loop;
+use Skynet::Mail;
+use Skynet::Mail::Template;
+
+my ($recipient) = @ARGV;
+die "Usage: perl tools/skynet-mail-test recipient@example.org\n"
+    unless @ARGV == 1 && Skynet::Mail::Template::valid_address($recipient);
+
+my $loop = Linux::Event::Loop->new;
+my $mail = Skynet::Mail->new(loop => $loop);
+my $result;
+$mail->send({ kind => 'test', to => $recipient }, sub ($reply) { $result = $reply });
+$loop->run_once(100) until $result;
+if ($result->{ok}) {
+    say 'Mail accepted by the SMTP service. Check your inbox.';
+    exit 0;
+}
+warn "$result->{error}\n";
+exit 1;
