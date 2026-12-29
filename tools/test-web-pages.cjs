@@ -18,10 +18,11 @@ const assets = {
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 const valid = {
   web_username: 'WebPilot', web_password: 'website password test',
-  game_username: 'GamePilot', game_password: 'game password test'
+  game_username: 'GamePilot', game_password: 'game password test', email: 'pilot@example.org'
 };
 let loggedIn = false, registered = false, gameUsername = valid.game_username;
 let writes = 0, failChange = false, failLogout = false;
+let verifiedEmail = null, pendingEmail = valid.email;
 
 (async () => {
   const browser = await chromium.launch({
@@ -47,7 +48,7 @@ let writes = 0, failChange = false, failLogout = false;
       });
       if (path === '/api/account' && req.method() === 'GET') {
         if (!loggedIn) return answer(401);
-        return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername });
+        return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername, email: verifiedEmail, pending_email: pendingEmail });
       }
       assert.equal(req.method(), 'POST');
       const headers = req.headers();
@@ -59,11 +60,22 @@ let writes = 0, failChange = false, failLogout = false;
       if (path === '/api/account/register') {
         assert.deepEqual(fields, valid);
         registered = true;
-        return answer(201);
+        return answer(201, { verification_queued: 1 });
       }
       if (path === '/api/account/login') {
         if (!registered || fields.username !== valid.web_username || fields.password !== valid.web_password) return answer(401);
         loggedIn = true;
+        return answer(200);
+      }
+      if (path === '/api/account/email') {
+        assert.equal(fields.web_password, valid.web_password);
+        pendingEmail = fields.email;
+        return answer(200, { verification_queued: 1 });
+      }
+      if (path === '/api/account/email/verify') {
+        assert.equal(fields.token, 'a'.repeat(64));
+        verifiedEmail = pendingEmail;
+        pendingEmail = null;
         return answer(200);
       }
       if (path === '/api/account/game-credentials') {
@@ -115,6 +127,22 @@ let writes = 0, failChange = false, failLogout = false;
     await text('#game-name', 'GamePilot');
     await text('#web-name', 'WebPilot');
     await text('#player-id', '7');
+    await text('#pending-email', valid.email);
+    const beforeVerify = writes;
+    await page.goto('about:blank');
+    await page.goto(base + '/#verify=' + 'a'.repeat(64));
+    await visible(page.locator('#verify'));
+    assert.equal(writes, beforeVerify, 'opening link does not send a POST');
+    assert.equal(new URL(page.url()).hash, '');
+    await page.locator('#verify-confirm').click();
+    await text('#notice', 'Email address verified');
+    await text('#email-status', valid.email);
+    await fill('#email-form', { email: 'replacement@example.org', web_password: valid.web_password });
+    await page.locator('#email-form button[type=submit]').click();
+    await text('#notice', 'Verification email requested');
+    await text('#pending-email', 'replacement@example.org');
+    await text('#email-status', valid.email);
+
     // Reload reads the session rather than saving account state in JS storage.
     await page.reload();
     await visible(page.locator('#account'));

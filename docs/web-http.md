@@ -84,14 +84,22 @@ allow CORS. Requests use exact paths without query strings.
 
 | Method | Path | JSON fields |
 | --- | --- | --- |
-| POST | /api/account/register | web_username, web_password, game_username, game_password |
+| POST | /api/account/register | web_username, web_password, game_username, game_password, email |
 | POST | /api/account/login | username, password (website credentials) |
 | GET | /api/account | None |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
+| POST | /api/account/email | email, web_password |
+| POST | /api/account/email/verify | token |
 | POST | /api/account/logout | Empty object |
 
 Replies contain `ok` and either `result` or `error` (logout only needs
-`ok`). Signup returns HTTP 201 on success and does not log in.
+`ok`). Signup returns HTTP 201 on success and does not log in. Signup and email
+requests return `verification_queued` (1 when a mail job was started, 0
+when it could not be queued). This does not confirm delivery. Account
+details include `email` (verified) and `pending_email`, each null if absent.
+Changing email requires a website session and current website password.
+Verification is a same-origin POST with a one-use 24-hour token. It returns
+no account details or session cookie. Password recovery is not enabled yet.
 Login and game credential changes place a website session token only in
 the Set-Cookie header; it is never in the JSON body. The
 `__Host-skynet_session` cookie is Secure, HttpOnly, SameSite=Strict and
@@ -115,10 +123,11 @@ Fixed-window limits are per server process:
 | Requests | Limit |
 | --- | --- |
 | All API requests | 240/minute overall, 60/minute per IP |
-| Signup, login and credential changes combined | 40/minute overall |
+| Signup, login, credential changes and email requests combined | 40/minute overall |
 | Login | 10/minute per IP, 8/minute per website username (case-insensitive) |
 | Signup | 3 per 10 minutes per IP |
 | Credential changes | 5/minute per IP and 5/minute per website session |
+| Email requests | 3 per 10 minutes per IP and per website session |
 
 IPv6 limits use the /64 prefix. The rate table is bounded to 4,096 keys
 and fails closed when full. Limits reset when the server restarts. These

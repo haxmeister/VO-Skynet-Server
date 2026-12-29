@@ -15,6 +15,7 @@ use Linux::Event::Kernel::Signal;
 use Skynet::Connection;
 use Skynet::Database;
 use Skynet::Web::Accounts;
+use Skynet::Mail;
 use Skynet::Web::HTTP;
 use Skynet::RPC;
 use Skynet::RPC::System;
@@ -36,8 +37,10 @@ sub new ($class, %option) {
     my $database_path = delete($option{database_path}) // 'skynet.sqlite3';
     my $web_port = delete $option{web_port};
     my $web_origin = delete $option{web_origin};
+    my $mail_command = delete $option{mail_command};
     croak 'web_port must be an integer from 0 to 65535'
         if defined($web_port) && (ref($web_port) || $web_port !~ /\A[0-9]{1,5}\z/ || $web_port > 65535);
+    croak 'mail_command requires web_port' if defined($mail_command) && !defined($web_port);
     croak 'web_origin requires web_port' if defined($web_origin) && !defined($web_port);
     $web_origin //= 'https://skynet.intergalactic-trade.org' if defined $web_port;
     croak 'database_path must be a nonempty string'
@@ -75,7 +78,16 @@ sub new ($class, %option) {
         standing => Skynet::RPC::Standing->new(server => $self),
         warranty => Skynet::RPC::Warranty->new(server => $self),
     );
-    $self->{web_accounts} = Skynet::Web::Accounts->new(server => $self);
+    if (defined $web_port) {
+        $self->{mail} = Skynet::Mail->new(
+            loop => $self->loop, website => "$web_origin/",
+            (defined($mail_command) ? (command => $mail_command) : ()),
+        );
+    }
+    $self->{web_accounts} = Skynet::Web::Accounts->new(
+        server => $self, mail => $self->{mail},
+        (defined($web_origin) ? (website => "$web_origin/") : ()),
+    );
     return $self;
 }
 
@@ -436,6 +448,7 @@ sub stop ($self) {
     if (my $database = delete $self->{database}) {
         $database->shutdown;
     }
+    $self->{mail}->cancel_pending if $self->{mail};
     $self->{membership_pending} = {};
     $self->{credential_change_pending} = {};
     $self->loop->stop;

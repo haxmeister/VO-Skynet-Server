@@ -46,6 +46,7 @@ my $html = <<'HTML';
           <fieldset>
             <legend>Website login</legend>
             <p>Use this only on the secure account website. Never enter it in the game. Keep it safe: website password recovery is not available yet.</p>
+            <label>Email address<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
             <label>Website username<input name="web_username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[A-Za-z0-9_]{3,32}" maxlength="32"></label>
             <label>Website password<input name="web_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
             <label>Confirm website password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
@@ -73,6 +74,16 @@ my $html = <<'HTML';
         <div><dt>Player ID</dt><dd id="player-id"></dd></div>
       </dl>
       <div class="section-heading">
+        <h2>Email address</h2>
+        <p id="email-status"></p>
+        <p id="pending-email" hidden></p>
+        <form id="email-form" method="post" action="/api/account/email">
+          <label>Email address<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+          <label>Current website password<input name="web_password" type="password" autocomplete="current-password" required maxlength="256"></label>
+          <button type="submit">Send verification link</button>
+        </form>
+      </div>
+      <div class="section-heading">
         <h2>Change game credentials</h2>
         <p>Your website login and player ID will stay the same. Changing your game login signs out all existing game and desktop sessions for this account.</p>
       </div>
@@ -84,6 +95,12 @@ my $html = <<'HTML';
         <button type="submit">Save game credentials</button>
       </form>
       <button type="button" class="link refresh" id="refresh">Refresh account details</button>
+    </section>
+    <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
+      <h1 id="verify-title" tabindex="-1">Verify your email</h1>
+      <p>Confirm this email address for the Skynet account that requested the link. If you did not request it, do not continue.</p>
+      <button type="button" id="verify-confirm">Verify email</button>
+      <button type="button" class="link" id="verify-cancel">Return to account</button>
     </section>
   </main>
   <footer>Skynet for Vendetta Online</footer>
@@ -140,7 +157,9 @@ fieldset p { margin: 0; font-size: .87rem; }
 dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
 dd { margin: 0; font-weight: 650; }
 .section-heading { padding-top: 1rem; border-top: 1px solid var(--line); }
-#change-form { max-width: 32rem; }
+#change-form, #email-form { max-width: 32rem; }
+#email-form { margin-bottom: 2rem; }
+#email-status, #pending-email { overflow-wrap: anywhere; }
 .refresh { margin-top: 1.25rem; }
 #notice, .notice { max-width: 56rem; margin: 0 auto 1rem; padding: .9rem 1rem; border: 1px solid #536673; border-left: 3px solid #7fd3ab; background: #18252e; border-radius: .3rem; overflow-wrap: anywhere; }
 #notice[data-kind="error"] { border-left-color: #ff8c85; color: #ffd2cf; }
@@ -152,10 +171,11 @@ my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const panels = ['loading', 'login', 'register', 'account'];
-const forms = ['login-form', 'register-form', 'change-form'].map(byId);
+const panels = ['loading', 'login', 'register', 'account', 'verify'];
+const forms = ['login-form', 'register-form', 'change-form', 'email-form'].map(byId);
 const notice = byId('notice');
 let busy = false;
+let verificationToken;
 
 function message(text = '', kind = 'info') {
   notice.textContent = text;
@@ -171,8 +191,10 @@ function show(panel) {
   clearPasswords();
   for (const id of panels) byId(id).hidden = id !== panel;
   if (panel !== 'account') {
-    for (const id of ['web-name', 'game-name', 'player-id']) byId(id).textContent = '';
+    for (const id of ['web-name', 'game-name', 'player-id', 'email-status', 'pending-email']) byId(id).textContent = '';
     byId('change-form').reset();
+    byId('email-form').reset();
+    byId('pending-email').hidden = true;
   }
   byId(panel + '-title').focus();
 }
@@ -215,11 +237,16 @@ async function api(path, fields) {
 function errorText(error, action) {
   if (error.status === 429) return 'Too many requests. Wait a little and try again.';
   if (error.status === 401 && action === 'login') return 'Website username or password is incorrect.';
-  if (error.status === 403) return action === 'change'
+  if (error.status === 403) return action === 'change' || action === 'email'
     ? 'Website authentication failed. Check your current website password.'
     : 'The request was not authorized. Reload the page and try again.';
   if (error.status === 409) return 'Those credentials could not be used. Try another username or password.';
-  if (error.status === 400) return 'Check the usernames and password requirements, then try again.';
+  if (error.status === 400) {
+    if (action === 'verify') return 'This verification link is invalid, expired or already used. Sign in to request a new one.';
+    if (action === 'email') return 'Check your email address, then try again.';
+    return 'Check the email address, usernames and password requirements, then try again.';
+  }
+  if (action === 'email') return 'The email request could not be confirmed. Refresh your account details before trying again.';
   if (action === 'change') return 'The change could not be confirmed. Refresh account details or sign in again before retrying.';
   if (action === 'register') return 'Account creation could not be confirmed. Try signing in before submitting another registration.';
   if (action === 'logout') return 'Sign-out could not be confirmed. Try again.';
@@ -232,6 +259,10 @@ function fillAccount(result) {
   byId('game-name').textContent = result.game_username;
   byId('player-id').textContent = result.player_id;
   byId('change-form').elements.game_username.value = result.game_username;
+  byId('email-status').textContent = result.email ? 'Verified: ' + result.email : 'No verified email address yet.';
+  byId('pending-email').textContent = result.pending_email ? 'Waiting for verification: ' + result.pending_email : '';
+  byId('pending-email').hidden = !result.pending_email;
+  byId('email-form').elements.email.value = result.pending_email || result.email || '';
 }
 
 async function readAccount({ expired = false } = {}) {
@@ -298,14 +329,54 @@ submit(byId('register-form'), fields => {
     message();
     clearPasswords();
     try {
-      await api('/api/account/register', fields);
+      const result = await api('/api/account/register', fields);
       byId('register-form').reset();
       byId('login-form').elements.username.value = fields.web_username;
       show('login');
-      message('Account created. Sign in with your website username and password.');
+      message(result && result.verification_queued
+        ? 'Account created. Check your email for the verification link, or sign in to request another.'
+        : 'Account created. Sign in and request an email verification link in your account settings.');
     } catch (error) { message(errorText(error, 'register'), 'error'); }
   });
 });
+
+submit(byId('email-form'), fields => run(async () => {
+  message();
+  clearPasswords();
+  try {
+    const result = await api('/api/account/email', fields);
+    if (await readAccount({ expired: true })) message(result.verification_queued
+      ? 'Verification email requested. Check your inbox and junk folder.'
+      : 'Email address saved as pending, but the message could not be queued. Try again later.');
+  } catch (error) {
+    if (error.status === 401) {
+      show('login');
+      message('Your website session has ended. Please sign in again.', 'error');
+    } else message(errorText(error, 'email'), 'error');
+  }
+}));
+
+byId('verify-confirm').addEventListener('click', () => run(async () => {
+  if (!verificationToken) return;
+  message();
+  try {
+    await api('/api/account/email/verify', { token: verificationToken });
+    verificationToken = undefined;
+    await readAccount();
+    message('Email address verified.');
+  } catch (error) {
+    if (error.status === 400) {
+      verificationToken = undefined;
+      await readAccount();
+    }
+    message(errorText(error, 'verify'), 'error');
+  }
+}));
+byId('verify-cancel').addEventListener('click', () => run(async () => {
+  verificationToken = undefined;
+  message();
+  await readAccount();
+}));
 
 submit(byId('change-form'), fields => {
   if (fields.web_password === fields.game_password) {
@@ -359,8 +430,20 @@ window.addEventListener('pageshow', event => {
     window.location.reload();
   }
 });
-show('loading');
-run(() => readAccount());
+// Links place the secret in the fragment, which is not sent in an HTTP URL.
+// Remove it immediately and wait for an intentional click before redeeming.
+window.addEventListener('hashchange', () => {
+  if (/^#verify=[0-9a-f]{64}$/.test(window.location.hash)) window.location.reload();
+});
+const verification = /^#verify=([0-9a-f]{64})$/.exec(window.location.hash);
+if (verification) {
+  verificationToken = verification[1];
+  history.replaceState(null, '', '/');
+  show('verify');
+} else {
+  show('loading');
+  run(() => readAccount());
+}
 JS
 
 my %assets = (

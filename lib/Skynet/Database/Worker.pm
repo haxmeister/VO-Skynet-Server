@@ -32,7 +32,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 12) {
+    elsif ($version < 1 || $version > 13) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -124,6 +124,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 12');
         $dbh->commit;
     }
+    if ($version < 13) {
+        $dbh->begin_work;
+        Skynet::Database::Account->create_email_schema($dbh);
+        $dbh->do('PRAGMA user_version = 13');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -135,6 +141,7 @@ sub new ($class, $path) {
     $self->_counter;
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
     $dbh->selectrow_array('SELECT player_id, username, password_hash FROM player_web_credentials LIMIT 0');
+    $dbh->selectrow_array('SELECT player_id, verified_email, pending_email, token_hash, expires_at FROM player_web_email LIMIT 0');
     $dbh->selectrow_array('SELECT id, player_id, name, alliance_id FROM characters LIMIT 0');
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
@@ -215,6 +222,8 @@ sub execute ($self, $request) {
         'private.account.register_managed' => ['accounts', 'register_managed'],
         'private.account.login_web' => ['accounts', 'login_web'],
         'private.account.web_details' => ['accounts', 'web_details'],
+        'private.account.request_email' => ['accounts', 'request_email'],
+        'private.account.verify_email' => ['accounts', 'verify_email'],
         'private.account.change_game_credentials' => ['accounts', 'change_game_credentials'],
         'account.register' => ['accounts', 'register'],
         'account.login' => ['accounts', 'login'],

@@ -62,7 +62,7 @@ ok($logged_in->{ok}, 'website credentials accepted');
 is($logged_in->{result}{player_id}, $id, 'website owner has correct player ID');
 my $token = $logged_in->{session_token};
 is_deeply(web_call('details', $token), {
-    ok => 1, result => { player_id => $id, game_username => 'GamePilot', web_username => 'WebOwner' },
+    ok => 1, result => { player_id => $id, game_username => 'GamePilot', web_username => 'WebOwner', email => undef, pending_email => undef },
 }, 'website details show both usernames and no sensitive data');
 ok(!web_call('details', undef)->{ok}, 'no session cannot read details');
 

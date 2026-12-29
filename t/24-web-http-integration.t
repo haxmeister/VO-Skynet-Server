@@ -8,12 +8,24 @@ use IO::Socket::INET;
 use IO::Select;
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Skynet::Protocol;
+use MIME::Base64 qw(decode_base64);
+use Digest::SHA qw(sha256_hex);
+use DBI;
 use Skynet::Server;
 
 my $dir = tempdir(CLEANUP => 1);
 my $path = "$dir/http.sqlite3";
 my $server = Skynet::Server->new(host => '0.0.0.0', port => 0, web_port => 0,
-    web_origin => 'https://skynet.test', database_path => $path);
+    web_origin => 'https://skynet.test', database_path => $path,
+    mail_command => [$^X, '-e', '
+        binmode STDIN;
+        local $/;
+        my $message = <STDIN>;
+        open my $out, ">:raw", "$ARGV[0].tmp" or die $!;
+        print {$out} $message;
+        close $out or die $!;
+        rename "$ARGV[0].tmp", $ARGV[0] or die $!;
+    ', "$dir/mail"]);
 $server->start;
 ok($server->web_port > 0, 'optional HTTP listener started');
 isnt($server->port, $server->web_port, 'HTTP and game listener ports are separate');
@@ -88,12 +100,36 @@ like($style->{head}, qr/^content-type: text\/css/im, 'stylesheet MIME type on wi
 
 my $signup = {
     web_username => 'WebPilot', web_password => 'WebTest123',
-    game_username => 'GamePilot', game_password => 'GameTst123',
+    game_username => 'GamePilot', game_password => 'GameTst123', email => 'pilot@example.org',
 };
 is(request('POST', '/api/account/register', $signup, Origin => 'https://intergalactic-trade.org')->{status},
     403, 'real listener rejects cross-origin signup');
+my %missing_email = %$signup;
+delete $missing_email{email};
+is(request('POST', '/api/account/register', \%missing_email)->{status}, 400, 'signup requires email');
+is(request('POST', '/api/account/register', { %$signup, email => 'invalid' })->{status}, 400, 'invalid email rejected');
 my $created = request('POST', '/api/account/register', $signup);
 is($created->{status}, 201, 'real HTTP signup');
+is($created->{body}{result}{verification_queued}, 1, 'verification was queued');
+
+sub take_email_token ($recipient) {
+    wait_until(sub { -f "$dir/mail" }) or BAIL_OUT('Verification mail not captured');
+    open my $fh, '<:raw', "$dir/mail" or die $!;
+    my $mail = do { local $/; <$fh> };
+    close $fh;
+    unlink "$dir/mail" or die $!;
+    like($mail, qr/To: <\Q$recipient\E>/, 'verification mail recipient');
+    my ($encoded) = $mail =~ /Content-Type: text\/plain[^\r]*\r\nContent-Transfer-Encoding: base64\r\n\r\n(.*?)--skynet_multipart_alternative/s;
+    my ($token) = decode_base64($encoded // '') =~ m{https://skynet\.test/#verify=([0-9a-f]{64})};
+    ok(defined($token), 'email contains verification token at configured HTTPS origin');
+    return $token // BAIL_OUT('No verification token in message');
+}
+my $token = take_email_token($signup->{email});
+my $inspect = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
+my ($stored) = $inspect->selectrow_array('SELECT token_hash FROM player_web_email');
+is($stored, sha256_hex($token), 'only hash stored');
+ok(!exists $created->{body}{result}{token}, 'verification secret not returned in registration JSON');
+
 ok($created->{body}{ok}, 'managed account created');
 my $id = $created->{body}{result}{player_id};
 ok($id, 'persistent account ID returned');
@@ -110,8 +146,38 @@ ok(!exists($login->{body}{session_token}), 'session token not in HTTP JSON');
 is(request('GET', '/api/account', undef, Origin => undef)->{status}, 401, 'unauthenticated details denied');
 my $details = request('GET', '/api/account', undef, Cookie => $cookie, Origin => undef);
 is_deeply($details->{body}{result}, {
-    player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot',
+    player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot', email => undef, pending_email => $signup->{email},
 }, 'HTTP details from real database');
+
+is(request('GET', '/api/account/email/verify')->{status}, 405, 'GET cannot redeem a token');
+is(request('POST', '/api/account/email/verify', { token => $token }, Origin => 'https://other.test')->{status}, 403, 'cross-origin verification rejected');
+is(request('POST', '/api/account/email/verify', { token => '0' x 64 })->{status}, 400, 'unknown token rejected');
+my $verified = request('POST', '/api/account/email/verify', { token => $token });
+is($verified->{status}, 200, 'token redeemed without website session');
+is_deeply($verified->{body}{result}, {}, 'verification does not expose account data');
+ok(!defined($verified->{cookie}), 'verification does not log in');
+is(request('POST', '/api/account/email/verify', { token => $token })->{status}, 400, 'token cannot be reused');
+is(request('GET', '/api/account', undef, Cookie => $cookie)->{body}{result}{email}, $signup->{email},
+    'verified address returned only to authenticated account');
+is(request('POST', '/api/account/email', { email => 'new@example.org', web_password => $signup->{web_password} })->{status},
+    401, 'email changes require session');
+my $email_change = { email => 'new@example.org', web_password => $signup->{web_password} };
+is(request('POST', '/api/account/email', { %$email_change, web_password => 'wrong' }, Cookie => $cookie)->{status},
+    403, 'email change requires website password');
+is(request('POST', '/api/account/email', $email_change, Cookie => $cookie)->{status}, 200, 'email replacement staged');
+my $first = take_email_token($email_change->{email});
+my $pending = request('GET', '/api/account', undef, Cookie => $cookie)->{body}{result};
+is($pending->{email}, $signup->{email}, 'old verified address retained while pending');
+is($pending->{pending_email}, $email_change->{email}, 'new address is pending');
+is(request('POST', '/api/account/email', $email_change, Cookie => $cookie)->{status}, 200, 'resend staged');
+my $second = take_email_token($email_change->{email});
+isnt($second, $first, 'resend generates new token');
+is(request('POST', '/api/account/email/verify', { token => $first })->{status}, 400, 'superseded link fails');
+$inspect->do('UPDATE player_web_email SET expires_at = ?', undef, time - 1);
+is(request('POST', '/api/account/email/verify', { token => $second })->{status}, 400, 'expired link fails');
+is(request('GET', '/api/account', undef, Cookie => $cookie)->{body}{result}{email}, $signup->{email},
+    'expired replacement does not change verified address');
+$inspect->disconnect;
 
 # Log in through the existing game listener using the credentials created
 # by the private web API. Rotation must revoke that connection.

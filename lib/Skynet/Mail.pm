@@ -15,9 +15,11 @@ use constant MAX_MESSAGE => 16_384;
 sub new ($class, %option) {
     my $loop = delete $option{loop} or croak 'loop is required';
     my $from = delete($option{from}) // Skynet::Mail::Template::FROM;
+    my $website = delete($option{website}) // Skynet::Mail::Template::WEBSITE;
     my $command = delete($option{command}) // ['/usr/bin/msmtp', '-t'];
     my $timeout = delete($option{timeout}) // 30;
     croak 'Unknown mail options' if %option;
+    croak 'Invalid website URL' unless Skynet::Mail::Template::valid_website($website);
     croak 'Invalid sender address' unless Skynet::Mail::Template::valid_address($from);
     croak 'Mail command must be a nonempty array of arguments'
         unless ref($command) eq 'ARRAY' && @$command
@@ -26,7 +28,7 @@ sub new ($class, %option) {
         unless looks_like_number($timeout) && isfinite($timeout) && $timeout > 0;
 
     return bless {
-        loop => $loop, from => $from, command => [@$command],
+        loop => $loop, from => $from, website => $website, command => [@$command],
         timeout => $timeout, pending => {}, next_id => 0,
     }, $class;
 }
@@ -38,7 +40,7 @@ sub pending_count ($self) { scalar keys %{ $self->{pending} } }
 sub send ($self, $params, $callback) {
     croak 'Mail parameters must be a hash reference' unless ref($params) eq 'HASH';
     croak 'Mail callback must be a code reference' unless ref($callback) eq 'CODE';
-    my $message = Skynet::Mail::Template::message(%$params, from => $self->{from});
+    my $message = Skynet::Mail::Template::message(%$params, from => $self->{from}, website => $self->{website});
     croak 'Mail message too large' if length($message) > MAX_MESSAGE;
     if ($self->pending_count >= MAX_PENDING) {
         _invoke($callback, { ok => 0, error => 'Mail service busy' });
@@ -114,6 +116,12 @@ sub _complete ($self, $id, $reply) {
     my $job = delete $self->{pending}{$id} or return;
     $job->{timer}->cancel if $job->{timer};
     _invoke($job->{callback}, $reply);
+}
+
+# Called outside event dispatch when stopping the server. Reap active senders.
+sub cancel_pending ($self) {
+    $self->_abort($_, 'Mail delivery cancelled') for keys %{ $self->{pending} };
+    $self->{loop}->run_once(20) while $self->pending_count;
 }
 
 # Do not put SMTP output, addresses or password-reset links into logs.

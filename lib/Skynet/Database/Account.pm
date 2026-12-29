@@ -3,6 +3,7 @@ package Skynet::Database::Account;
 use v5.36;
 use Crypt::Argon2 0.010 qw(argon2id_pass argon2id_verify);
 use Encode qw(encode_utf8);
+use Skynet::Mail::Template;
 
 # Keep account and character queries together in the database worker.
 sub new ($class, $dbh) {
@@ -38,6 +39,38 @@ sub create_web_schema ($class, $dbh) {
             password_hash TEXT NOT NULL
         )
     });
+}
+
+# Version 13 adds verified and pending email addresses without changing credentials.
+# Only the hash of the outstanding verification token is stored.
+sub create_email_schema ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE player_web_email (
+            player_id INTEGER PRIMARY KEY REFERENCES player_web_credentials(player_id) ON DELETE CASCADE,
+            verified_email TEXT,
+            pending_email TEXT,
+            token_hash TEXT UNIQUE,
+            expires_at INTEGER,
+            CHECK ((pending_email IS NULL AND token_hash IS NULL AND expires_at IS NULL)
+                OR (pending_email IS NOT NULL AND token_hash IS NOT NULL AND expires_at IS NOT NULL))
+        )
+    });
+}
+
+sub _valid_email_request ($email, $hash) {
+    return Skynet::Mail::Template::valid_address($email)
+        && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
+}
+
+# Stage a new address without replacing a previously verified one.
+sub _stage_email ($self, $id, $email, $hash) {
+    my $expires = time + 86_400;
+    $self->{dbh}->do(q{
+        INSERT INTO player_web_email (player_id, pending_email, token_hash, expires_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(player_id) DO UPDATE SET pending_email = excluded.pending_email,
+            token_hash = excluded.token_hash, expires_at = excluded.expires_at
+    }, undef, $id, $email, $hash, $expires);
 }
 
 # Read 16 random bytes from the Linux kernel for a unique password salt.
@@ -118,6 +151,11 @@ sub register_managed ($self, $params) {
     return { ok => 0, error => 'Website and game passwords must be different' }
         if encode_utf8($game_password) eq encode_utf8($web_password);
 
+    my ($email, $email_hash) = @$params{qw(email email_token_hash)};
+    return { ok => 0, error => 'Invalid email address' }
+        if (exists($params->{email}) || exists($params->{email_token_hash}))
+        && !_valid_email_request($email, $email_hash);
+
     my $dbh = $self->{dbh};
     my $reply;
     $dbh->begin_work;
@@ -131,6 +169,8 @@ sub register_managed ($self, $params) {
             });
         }
         if ($reply->{ok}) {
+            $self->_stage_email($reply->{result}{player_id}, $email, $email_hash)
+                if defined $email;
             $dbh->commit;
         }
         else {
@@ -169,12 +209,47 @@ sub login_web ($self, $params) {
 sub web_details ($self, $params) {
     my $account = $self->{dbh}->selectrow_hashref(q{
         SELECT p.id AS player_id, p.username AS game_username,
-               w.username AS web_username
+               w.username AS web_username,
+               e.verified_email AS email, e.pending_email
         FROM players p JOIN player_web_credentials w ON w.player_id = p.id
+        LEFT JOIN player_web_email e ON e.player_id = p.id
         WHERE p.id = ?
     }, undef, $params->{player_id});
     return { ok => 0, error => 'Website account not found' } unless $account;
     return { ok => 1, result => $account };
+}
+
+# Request a replacement or resend. Only website ownership can authorize it.
+sub request_email ($self, $params) {
+    my ($id, $password, $email, $hash) = @$params{qw(player_id web_password email email_token_hash)};
+    return { ok => 0, error => 'Invalid email address' }
+        unless _valid_email_request($email, $hash);
+    return { ok => 0, error => 'Website authentication failed' }
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,18}\z/
+        && defined($password) && !ref($password) && length($password) && length($password) <= 256;
+    my ($web_hash) = $self->{dbh}->selectrow_array(
+        'SELECT password_hash FROM player_web_credentials WHERE player_id = ?', undef, $id,
+    );
+    return { ok => 0, error => 'Website authentication failed' }
+        unless defined($web_hash) && argon2id_verify($web_hash, encode_utf8($password));
+    # The single database worker serializes account changes.
+    $self->_stage_email($id, $email, $hash);
+    return { ok => 1, result => {} };
+}
+
+# Redeem a token in a single update. Superseded, expired and used links fail.
+sub verify_email ($self, $params) {
+    my $hash = $params->{email_token_hash};
+    return { ok => 0, error => 'Invalid or expired verification link' }
+        unless defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
+    my $changed = $self->{dbh}->do(q{
+        UPDATE player_web_email
+        SET verified_email = pending_email, pending_email = NULL,
+            token_hash = NULL, expires_at = NULL
+        WHERE token_hash = ? AND expires_at > ?
+    }, undef, $hash, time);
+    return { ok => 0, error => 'Invalid or expired verification link' } unless $changed > 0;
+    return { ok => 1, result => {} };
 }
 
 # Change only the game credentials for a website-owned player.

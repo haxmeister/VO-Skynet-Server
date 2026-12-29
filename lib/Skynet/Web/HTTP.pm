@@ -158,11 +158,13 @@ sub _failure ($tx, $action, $reply) {
     if ($error eq 'Website login required' || $error eq 'Website account not found') {
         return _error($tx, 401, 'Website login required');
     }
-    if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending)/) {
+    if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending|Mail service unavailable)/) {
         return _error($tx, 503, 'Service unavailable; check account details before retrying a change');
     }
     return _error($tx, 401, 'Invalid username or password') if $action eq 'login';
     return _error($tx, 403, 'Website authentication failed') if $error eq 'Website authentication failed';
+    return _error($tx, 400, 'Invalid or expired verification link') if $action eq 'verify_email';
+    return _error($tx, 400, 'Invalid email address') if $error eq 'Invalid email address';
     return _error($tx, 409, 'Unable to use those account credentials')
         if $error =~ /(?:already in use|already exist|could not be changed)/;
     return _error($tx, 400, 'Use valid usernames and different passwords of 10-256 characters');
@@ -200,13 +202,21 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
     my $result = $reply->{result};
     my %safe;
     if ($action eq 'details') {
-        @safe{qw(player_id web_username game_username)} = @$result{qw(player_id web_username game_username)};
+        @safe{qw(player_id web_username game_username email pending_email)} = @$result{qw(player_id web_username game_username email pending_email)};
     }
     elsif ($action eq 'change') {
         @safe{qw(player_id game_username)} = @$result{qw(player_id username)};
     }
+    elsif ($action eq 'request_email') {
+        $safe{verification_queued} = $result->{verification_queued} ? 1 : 0;
+    }
+    elsif ($action eq 'verify_email') {
+        # The token never returns account data or a session.
+    }
     else {
         @safe{qw(player_id web_username)} = @$result{qw(player_id username)};
+        $safe{verification_queued} = $result->{verification_queued} ? 1 : 0
+            if $action eq 'register' && exists $result->{verification_queued};
     }
     my $sent = _respond($tx, $action eq 'register' ? 201 : 200, { ok => 1, result => \%safe }, @headers);
     $accounts->logout($new_token) if !$sent && defined $new_token;
@@ -232,6 +242,8 @@ sub handle ($self, $tx, $req) {
         '/api/account/register' => ['POST', 'register'],
         '/api/account/login' => ['POST', 'login'],
         '/api/account/game-credentials' => ['POST', 'change'],
+        '/api/account/email' => ['POST', 'request_email'],
+        '/api/account/email/verify' => ['POST', 'verify_email'],
         '/api/account/logout' => ['POST', 'logout'],
     );
     my $route = $routes{$req->target} or return _error($tx, 404, 'Not found');
@@ -266,9 +278,11 @@ sub handle ($self, $tx, $req) {
         $fields = eval { Skynet::Protocol::decode($body) };
         return _error($tx, 400, 'Invalid JSON object') unless $fields;
         my %allowed = map { $_ => 1 } $action eq 'register'
-            ? qw(web_username web_password game_username game_password)
+            ? qw(web_username web_password game_username game_password email)
             : $action eq 'login' ? qw(username password)
-            : $action eq 'change' ? qw(web_password game_username game_password) : ();
+            : $action eq 'change' ? qw(web_password game_username game_password)
+            : $action eq 'request_email' ? qw(email web_password)
+            : $action eq 'verify_email' ? qw(token) : ();
         return _error($tx, 400, 'Unexpected account field') if grep { !$allowed{$_} } keys %$fields;
     }
     else {
@@ -280,7 +294,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'change') {
+    if ($action eq 'details' || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -297,7 +311,10 @@ sub handle ($self, $tx, $req) {
     elsif ($action eq 'change') {
         @auth_rules = (["change-ip:$ip", 5, 60], ['change-session:' . sha256_hex($token), 5, 60]);
     }
-    return _limited($tx, $action eq 'register' ? 600 : 60)
+    elsif ($action eq 'request_email') {
+        @auth_rules = (["email-ip:$ip", 3, 600], ['email-session:' . sha256_hex($token), 3, 600]);
+    }
+    return _limited($tx, ($action eq 'register' || $action eq 'request_email') ? 600 : 60)
         if @auth_rules && !$self->_allow(['auth', 40, 60], @auth_rules);
 
     # The worker returns asynchronously. Hold the transaction until completion;
@@ -308,6 +325,12 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'change') {
         $accounts->change_game_credentials($token, $fields, $cb);
+    }
+    elsif ($action eq 'request_email') {
+        $accounts->request_email($token, $fields, $cb);
+    }
+    elsif ($action eq 'verify_email') {
+        $accounts->verify_email($fields, $cb);
     }
     elsif ($action eq 'login') {
         $accounts->login($fields, $cb);

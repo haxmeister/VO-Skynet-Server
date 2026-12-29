@@ -33,6 +33,7 @@ Skynet::Database::Standing->create_schema($db);
 $db->do(q{INSERT INTO alliance_standings (alliance_id,name,standing,note) VALUES
     (1,'Visiting Pilot','kos','Existing note'),(2,'Visiting Pilot','ally','Other alliance')});
 $db->do('UPDATE alliances SET standing_revision=7 WHERE id=1');
+$db->do('DROP TABLE player_web_email');
 $db->do('DROP TABLE player_web_credentials');
 $db->do('PRAGMA user_version=10');
 $db->disconnect;
@@ -247,7 +248,7 @@ ok(!call($member, 'standing.list')->{ok}, 'revoked reading stays revoked');
 ok(!call($member, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'revoked editing stays revoked');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 12, 'v10 migrated to v12');
+is($db->selectrow_array('PRAGMA user_version'), 13, 'v10 migrated to v13');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

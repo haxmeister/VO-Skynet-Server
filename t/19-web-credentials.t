@@ -26,6 +26,7 @@ my $character = $accounts->login({
 my ($old_hash) = $dbh->selectrow_array('SELECT password_hash FROM players WHERE id = ?', undef, $id);
 $dbh->do("INSERT INTO alliances (id, name, admin_character_id) VALUES (5, 'ITO', ?)", undef, $character->{id});
 $dbh->do('UPDATE characters SET alliance_id = 5 WHERE id = ?', undef, $character->{id});
+$dbh->do('DROP TABLE player_web_email');
 $dbh->do('DROP TABLE player_web_credentials');
 $dbh->do('PRAGMA user_version = 11');
 $dbh->disconnect;
@@ -33,7 +34,7 @@ $dbh->disconnect;
 my $worker = Skynet::Database::Worker->new($path);
 $dbh = $worker->{dbh};
 $accounts = Skynet::Database::Account->new($dbh);
-is($dbh->selectrow_array('PRAGMA user_version'), 12, 'version 11 migrated to 12');
+is($dbh->selectrow_array('PRAGMA user_version'), 13, 'version 11 migrated to 13');
 is($dbh->selectrow_array('SELECT count(*) FROM player_web_credentials'), 0,
     'migration grants no website ownership to existing game accounts');
 is($dbh->selectrow_array('SELECT password_hash FROM players WHERE id = ?', undef, $id),

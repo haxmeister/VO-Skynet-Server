@@ -147,7 +147,7 @@ is(status(request(method => 'GET', path => '/api/account', body => '', headers =
 my $details = request(method => 'GET', path => '/api/account', body => '', headers => { Cookie => $old, Origin => undef });
 is(status($details), 200, 'same-origin GET accepts session cookie');
 is_deeply(Skynet::Protocol::decode($details->{reply}{body})->{result},
-    { player_id => 7, web_username => 'Owner', game_username => 'Pilot' }, 'safe details');
+    { player_id => 7, web_username => 'Owner', game_username => 'Pilot', email => undef, pending_email => undef }, 'safe details');
 
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');

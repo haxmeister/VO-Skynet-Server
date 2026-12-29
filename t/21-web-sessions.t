@@ -1,5 +1,6 @@
 use v5.36;
 use Test::More;
+use Digest::SHA qw(sha256_hex);
 use Skynet::Web::Accounts;
 
 # A controllable worker lets us exercise the main-process session logic without
@@ -146,5 +147,55 @@ ok(!defined($changed->{session_token}), 'late change cannot recreate logged-out 
 $token = login()->{session_token};
 $service->clear_sessions;
 ok(!details($token)->{ok}, 'server shutdown clears sessions');
+
+# Email verification mail is only queued after the database commits.
+{
+    package Local::Mail;
+    sub send ($self, $params, $cb) {
+        push @{ $self->{messages} }, $params;
+        $cb->({ ok => 1 });
+        return scalar @{ $self->{messages} };
+    }
+}
+my $mailer = bless { messages => [] }, 'Local::Mail';
+$service = Skynet::Web::Accounts->new(server => $server, mail => $mailer,
+    website => 'https://skynet.test/');
+my $registered;
+$service->register(\%signup, sub ($reply) { $registered = $reply });
+is($registered->{error}, 'Invalid email address', 'email required with website mail enabled');
+ok(!defined($server->database->take), 'missing email is not sent to database');
+$registered = undef;
+$service->register({ %signup, email => 'pilot@example.org' }, sub ($reply) { $registered = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'private.account.register_managed', 'email signup uses private operation');
+is($params->{email}, 'pilot@example.org', 'pending email passed to database');
+is(scalar @{ $mailer->{messages} }, 0, 'no mail before commit');
+my $hash = $params->{email_token_hash};
+like($hash, qr/\A[0-9a-f]{64}\z/, 'database gets hash');
+$cb->({ ok => 1, result => { player_id => 7, username => 'WebOwner' } });
+is($registered->{result}{verification_queued}, 1, 'email queued');
+my $message = $mailer->{messages}[0];
+my ($verifier) = $message->{url} =~ m{\Ahttps://skynet\.test/#verify=([0-9a-f]{64})\z};
+ok(defined($verifier), 'fragment link uses configured HTTPS origin');
+is(sha256_hex($verifier // ''), $hash, 'only token digest is sent to the database');
+ok(!exists $registered->{result}{token}, 'token stays out of account JSON');
+my $confirmed;
+$service->verify_email({ token => $verifier }, sub ($reply) { $confirmed = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'private.account.verify_email', 'private redemption operation');
+is_deeply($params, { email_token_hash => $hash }, 'redemption hashes token before IPC');
+$cb->({ ok => 1, result => {} });
+ok($confirmed->{ok}, 'redemption result returned');
+$token = login()->{session_token};
+my $requested;
+$service->request_email($token, {
+    player_id => 999, email => 'next@example.org', web_password => 'website test password',
+}, sub ($reply) { $requested = $reply });
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'private.account.request_email', 'private email request operation');
+is($params->{player_id}, 7, 'email change derives player ID from session');
+$cb->({ ok => 0, error => 'Website authentication failed' });
+ok(!$requested->{ok}, 'wrong website password rejected');
+is(scalar @{ $mailer->{messages} }, 1, 'failed change sends no email');
 
 done_testing;

@@ -61,10 +61,18 @@ stdin, without a shell. It does not log the SMTP output or email contents.
 The default command is `/usr/bin/msmtp -t`. Tests replace it with a fake
 sender. The sender address defaults to `skynet@intergalactic-trade.org`.
 
-Templates for email verification and website password recovery are ready
-to use with links on the Skynet HTTPS site. The account database and
-website do not yet create or accept those links. No verification or
-password reset mail is sent automatically in this step.
+When the account website is enabled, it uses the same mail sender
+automatically. New signups request a verification email. Existing players
+can sign in and request a link from account settings. The link uses the
+configured HTTPS website origin. The link is valid for 24 hours and can
+be used only once. A new request replaces any older pending link.
+
+An accepted mail job is not proof of delivery. If a message does not
+arrive, sign in and request another. The previously verified address
+remains in place until the replacement is verified. See
+[website accounts](web-accounts.md) for details.
+
+Password recovery is not enabled yet.
 
 ## Automated tests
 

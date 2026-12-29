@@ -16,6 +16,13 @@ sub valid_address ($address) {
     return $domain =~ /\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z/ ? 1 : 0;
 }
 
+# The website is a trusted configuration value, not a request field.
+sub valid_website ($website) {
+    return defined($website) && !ref($website)
+        && $website =~ m{\Ahttps://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[1-9][0-9]{0,4})?/\z}
+        && ($website !~ /:([0-9]+)\/\z/ || $1 <= 65535);
+}
+
 sub _date () {
     my ($sec, $min, $hour, $day, $month, $year, $weekday) = gmtime;
     my @months = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
@@ -37,10 +44,12 @@ sub _escape ($text) {
 # Only the future account backend may supply verification or reset links.
 sub message (%option) {
     my $from = delete($option{from}) // FROM;
+    my $website = delete($option{website}) // WEBSITE;
     my $to = delete $option{to};
     my $kind = delete $option{kind};
     my $url = delete $option{url};
     croak 'Unknown mail template options' if %option;
+    croak 'Invalid website URL' unless valid_website($website);
     croak 'Invalid sender address' unless valid_address($from);
     croak 'Invalid recipient address' unless valid_address($to);
     croak 'Unknown mail template' unless defined($kind) && !ref($kind);
@@ -48,7 +57,7 @@ sub message (%option) {
     my ($subject, $heading, $body, $button, $note);
     if ($kind eq 'test') {
         croak 'Test messages do not accept a custom link' if defined $url;
-        $url = WEBSITE;
+        $url = $website;
         ($subject, $heading, $body, $button, $note) = (
             'Skynet mail test', 'Mail delivery test',
             'Skynet successfully sent this test message through its mail service.',
@@ -71,7 +80,6 @@ sub message (%option) {
     }
 
     # Never permit a different host, credentials in a URL, whitespace, or HTML.
-    my $website = WEBSITE;
     croak 'Invalid Skynet account link' unless defined($url) && !ref($url)
         && length($url) <= 1024 && $url =~ /\A\Q$website\E[A-Za-z0-9._~%\/?#=&+\-]*\z/;
 

@@ -5,6 +5,7 @@ use Carp qw(croak);
 use Digest::SHA qw(sha256_hex);
 use Scalar::Util qw(weaken);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Skynet::Mail::Template;
 
 use constant MIN_PASSWORD => 10;
 use constant MAX_PASSWORD => 256;
@@ -12,6 +13,9 @@ use constant MAX_PASSWORD => 256;
 # Keep website sessions in the main process; only the worker hashes or verifies passwords.
 sub new ($class, %option) {
     my $server = delete $option{server} or croak 'server is required';
+    my $mail = delete $option{mail};
+    my $website = delete($option{website}) // Skynet::Mail::Template::WEBSITE;
+    croak 'Invalid website URL' unless Skynet::Mail::Template::valid_website($website);
     my $idle = delete($option{idle_timeout}) // 1800;
     my $lifetime = delete($option{lifetime}) // 43_200;
     my $max = delete($option{max_sessions}) // 1024;
@@ -21,7 +25,7 @@ sub new ($class, %option) {
         unless $idle > 0 && $lifetime >= $idle && $max =~ /\A[1-9][0-9]*\z/;
     croak 'clock must be a code reference' unless ref($clock) eq 'CODE';
     my $self = bless {
-        server => $server, idle => $idle, lifetime => $lifetime,
+        server => $server, mail => $mail, website => $website, idle => $idle, lifetime => $lifetime,
         max_sessions => $max, clock => $clock, sessions => {},
     }, $class;
     weaken($self->{server});
@@ -107,6 +111,20 @@ sub _request ($self, $operation, $params, $callback) {
     return $db->request($operation, $params, $callback);
 }
 
+# Queue only after SQLite has committed the pending token. Delivery is
+# independent of the HTTP transaction; a failed send can be retried in settings.
+sub _send_verification ($self, $email, $token) {
+    return 0 unless $self->{mail};
+    my $job = eval {
+        $self->{mail}->send({
+            kind => 'verification', to => $email, url => $self->{website} . '#verify=' . $token,
+        }, sub ($reply) {
+            warn "Email verification delivery failed\n" unless $reply->{ok};
+        });
+    };
+    return defined($job) ? 1 : 0;
+}
+
 # Create a new account with both sets of credentials. Signup does not log in.
 sub register ($self, $params, $callback) {
     croak 'params must be a hash reference' unless ref($params) eq 'HASH';
@@ -119,10 +137,27 @@ sub register ($self, $params, $callback) {
         unless _valid_password($web_pass, MIN_PASSWORD) && _valid_password($game_pass, MIN_PASSWORD);
     return $callback->(_error('Website and game passwords must be different'))
         if $web_pass eq $game_pass;
-    return $self->_request('private.account.register_managed', {
+    my %fields = (
         web_username => $web_user, web_password => $web_pass,
         game_username => $game_user, game_password => $game_pass,
-    }, $callback);
+    );
+    # The actual website requires an address. Keep trusted non-web development
+    # callers working without setting up an SMTP account.
+    return $self->_request('private.account.register_managed', \%fields, $callback)
+        unless $self->{mail} || exists $params->{email};
+    return $callback->(_error('Invalid email address'))
+        unless Skynet::Mail::Template::valid_address($params->{email});
+    return $callback->(_error('Mail service unavailable')) unless $self->{mail};
+    my $email = $params->{email};
+    my $token = eval { _random_token() };
+    return $callback->(_error('Mail service unavailable')) unless defined $token;
+    $fields{email} = $email;
+    $fields{email_token_hash} = _token_key($token);
+    return $self->_request('private.account.register_managed', \%fields, sub ($reply) {
+        return $callback->($reply) unless $reply->{ok};
+        $reply->{result}{verification_queued} = $self->_send_verification($email, $token);
+        return $callback->($reply);
+    });
 }
 
 # Verify website credentials in the worker and create a fresh website session.
@@ -159,6 +194,38 @@ sub details ($self, $token, $callback) {
             unless $current && $current == $session;
         return $callback->($reply);
     });
+}
+
+# Stage a new email or resend the link. The worker rechecks the website password.
+sub request_email ($self, $session_token, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($session_token)
+        or return $callback->(_error('Website login required'));
+    my ($email, $password) = @$params{qw(email web_password)};
+    return $callback->(_error('Invalid email address')) unless Skynet::Mail::Template::valid_address($email);
+    return $callback->(_error('Website authentication failed')) unless _valid_password($password);
+    return $callback->(_error('Mail service unavailable')) unless $self->{mail};
+    my $token = eval { _random_token() };
+    return $callback->(_error('Mail service unavailable')) unless defined $token;
+    return $self->_request('private.account.request_email', {
+        player_id => $session->{player_id}, email => $email, web_password => $password,
+        email_token_hash => _token_key($token),
+    }, sub ($reply) {
+        return $callback->($reply) unless $reply->{ok};
+        $reply->{result}{verification_queued} = $self->_send_verification($email, $token);
+        return $callback->($reply);
+    });
+}
+
+# Verification itself needs only the one-time email token, not a session.
+# No account details or session tokens are returned.
+sub verify_email ($self, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $key = _token_key($params->{token});
+    return $callback->(_error('Invalid or expired verification link')) unless defined $key;
+    return $self->_request('private.account.verify_email', { email_token_hash => $key }, $callback);
 }
 
 # Authorize game credential changes using the website session and current password.
