@@ -326,6 +326,24 @@ is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %tran
 is(request('POST', '/api/alliance/leave', { character_id => $invitee }, %transfer_http)->{status},
     409, 'new administrator cannot leave');
 
+my %settings_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.36');
+my $settings = request('POST', '/api/settings/get', { character_id => $invitee }, %settings_http);
+is($settings->{status}, 200, 'real HTTP settings read succeeds');
+is_deeply($settings->{body}{result}, { character_id => $invitee,
+    account => { show_public_chat => 1, show_alliance_chat => 1 },
+    character => { show_target_standing => 1 }
+}, 'real HTTP settings defaults');
+my $setting = { character_id => $invitee, name => 'show_target_standing', value => 0 };
+is(request('POST', '/api/settings/set', $setting, %settings_http, Origin => 'https://other.test')->{status},
+    403, 'real settings write requires same origin');
+is(request('POST', '/api/settings/set', { %$setting, character_id => 99999999 }, %settings_http)->{status},
+    404, 'real HTTP rejects inaccessible character');
+my $saved_setting = request('POST', '/api/settings/set', $setting, %settings_http);
+is($saved_setting->{status}, 200, 'real HTTP settings write succeeds');
+is_deeply($saved_setting->{body}{result}, {}, 'real HTTP settings write acknowledges');
+is(request('POST', '/api/settings/get', { character_id => $invitee }, %settings_http)->{body}{result}{character}{show_target_standing},
+    0, 'real HTTP reads changed preference');
+
 # Recovery must not expose account existence or change game credentials.
 my $second_login = request('POST', '/api/account/login', {
     username => 'WebPilot', password => $signup->{web_password},

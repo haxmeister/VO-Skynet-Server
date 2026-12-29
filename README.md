@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 13 Skynet databases are migrated to version 14
+database. Version 1 through 14 Skynet databases are migrated to version 15
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -92,6 +92,8 @@ Version 13 adds pending and verified email addresses. Existing accounts can
 add email from the account page; they are not locked out.
 Version 14 adds one-use website password reset tokens for verified email
 addresses. It does not change existing logins.
+Version 15 adds account and character plugin preferences. Existing players
+use the defaults until preferences are saved.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -138,8 +140,9 @@ characters in other alliances and declined without leaving. Members can view the
 and leave; administrators can remove other members and manage their
 individual permissions. Administrators can transfer authority to another
 member through the website, then leave as a regular member.
-The character selector is also the foundation for future plugin settings
-and additional alliance management.
+The server now stores account and character plugin preferences, with
+website API access and in-game change notifications. The website controls
+and plugin synchronization will be added next.
 The server supports managed-account login on a public TCP listener.
 Game login does not use the HTTPS proxy. Remote login attempts are limited
 per username and across the server.

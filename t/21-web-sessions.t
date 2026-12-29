@@ -1,6 +1,7 @@
 use v5.36;
 use Test::More;
 use Digest::SHA qw(sha256_hex);
+use JSON::PP ();
 use Skynet::Web::Accounts;
 
 # A controllable worker lets us exercise the main-process session logic without
@@ -18,6 +19,7 @@ use Skynet::Web::Accounts;
     package Local::Server;
     sub new ($class) { bless { db => Local::Database->new }, $class }
     sub database ($self) { $self->{db} }
+    sub broadcast ($self, $message, %filter) { push @{ $self->{broadcasts} }, [$message, \%filter] }
     sub invalidate_standing_access ($self, $id) { push @{ $self->{standing_invalidated} }, $id }
     sub active_character ($self, $id) { return $self->{active_characters}{$id} }
     sub begin_membership_change ($self, $id, @others) {
@@ -589,5 +591,71 @@ is_deeply([@{ $server->{membership_results} }[-2, -1]], [
     [11, $uncertain_transfer, 0, undef], [12, $uncertain_transfer, 0, undef],
 ], 'uncertain transfer invalidates both memberships');
 ok(!$server->{membership_pending}{11} && !$server->{membership_pending}{12}, 'uncertain settlement releases both pauses');
+
+# Settings use only the authenticated website owner, and notifications
+# survive timeout and logout without leaking preference values.
+$service->settings_get(undef, {}, $on_create);
+is($created->{error}, 'Website login required', 'settings read requires session');
+$service->settings_set(undef, { name => 'show_public_chat', value => 0 }, $on_create);
+is($created->{error}, 'Website login required', 'settings write requires session');
+$service->settings_get($token, { character_id => 12, player_id => 99 }, $on_create);
+($op, $params, $cb) = @{ $server->database->take };
+is($op, 'settings.get', 'settings read uses worker');
+is_deeply($params, { player_id => 7, character_id => 12 }, 'settings read uses trusted owner');
+my $settings_snapshot = { ok => 1, result => { character_id => 12,
+    account => { show_public_chat => 1, show_alliance_chat => 1 },
+    character => { show_target_standing => 1 } } };
+$cb->($settings_snapshot);
+is_deeply($created, $settings_snapshot, 'settings snapshot reaches website');
+for my $case (
+    [{ name => 'game_password', value => 1 }, 'Unknown setting for this scope'],
+    [{ name => 'show_target_standing', value => 0 }, 'Unknown setting for this scope'],
+    [{ character_id => 12, name => 'show_public_chat', value => 0 }, 'Unknown setting for this scope'],
+    [{ name => 'show_public_chat', value => [] }, 'Setting value must be 0 or 1'],
+    [{ character_id => undef, name => 'show_target_standing', value => 0 }, 'Invalid character ID'],
+) {
+    my ($fields, $error) = @$case;
+    $service->settings_set($token, $fields, $on_create);
+    is($created->{error}, $error, 'invalid setting rejected');
+    ok(!defined $server->database->take, 'invalid setting not dispatched');
+}
+$service->settings_set($token, { name => 'show_public_chat', value => JSON::PP::false, player_id => 99 }, $on_create);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is($op, 'private.settings.set', 'settings use private write');
+is_deeply($params, { player_id => 7, name => 'show_public_chat', value => 0 }, 'account scope and normalized value');
+ok(!$server->{broadcasts}, 'no event before settlement');
+my $saved_setting = { ok => 1, result => {} };
+$settled->($saved_setting, 1);
+$cb->($saved_setting);
+is_deeply($server->{broadcasts}[-1], [
+    { action => 'settings.invalidated', scope => 'account' },
+    { player_id => 7, require_character => 1 }
+], 'account setting invalidates only owner');
+$service->settings_set($token, { character_id => 12, name => 'show_target_standing', value => 0 }, $on_create);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+is_deeply($params, { player_id => 7, character_id => 12, name => 'show_target_standing', value => 0 }, 'character scope is explicit');
+$cb->({ ok => 0, error => 'Database request timed out' });
+$service->logout($token);
+$settled->($saved_setting, 1);
+is_deeply($server->{broadcasts}[-1], [
+    { action => 'settings.invalidated', scope => 'character' },
+    { player_id => 7, character_id => 12, require_character => 1 }
+], 'late write notifies only the selected owned character after logout');
+$token = login(7)->{session_token};
+$service->settings_set($token, { character_id => 99, name => 'show_target_standing', value => 1 }, $on_create);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+my $foreign_settings = { ok => 0, error => 'Character not found on this account' };
+$settled->($foreign_settings, 1);
+$cb->($foreign_settings);
+is(scalar @{ $server->{broadcasts} }, 2, 'confirmed rejected write sends no event');
+$service->settings_set($token, { name => 'show_public_chat', value => 1 }, $on_create);
+($op, $params, $cb, $settled) = @{ $server->database->take };
+my $uncertain_settings = { ok => 0, error => 'Database IPC failed' };
+$settled->($uncertain_settings, 0);
+$cb->($uncertain_settings);
+is_deeply($server->{broadcasts}[-1], [
+    { action => 'settings.invalidated', scope => 'account' },
+    { player_id => 7, require_character => 1 }
+], 'uncertain write invalidates cache');
 
 done_testing;

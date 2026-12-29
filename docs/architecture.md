@@ -182,7 +182,13 @@ existing account. Version 13 adds `player_web_email` with separate verified
 and pending addresses, a verification token hash and its expiry. No existing
 credentials or permissions change. Version 14 adds separate password reset
 token hashes and expiration times to that table. Recovery changes only the
-website password and revokes that player's website sessions.
+website password and revokes that player's website sessions. Version 15
+adds `player_settings` and `character_settings`. Both tables store
+named preferences only when saved. The server supplies defaults for
+missing values. The worker checks ownership and the setting allowlist.
+Website writes notify the affected game connections after settlement;
+the game reads its own snapshot. These preferences do not change
+permissions or store local connection details.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.

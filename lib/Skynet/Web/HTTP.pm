@@ -161,6 +161,14 @@ sub _failure ($tx, $action, $reply) {
     if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending|Mail service unavailable)/) {
         return _error($tx, 503, 'Service unavailable; check account details before retrying a change');
     }
+    if ($action eq 'settings_get' || $action eq 'settings_set') {
+        return _error($tx, 404, 'Character not found on this account')
+            if $error eq 'Character not found on this account';
+        return _error($tx, 400, $error)
+            if $error eq 'Invalid character ID' || $error eq 'Unknown setting for this scope'
+            || $error eq 'Setting value must be 0 or 1';
+        return _error($tx, 503, 'Settings request could not be confirmed; refresh before retrying');
+    }
     if ($action eq 'create_alliance' || $action =~ /\Aalliance_/) {
         return _error($tx, 404, 'Character not found on this account')
             if $error eq 'Character not found' || $error eq 'Character not found on this account';
@@ -242,6 +250,12 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
             +{ map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role) }
         } @{ $result->{characters} }];
     }
+    elsif ($action eq 'settings_get') {
+        @safe{qw(character_id account character)} = @$result{qw(character_id account character)};
+    }
+    elsif ($action eq 'settings_set') {
+        # Acknowledgement only.
+    }
     elsif ($action eq 'create_alliance' || $action eq 'alliance_accept' || $action eq 'alliance_status') {
         my $alliance = $result->{alliance};
         $safe{alliance} = $alliance ? { map { $_ => $alliance->{$_} } qw(id name admin_character_id role) } : undef;
@@ -312,6 +326,8 @@ sub handle ($self, $tx, $req) {
     my %routes = (
         '/api/account' => ['GET', 'details'],
         '/api/account/characters' => ['GET', 'characters'],
+        '/api/settings/get' => ['POST', 'settings_get'],
+        '/api/settings/set' => ['POST', 'settings_set'],
         '/api/alliance/create' => ['POST', 'create_alliance'],
         '/api/alliance/status' => ['POST', 'alliance_status'],
         '/api/alliance/find-character' => ['POST', 'alliance_find_character'],
@@ -367,6 +383,8 @@ sub handle ($self, $tx, $req) {
         my %allowed = map { $_ => 1 } $action eq 'register'
             ? qw(web_username web_password game_username game_password email)
             : $action eq 'login' ? qw(username password)
+            : $action eq 'settings_get' ? qw(character_id)
+            : $action eq 'settings_set' ? qw(character_id name value)
             : ($action eq 'create_alliance' || $action eq 'alliance_find_character') ? qw(character_id name)
             : ($action eq 'alliance_status' || $action eq 'alliance_invitations' || $action eq 'alliance_leave') ? qw(character_id)
             : ($action eq 'alliance_invite' || $action eq 'alliance_remove' || $action eq 'alliance_transfer') ? qw(character_id target_character_id)
@@ -388,7 +406,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action =~ /\Aalliance_/ || $action eq 'change' || $action eq 'request_email') {
+    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action =~ /\A(?:alliance|settings)_/ || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -427,6 +445,9 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'characters') {
         $accounts->characters($token, $cb);
+    }
+    elsif ($action eq 'settings_get' || $action eq 'settings_set') {
+        $accounts->$action($token, $fields, $cb);
     }
     elsif ($action eq 'create_alliance') {
         $accounts->create_alliance($token, $fields, $cb);

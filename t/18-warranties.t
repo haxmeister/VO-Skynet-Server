@@ -35,6 +35,8 @@ $db->do(q{INSERT INTO alliance_standings (alliance_id,name,standing,note) VALUES
 $db->do('UPDATE alliances SET standing_revision=7 WHERE id=1');
 $db->do('DROP TABLE player_web_email');
 $db->do('DROP TABLE player_web_credentials');
+$db->do('DROP TABLE player_settings');
+$db->do('DROP TABLE character_settings');
 $db->do('PRAGMA user_version=10');
 $db->disconnect;
 
@@ -248,7 +250,7 @@ ok(!call($member, 'standing.list')->{ok}, 'revoked reading stays revoked');
 ok(!call($member, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'revoked editing stays revoked');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 14, 'v10 migrated to v14');
+is($db->selectrow_array('PRAGMA user_version'), 15, 'v10 migrated to v15');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

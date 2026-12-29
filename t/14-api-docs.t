@@ -21,7 +21,7 @@ while ($server =~ /^\s*(\w+)\s*=>\s*Skynet::RPC::(\w+)->new\(/mg) {
 ok(keys(%rpc), 'found registered RPC handlers');
 
 my $doc = read_file('docs/api.md');
-my %events = ('chat.message' => 1, 'sighting.reported' => 1, 'standing.changed' => 1, 'standing.invalidated' => 1);
+my %events = ('chat.message' => 1, 'sighting.reported' => 1, 'standing.changed' => 1, 'standing.invalidated' => 1, 'settings.invalidated' => 1);
 my %documented = map { $_ => 1 } $doc =~ /^### (\w+\.\w+)$/mg;
 is_deeply([sort keys %documented], [sort keys %rpc, keys %events],
     'API reference lists every implemented RPC and event');

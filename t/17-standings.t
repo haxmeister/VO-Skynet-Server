@@ -31,6 +31,8 @@ $db->do('DROP TABLE alliance_standings');
 $db->do('ALTER TABLE alliances DROP COLUMN standing_revision');
 $db->do('DROP TABLE player_web_email');
 $db->do('DROP TABLE player_web_credentials');
+$db->do('DROP TABLE player_settings');
+$db->do('DROP TABLE character_settings');
 $db->do('PRAGMA user_version=9');
 $db->disconnect;
 
@@ -226,7 +228,7 @@ is(call($founder, 'standing.list')->{revision}, $revision, 'revision persisted')
 is(call($other, 'standing.get', name => 'No Account Pilot')->{record}{standing}, 'ally', 'independent standing persisted');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 14, 'v9 migrated to v14');
+is($db->selectrow_array('PRAGMA user_version'), 15, 'v9 migrated to v15');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

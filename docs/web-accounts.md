@@ -191,6 +191,25 @@ settles, even if the website session ends or the request times out.
 An uncertain result invalidates both characters' cached membership.
 The operation is not exposed on the game port.
 
+## Plugin preferences
+
+The `settings_get` and `settings_set` methods take the website
+session token, a parameter hash, and a callback. Omit `character_id`
+for account scope. The database worker checks that any supplied
+character belongs to the authenticated account. Reads also work
+before the player has linked a game character.
+
+The settings list supplies defaults for missing values. Saving requires
+a supported name and boolean value in the correct scope. It changes one
+preference without replacing the rest. The game port can read settings
+but cannot write them. Connection details, credentials, and alliance
+permissions cannot be stored as plugin preferences.
+
+After a successful or uncertain write, settlement sends
+`settings.invalidated` to the affected sessions, even after website
+logout or timeout. Game clients request a fresh snapshot. No new
+dependencies are required.
+
 ## Before deployment
 
 The optional HTTP adapter and player account pages are implemented, but the

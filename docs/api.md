@@ -531,6 +531,58 @@ Reply: `alliance.permission_revoke_result` with the updated
 permission is harmless. Administrators' own permissions are implicit
 and cannot be granted or revoked.
 
+## Plugin settings
+
+Settings are preferences, not permissions. They do not change alliance
+access or the server's rules. Connection details, automatic connection,
+automatic login, and game credentials stay in the local plugin.
+
+The account preferences apply to every character on that account. The
+character preferences apply only to that character. All three initial
+preferences are enabled by default:
+
+| Scope | Name | Default | Intended client behavior |
+|---|---|---|---|
+| Account | `show_public_chat` | 1 | Display public Skynet chat |
+| Account | `show_alliance_chat` | 1 | Display alliance Skynet chat |
+| Character | `show_target_standing` | 1 | Display standing when targeting a character |
+
+Use 0 for off and 1 for on. The current plugin does not yet apply these
+preferences. Changes are saved through the [account website API](web-http.md),
+not the game port.
+
+### settings.get
+
+Read both scopes for the logged-in game character. This uses the account
+and character associated with the connection; the request has no
+parameters. Request this after successful game login and when settings
+are invalidated. A game client must discard its saved snapshot when it
+logs out or disconnects.
+
+```json
+{"action":"settings.get"}
+```
+
+```json
+{"action":"settings.get_result","ok":1,"character_id":12,"account":{"show_public_chat":1,"show_alliance_chat":1},"character":{"show_target_standing":1}}
+```
+
+### settings.invalidated
+
+The server sends this event once a website write settles successfully,
+or if the outcome is uncertain. It carries no preference values. Account
+changes notify all connected characters on that account. Character
+changes notify only connections for the selected character.
+
+```json
+{"action":"settings.invalidated","scope":"character"}
+```
+
+The scope is either `account` or `character`. Request `settings.get`
+again to replace the snapshot. If a notification arrives while a read is
+pending, read again after the pending reply so a later change is not
+missed. If the refresh fails, report that the settings are not current.
+
 ## Chat
 
 Chat is local-development only. Sending and receiving chat requires

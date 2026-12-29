@@ -31,6 +31,8 @@ $db->do('DROP TABLE alliance_standings');
 $db->do('ALTER TABLE alliances DROP COLUMN standing_revision');
 $db->do('DROP TABLE player_web_email');
 $db->do('DROP TABLE player_web_credentials');
+$db->do('DROP TABLE player_settings');
+$db->do('DROP TABLE character_settings');
 $db->do('PRAGMA user_version=8');
 $db->disconnect;
 
@@ -206,6 +208,6 @@ is(online($founder)->{1}{sector}, undef, 'presence locations are not persisted')
 ok(!call($member, 'presence.list')->{ok}, 'revoked presence permission survives restart');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 14, 'version 8 migrated to 14');
+is($db->selectrow_array('PRAGMA user_version'), 15, 'version 8 migrated to 15');
 $db->disconnect;
 done_testing;

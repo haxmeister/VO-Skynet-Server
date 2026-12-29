@@ -126,6 +126,8 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/account/login | username, password (website credentials) |
 | GET | /api/account | None |
 | GET | /api/account/characters | None |
+| POST | /api/settings/get | Optional character_id |
+| POST | /api/settings/set | name, value, optional character_id |
 | POST | /api/alliance/create | character_id, name |
 | POST | /api/alliance/status | character_id |
 | POST | /api/alliance/find-character | character_id, name |
@@ -224,6 +226,39 @@ returns 404; attempting to edit implicit administrator rights returns
 409. Refresh status after a write, including an uncertain result.
 Standing and warranty permission changes invalidate affected clients'
 cached access on confirmation or uncertain completion.
+
+### Plugin settings API
+
+Both settings routes require an authenticated website session and the
+usual same-origin JSON request headers. No browser-supplied player ID
+is accepted. Omit `character_id` to read or save account preferences.
+Include an owned character ID to read both scopes or to change one
+character preference. A null or invalid ID is not account scope.
+
+`POST /api/settings/get` accepts an empty object or a character ID. For
+example, sending `{"character_id":12}` returns:
+
+```json
+{"ok":1,"result":{"character_id":12,"account":{"show_public_chat":1,"show_alliance_chat":1},"character":{"show_target_standing":1}}}
+```
+
+With an empty request, `character_id` and `character` in the result
+are null. Account preferences are available even before a character is
+linked to the account.
+
+`POST /api/settings/set` changes one preference. Send
+`{"name":"show_public_chat","value":0}` for an account setting, or
+`{"character_id":12,"name":"show_target_standing","value":0}` for
+a character setting. Values must be 0 or 1 (JSON false and true also
+work). Success returns HTTP 200 with an empty result. Unknown or
+wrong-scope settings and invalid values return 400; characters not
+owned by the player return 404. Refresh after an uncertain result.
+
+The initial preference names and defaults are in the
+[plugin settings reference](api.md#plugin-settings). The current
+account page does not yet have controls for them. Preferences are not
+permissions, and local connection settings and credentials cannot be
+saved through these routes.
 
 Changing email requires a website session and current website password.
 Verification is a same-origin POST with a one-use 24-hour token. It returns

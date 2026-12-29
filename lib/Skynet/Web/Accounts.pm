@@ -6,6 +6,7 @@ use Digest::SHA qw(sha256_hex);
 use Scalar::Util qw(weaken);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Skynet::Mail::Template;
+use Skynet::Settings;
 
 use constant MIN_PASSWORD => 10;
 use constant MAX_PASSWORD => 256;
@@ -204,6 +205,52 @@ sub details ($self, $token, $callback) {
 
 sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
+}
+
+# Read or save settings for the website owner, optionally for one owned
+# character. Omission of character_id means account scope, not a wildcard.
+sub _settings_operation ($self, $token, $params, $callback, $write) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    my %identity = (player_id => $session->{player_id});
+    if (exists $params->{character_id}) {
+        my $id = $params->{character_id};
+        return $callback->(_error('Invalid character ID'))
+            unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+        $identity{character_id} = 0 + $id;
+    }
+    my $respond = sub ($reply) {
+        my $active = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $active && $active == $session;
+        return $callback->($reply);
+    };
+    return $self->_request('settings.get', \%identity, $respond) unless $write;
+    my $scope = exists($identity{character_id}) ? 'character' : 'account';
+    my ($value, $error) = Skynet::Settings::normalize($scope, $params->{name}, $params->{value});
+    return $callback->(_error($error)) if defined $error;
+    my $server = $self->{server} or return $callback->(_error('Server unavailable'));
+    my $database = $server->database or return $callback->(_error('Database unavailable'));
+    weaken($server);
+    # Notify only after settlement, including a late or uncertain write.
+    # The event carries no preference data; clients fetch their own snapshot.
+    return $database->request('private.settings.set', {
+        %identity, name => $params->{name}, value => $value,
+    }, $respond, sub ($reply, $confirmed) {
+        return unless $server && ($reply->{ok} || !$confirmed);
+        $server->broadcast({ action => 'settings.invalidated', scope => $scope },
+            %identity, require_character => 1);
+    });
+}
+
+sub settings_get ($self, $token, $params, $callback) {
+    return $self->_settings_operation($token, $params, $callback, 0);
+}
+
+sub settings_set ($self, $token, $params, $callback) {
+    return $self->_settings_operation($token, $params, $callback, 1);
 }
 
 # Run only named alliance operations for a character owned by the website

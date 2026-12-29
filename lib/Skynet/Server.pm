@@ -27,6 +27,7 @@ use Skynet::RPC::Presence;
 use Skynet::RPC::Sighting;
 use Skynet::RPC::Standing;
 use Skynet::RPC::Warranty;
+use Skynet::RPC::Settings;
 use Skynet::Sector;
 
 # Create a server with its own loop, connection registry, and RPC router.
@@ -77,6 +78,7 @@ sub new ($class, %option) {
         sighting => Skynet::RPC::Sighting->new(server => $self),
         standing => Skynet::RPC::Standing->new(server => $self),
         warranty => Skynet::RPC::Warranty->new(server => $self),
+        settings => Skynet::RPC::Settings->new(server => $self),
     );
     if (defined $web_port) {
         $self->{mail} = Skynet::Mail->new(

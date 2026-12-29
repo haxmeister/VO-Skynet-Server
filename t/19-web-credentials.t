@@ -28,13 +28,15 @@ $dbh->do("INSERT INTO alliances (id, name, admin_character_id) VALUES (5, 'ITO',
 $dbh->do('UPDATE characters SET alliance_id = 5 WHERE id = ?', undef, $character->{id});
 $dbh->do('DROP TABLE player_web_email');
 $dbh->do('DROP TABLE player_web_credentials');
+$dbh->do('DROP TABLE player_settings');
+$dbh->do('DROP TABLE character_settings');
 $dbh->do('PRAGMA user_version = 11');
 $dbh->disconnect;
 
 my $worker = Skynet::Database::Worker->new($path);
 $dbh = $worker->{dbh};
 $accounts = Skynet::Database::Account->new($dbh);
-is($dbh->selectrow_array('PRAGMA user_version'), 14, 'version 11 migrated to 14');
+is($dbh->selectrow_array('PRAGMA user_version'), 15, 'version 11 migrated to 15');
 is($dbh->selectrow_array('SELECT count(*) FROM player_web_credentials'), 0,
     'migration grants no website ownership to existing game accounts');
 is($dbh->selectrow_array('SELECT password_hash FROM players WHERE id = ?', undef, $id),

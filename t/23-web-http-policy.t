@@ -57,6 +57,20 @@ use Skynet::Web::HTTP;
               alliance_role => undef },
         ] } });
     }
+    sub settings_get ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['settings_get', $token, $params];
+        return $cb->({ ok => 0, error => 'Character not found on this account' }) if ($params->{character_id} // 0) == 99;
+        $cb->({ ok => 1, result => { character_id => $params->{character_id},
+            account => { show_public_chat => 1, show_alliance_chat => 1 },
+            character => $params->{character_id} ? { show_target_standing => 1 } : undef,
+            private => 'secret' } });
+    }
+    sub settings_set ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['settings_set', $token, $params];
+        return $cb->({ ok => 0, error => 'Unknown setting for this scope' }) if $params->{name} eq 'password';
+        return $cb->({ ok => 0, error => 'Setting value must be 0 or 1' }) if $params->{value} == 2;
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
     sub create_alliance ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['create_alliance', $token, $params];
         return $cb->({ ok => 0, error => 'Character not found on this account' }) if $params->{character_id} == 99;
@@ -368,6 +382,33 @@ for my $case ([12, 11, 403], [11, 11, 409], [11, 99, 404]) {
         body => Skynet::Protocol::encode({ character_id => $actor, target_character_id => $target }),
         headers => \%transfer_headers)), $expected, 'transfer error mapped');
 }
+my %settings_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.36');
+for my $case (
+    ['get', '{"character_id":12}'],
+    ['set', '{"name":"show_public_chat","value":0}'],
+) {
+    my ($route, $body) = @$case;
+    my $path = "/api/settings/$route";
+    is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => '192.0.2.36' })),
+        401, "settings $route requires session");
+    is(status(request(path => $path, body => $body, headers => { %settings_headers, Origin => 'https://other.test' })),
+        403, "settings $route rejects foreign origin");
+    is(status(request(path => $path, body => '{"player_id":99}', headers => \%settings_headers)),
+        400, "settings $route rejects forged owner");
+    my $reply = request(path => $path, body => $body, headers => \%settings_headers);
+    is(status($reply), 200, "settings $route succeeds");
+    is_deeply(Skynet::Protocol::decode($reply->{reply}{body})->{result}, $route eq 'get' ? {
+        character_id => 12, account => { show_public_chat => 1, show_alliance_chat => 1 },
+        character => { show_target_standing => 1 }
+    } : {}, "settings $route safe response");
+}
+is(status(request(path => '/api/settings/get', body => '{"character_id":99}', headers => \%settings_headers)),
+    404, 'foreign settings character rejected');
+is(status(request(path => '/api/settings/set', body => '{"name":"password","value":1}', headers => \%settings_headers)),
+    400, 'unknown setting rejected');
+is(status(request(path => '/api/settings/set', body => '{"name":"show_public_chat","value":2}', headers => \%settings_headers)),
+    400, 'invalid setting value rejected');
+
 my $change = request(path => '/api/account/game-credentials', headers => { Cookie => $old },
     body => '{"web_password":"test","game_username":"NewPilot","game_password":"new test password"}');
 is(status($change), 200, 'change accepted with cookie and same origin');
