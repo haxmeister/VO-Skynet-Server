@@ -31,8 +31,8 @@ use Skynet::Web::Accounts;
         delete $self->{membership_pending}{$id};
         push @{ $self->{membership_results} }, [$id, $reply, $confirmed, $alliance];
     }
-    sub change_character_retirement ($self, $params, $retire, $cb) {
-        $self->database->request($retire ? 'private.admin.retire_character' : 'private.admin.restore_character', $params, $cb);
+    sub remove_character ($self, $params, $cb) {
+        $self->database->request('private.admin.remove_character', $params, $cb);
     }
     sub change_game_credentials ($self, $params, $cb) {
         $self->database->request('rotate', $params, $cb);
@@ -149,37 +149,34 @@ is($admin_reply->{error}, 'Invalid VO character ID', 'invalid VO ID rejected');
 ok(!defined($server->database->take), 'invalid link never reaches worker');
 $service->logout($token);
 
-# Retirement must authorize the acting website account before any pause or write.
+# Removal must authorize the acting website account before any pause or write.
 $token = login()->{session_token};
 $admin_reply = undef;
-$service->admin_retire_character($token, { character_id => 11, player_id => 999 }, sub ($reply) { $admin_reply = $reply });
+$service->admin_remove_character($token, { character_id => 11, player_id => 999 }, sub ($reply) { $admin_reply = $reply });
 ($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
-is($admin_op, 'private.admin.character_access', 'retirement preflight checks live authority');
-is_deeply($admin_params, { player_id => 7, character_id => 11 }, 'retirement derives actor from session');
+is($admin_op, 'private.admin.character_access', 'removal preflight checks live authority');
+is_deeply($admin_params, { player_id => 7, character_id => 11 }, 'removal derives actor from session');
 $admin_cb->({ ok => 0, error => 'Skynet administrator required' });
 is($admin_reply->{error}, 'Skynet administrator required', 'preflight denial returned');
 ok(!defined($server->database->take), 'unauthorized preflight never pauses or writes');
-$service->admin_retire_character($token, { character_id => 0 }, sub ($reply) { $admin_reply = $reply });
-is($admin_reply->{error}, 'Invalid character ID', 'invalid retirement ID rejected');
-ok(!defined($server->database->take), 'invalid retirement not dispatched');
-for my $operation (qw(retire restore)) {
-    my $method = 'admin_' . $operation . '_character';
-    $admin_reply = undef;
-    $service->$method($token, { character_id => 11 }, sub ($reply) { $admin_reply = $reply });
-    ($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
-    is($admin_op, 'private.admin.character_access', "$method preflight");
-    $admin_cb->({ ok => 1, result => { id => 11 } });
-    ($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
-    is($admin_op, 'private.admin.' . $operation . '_character', "$method dispatches trusted write");
-    is_deeply($admin_params, { player_id => 7, character_id => 11 }, 'write uses session actor');
-    $admin_cb->({ ok => 1, result => {} });
-    ok($admin_reply->{ok}, "$method acknowledged");
-}
-$service->admin_retire_character($token, { character_id => 11 }, sub ($reply) { $admin_reply = $reply });
+$service->admin_remove_character($token, { character_id => 0 }, sub ($reply) { $admin_reply = $reply });
+is($admin_reply->{error}, 'Invalid character ID', 'invalid removal ID rejected');
+ok(!defined($server->database->take), 'invalid removal not dispatched');
+$admin_reply = undef;
+$service->admin_remove_character($token, { character_id => 11 }, sub ($reply) { $admin_reply = $reply });
+($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
+is($admin_op, 'private.admin.character_access', 'removal preflight');
+$admin_cb->({ ok => 1, result => { id => 11 } });
+($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
+is($admin_op, 'private.admin.remove_character', 'removal dispatches trusted write');
+is_deeply($admin_params, { player_id => 7, character_id => 11 }, 'write uses session actor');
+$admin_cb->({ ok => 1, result => {} });
+ok($admin_reply->{ok}, 'removal acknowledged');
+$service->admin_remove_character($token, { character_id => 11 }, sub ($reply) { $admin_reply = $reply });
 ($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
 $service->logout($token);
 $admin_cb->({ ok => 1, result => { id => 11 } });
-is($admin_reply->{error}, 'Website login required', 'logout before preflight prevents retirement');
+is($admin_reply->{error}, 'Website login required', 'logout before preflight prevents removal');
 ok(!defined($server->database->take), 'expired preflight does not dispatch write');
 
 # A response arriving after logout cannot return private details.

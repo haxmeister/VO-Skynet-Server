@@ -71,7 +71,7 @@ rejected($path, 'grant', 'WebOwner');
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 19, 'v15 migrated to v19');
+is($db->selectrow_array('PRAGMA user_version'), 20, 'v15 migrated to v20');
 is($accounts->web_details({ player_id => $id })->{result}{is_admin}, 0,
     'existing website account remains an ordinary player');
 is($accounts->login_web({ username => 'WebOwner', password => $signup{web_password} })->{result}{player_id},

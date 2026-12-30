@@ -59,7 +59,7 @@ sub new ($class, %option) {
         listener    => undef,
         connections => {},
         membership_pending => {},
-        character_retirement_pending => {},
+        character_removal_pending => {},
         credential_change_pending => {},
         next_id     => 0,
         location_sequence => 0,
@@ -214,34 +214,33 @@ sub change_game_credentials ($self, $params, $callback) {
     });
 }
 
-# A retirement/restore request is authorized by the web service before pausing
+# A character removal is authorized by the web service before pausing
 # sessions; the worker checks the administrator role again at commit time.
-sub character_retirement_pending ($self, $id) {
-    return !!$self->{character_retirement_pending}{$id};
+sub character_removal_pending ($self, $id) {
+    return !!$self->{character_removal_pending}{$id};
 }
 
-sub change_character_retirement ($self, $params, $retire, $callback) {
+sub remove_character ($self, $params, $callback) {
     my $id = $params->{character_id};
     return $callback->({ ok => 0, error => 'Database unavailable' }) unless $self->database;
     return $callback->({ ok => 0, error => 'Membership change pending' })
         unless $self->begin_membership_change($id);
-    $self->{character_retirement_pending}{$id} = 1;
+    $self->{character_removal_pending}{$id} = 1;
     my $server = $self;
     weaken($server);
-    my $operation = $retire ? 'private.admin.retire_character' : 'private.admin.restore_character';
-    return $self->database->request($operation, $params, $callback, sub ($reply, $confirmed) {
+    return $self->database->request('private.admin.remove_character', $params, $callback, sub ($reply, $confirmed) {
         return unless $server;
         # All earlier login/selection replies have been processed before this
-        # settlement. Later logins see the committed retired_at in SQLite.
+        # settlement. Later logins create a fresh record with a different ID.
         # Close sessions on uncertain writes as well, even after HTTP timeout.
-        if (!$confirmed || ($retire && $reply->{ok})) {
+        if (!$confirmed || $reply->{ok}) {
             for my $client (values %{ $server->{connections} }) {
                 next if $client->is_closed;
                 my $character = $client->character or next;
                 $client->close if $character->id == $id;
             }
         }
-        delete $server->{character_retirement_pending}{$id};
+        delete $server->{character_removal_pending}{$id};
         delete $server->{membership_pending}{$id};
     });
 }
@@ -361,7 +360,7 @@ sub broadcast ($self, $message, %filter) {
         next if $self->credential_change_pending($client->player->id);
         next if defined($player_id) && $client->player->id != $player_id;
         my $character = $client->character;
-        next if $character && $self->character_retirement_pending($character->id);
+        next if $character && $self->character_removal_pending($character->id);
         next if ($require_character || defined($character_id) || $alliance_filter || $restricted) && !$character;
         next if $restricted && !$recipients{$character->id};
         next if defined($character_id) && $character->id != $character_id;
@@ -486,7 +485,7 @@ sub stop ($self) {
     }
     $self->{mail}->cancel_pending if $self->{mail};
     $self->{membership_pending} = {};
-    $self->{character_retirement_pending} = {};
+    $self->{character_removal_pending} = {};
     $self->{credential_change_pending} = {};
     $self->loop->stop;
     return;

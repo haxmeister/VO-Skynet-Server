@@ -120,6 +120,34 @@ sub create_retirement_schema ($class, $dbh) {
     $dbh->do('CREATE UNIQUE INDEX characters_legacy_name ON characters(player_id, name) WHERE vo_character_id IS NULL AND retired_at IS NULL');
 }
 
+# Version 20 makes Skynet character IDs monotonic so a stale request for a
+# removed character can never target a newly created character. Previously
+# retired records stay visible to administrators until explicitly removed.
+sub migrate_character_removal ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE characters_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            player_id INTEGER NOT NULL REFERENCES players(id),
+            name TEXT NOT NULL COLLATE NOCASE,
+            alliance_id INTEGER REFERENCES alliances(id),
+            vo_character_id INTEGER CHECK (vo_character_id IS NULL OR
+                (typeof(vo_character_id) = 'integer' AND vo_character_id BETWEEN 1 AND 999999999999999)),
+            retired_at INTEGER CHECK (retired_at IS NULL OR
+                (typeof(retired_at) = 'integer' AND retired_at > 0 AND alliance_id IS NULL))
+        )
+    });
+    $dbh->do(q{
+        INSERT INTO characters_new (id, player_id, name, alliance_id, vo_character_id, retired_at)
+        SELECT id, player_id, name, alliance_id, vo_character_id, retired_at FROM characters
+    });
+    $dbh->do('DROP TABLE characters');
+    $dbh->do('ALTER TABLE characters_new RENAME TO characters');
+    $dbh->do('CREATE INDEX characters_alliance_id ON characters(alliance_id)');
+    $dbh->do('CREATE INDEX characters_name ON characters(name)');
+    $dbh->do('CREATE UNIQUE INDEX characters_vo_id ON characters(vo_character_id)');
+    $dbh->do('CREATE UNIQUE INDEX characters_legacy_name ON characters(player_id, name) WHERE vo_character_id IS NULL AND retired_at IS NULL');
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -372,9 +400,10 @@ sub admin_character_access ($self, $params) {
     return { ok => 1, result => $character };
 }
 
-# Retire without deleting the permanent ID, preferences, or any historical references.
-# Restoration reactivates the record, not its former alliance privileges.
-sub _change_retirement ($self, $params, $retire) {
+# Permanently remove just this character. Foreign keys and explicit cleanup
+# remove its settings, grants, and invitations, while preserving the account
+# and alliance data. The VO ID becomes available for a fresh login.
+sub admin_remove_character ($self, $params) {
     my $dbh = $self->{dbh};
     $dbh->begin_work;
     my $access = $self->admin_character_access($params);
@@ -382,39 +411,19 @@ sub _change_retirement ($self, $params, $retire) {
         $dbh->rollback;
         return $access;
     }
-    my $character = $access->{result};
-    my $id = $character->{id};
-    if ($retire && !defined $character->{retired_at}) {
-        my ($admin) = $dbh->selectrow_array(
-            'SELECT id FROM alliances WHERE admin_character_id = ?', undef, $id);
-        if (defined $admin) {
-            $dbh->rollback;
-            return { ok => 0, error => 'Transfer alliance administration before retirement' };
-        }
-        $dbh->do('DELETE FROM alliance_invitations WHERE character_id = ? OR invited_by = ?', undef, $id, $id);
-        $dbh->do('DELETE FROM alliance_permissions WHERE character_id = ?', undef, $id);
-        $dbh->do('UPDATE characters SET alliance_id = NULL, retired_at = ? WHERE id = ?', undef, time, $id);
+    my $id = $access->{result}{id};
+    my ($admin) = $dbh->selectrow_array(
+        'SELECT id FROM alliances WHERE admin_character_id = ?', undef, $id);
+    if (defined $admin) {
+        $dbh->rollback;
+        return { ok => 0, error => 'Transfer alliance administration before removal' };
     }
-    elsif (!$retire && defined $character->{retired_at}) {
-        # Unlinked legacy records may have newer active name-only test records.
-        if (!defined $character->{vo_character_id}) {
-            my ($other) = $dbh->selectrow_array(q{
-                SELECT id FROM characters WHERE player_id = ? AND name = ?
-                  AND vo_character_id IS NULL AND retired_at IS NULL
-            }, undef, $character->{player_id}, $character->{name});
-            if (defined $other) {
-                $dbh->rollback;
-                return { ok => 0, error => 'An active unlinked character already uses this name' };
-            }
-        }
-        $dbh->do('UPDATE characters SET retired_at = NULL WHERE id = ?', undef, $id);
-    }
+    $dbh->do('DELETE FROM alliance_invitations WHERE character_id = ? OR invited_by = ?', undef, $id, $id);
+    # The character's settings and permissions have ON DELETE CASCADE.
+    $dbh->do('DELETE FROM characters WHERE id = ?', undef, $id);
     $dbh->commit;
     return { ok => 1, result => {} };
 }
-
-sub admin_retire_character ($self, $params) { return $self->_change_retirement($params, 1) }
-sub admin_restore_character ($self, $params) { return $self->_change_retirement($params, 0) }
 
 # Request a replacement or resend. Only website ownership can authorize it.
 sub request_email ($self, $params) {

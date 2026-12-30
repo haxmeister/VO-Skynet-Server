@@ -65,15 +65,10 @@ use Skynet::Web::HTTP;
         return $cb->({ ok => 0, error => 'VO character ID already linked' }) if $params->{vo_character_id} == 9;
         $cb->({ ok => 1, result => { private => 'secret' } });
     }
-    sub admin_retire_character ($self, $token, $params, $cb) {
-        push @{ $self->{calls} }, ['admin_retire_character', $token, $params];
+    sub admin_remove_character ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['admin_remove_character', $token, $params];
         return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
-        return $cb->({ ok => 0, error => 'Transfer alliance administration before retirement' }) if $params->{character_id} == 99;
-        $cb->({ ok => 1, result => { private => 'secret' } });
-    }
-    sub admin_restore_character ($self, $token, $params, $cb) {
-        push @{ $self->{calls} }, ['admin_restore_character', $token, $params];
-        return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
+        return $cb->({ ok => 0, error => 'Transfer alliance administration before removal' }) if $params->{character_id} == 99;
         $cb->({ ok => 1, result => { private => 'secret' } });
     }
     sub characters ($self, $token, $cb) {
@@ -327,9 +322,9 @@ is(status(request(path => $link_path, body => '{"character_id":11,"vo_character_
     headers => \%link_headers)), 409, 'duplicate VO ID reports conflict');
 $accounts->{global_admin} = 0;
 
-for my $operation (qw(retire restore)) {
+for my $operation (qw(remove)) {
     my $path = '/api/admin/character-' . $operation;
-    my %headers = (Cookie => $old, 'X-Real-IP' => $operation eq 'retire' ? '192.0.2.100' : '192.0.2.101');
+    my %headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.100');
     my $body = '{"character_id":11}';
     is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => $headers{'X-Real-IP'} })),
         401, "$operation requires session");
@@ -342,11 +337,16 @@ for my $operation (qw(retire restore)) {
     my $result = request(path => $path, body => $body, headers => \%headers);
     is(status($result), 200, "$operation acknowledges valid request");
     is_deeply(Skynet::Protocol::decode($result->{reply}{body})->{result}, {}, "$operation acknowledgement only");
-    if ($operation eq 'retire') {
+    {
         is(status(request(path => $path, body => '{"character_id":99}', headers => \%headers)),
-            409, 'leader retirement reports conflict');
+            409, 'leader removal reports conflict');
     }
     $accounts->{global_admin} = 0;
+}
+
+for my $obsolete (qw(retire restore)) {
+    is(status(request(path => '/api/admin/character-' . $obsolete, body => '{"character_id":11}',
+        headers => { Cookie => $old, 'X-Real-IP' => '192.0.2.101' })), 404, "$obsolete endpoint removed");
 }
 
 my $character_path = '/api/account/characters';

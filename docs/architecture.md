@@ -368,17 +368,18 @@ The server must use the authenticated player and selected character instead of t
 
 Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; Public listeners accept only game credentials for accounts linked to a website account. The worker checks that link before authenticating. Game registration and test diagnostics are limited to explicitly loopback listeners. For local tests, any nonempty password is accepted. The website requires new passwords of 10 to 256 characters. Public game login requires the permanent VO character ID and current name. Schema 18 preserves Skynet record IDs and removes the old uniqueness rule on account and name. A linked ID cannot move to another account. A matching unlinked legacy record requires administrator approval rather than a guessed link. The client supplies the ID; Skynet cannot independently prove VO ownership. Name-only and account-only login remain loopback development features.
 
-Schema 19 adds a nullable retirement time to characters. The unique VO
-ID stays reserved after retirement. The website administrator may retire
-and restore records; the game protocol has no such operation. The worker
-removes live alliance membership, permission grants and incoming and
-outgoing invitations in the retirement transaction, rejecting current
-alliance administrators until leadership is transferred. The main process
-pauses character-scoped work and delivery during the authorized change and
-closes the affected sessions when it settles. Other character sessions
-remain active. Restored characters have their original record and
-preferences, but no former alliance privileges. Name-based standings and
-warranties are unchanged.
+Schema 20 replaces retirement and restoration with permanent character
+removal through the website administrator. It rebuilds the characters
+table with SQLite AUTOINCREMENT while preserving all existing IDs and
+relationships. Previously retired records remain visible to administrators
+until explicitly removed. The worker deletes the character and its
+settings, membership, grants, and incoming and outgoing invitations in
+one transaction. Current alliance administrators must transfer leadership
+before removal. The main process pauses character-scoped work and delivery
+during the authorized change and closes affected sessions on successful or
+uncertain settlement. Other characters remain active. A later login from
+the same VO ID creates a new Skynet ID with default character settings.
+Name-based standings, warranties and shared asteroid data are unchanged.
 
 Actions use a category and method name, such as:
 

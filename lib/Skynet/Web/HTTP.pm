@@ -169,8 +169,7 @@ sub _failure ($tx, $action, $reply) {
         return _error($tx, 404, $error) if $error eq 'Character not found';
         return _error($tx, 409, $error)
             if $error eq 'Character already linked to a different VO ID' || $error eq 'VO character ID already linked'
-            || $error eq 'Transfer alliance administration before retirement'
-            || $error eq 'An active unlinked character already uses this name'
+            || $error eq 'Transfer alliance administration before removal'
             || $error eq 'Membership change pending';
         return _error($tx, 503, 'Administration request could not be confirmed');
     }
@@ -268,7 +267,7 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
             +{ map { $_ => $character->{$_} } qw(id player_id name vo_character_id retired_at) }
         } @{ $result->{characters} }];
     }
-    elsif ($action =~ /\Aadmin_(?:link|retire|restore)_character\z/) {
+    elsif ($action =~ /\Aadmin_(?:link|remove)_character\z/) {
         # Acknowledgement only; the browser reloads the list.
     }
     elsif ($action eq 'characters') {
@@ -356,8 +355,7 @@ sub handle ($self, $tx, $req) {
         '/api/account/characters' => ['GET', 'characters'],
         '/api/admin/accounts' => ['GET', 'admin_accounts'],
         '/api/admin/character-link' => ['POST', 'admin_link_character'],
-        '/api/admin/character-retire' => ['POST', 'admin_retire_character'],
-        '/api/admin/character-restore' => ['POST', 'admin_restore_character'],
+        '/api/admin/character-remove' => ['POST', 'admin_remove_character'],
         '/api/settings/get' => ['POST', 'settings_get'],
         '/api/settings/set' => ['POST', 'settings_set'],
         '/api/alliance/create' => ['POST', 'create_alliance'],
@@ -416,7 +414,7 @@ sub handle ($self, $tx, $req) {
             ? qw(web_username web_password game_username game_password email)
             : $action eq 'login' ? qw(username password)
             : $action eq 'admin_link_character' ? qw(character_id vo_character_id)
-            : $action =~ /\Aadmin_(?:retire|restore)_character\z/ ? qw(character_id)
+            : $action eq 'admin_remove_character' ? qw(character_id)
             : $action eq 'settings_get' ? qw(character_id)
             : $action eq 'settings_set' ? qw(character_id name value)
             : ($action eq 'create_alliance' || $action eq 'alliance_find_character') ? qw(character_id name)
@@ -483,7 +481,7 @@ sub handle ($self, $tx, $req) {
     elsif ($action eq 'admin_accounts') {
         $accounts->admin_accounts($token, $cb);
     }
-    elsif ($action =~ /\Aadmin_(?:link|retire|restore)_character\z/) {
+    elsif ($action =~ /\Aadmin_(?:link|remove)_character\z/) {
         $accounts->$action($token, $fields, $cb);
     }
     elsif ($action eq 'settings_get' || $action eq 'settings_set') {

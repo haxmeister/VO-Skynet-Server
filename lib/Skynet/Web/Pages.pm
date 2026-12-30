@@ -197,7 +197,7 @@ my $html = <<'HTML';
       </div>
       <section class="section-heading" id="admin-character-section" hidden>
         <h2>Characters</h2>
-        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login uses permanent VO IDs. Ask the player to use /skynet account character to see their current ID. Retire deleted characters to remove access without deleting their records. Restoring a character does not restore its former alliance or invitations.</p>
+        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login uses permanent VO IDs. Ask the player to use /skynet account character to see their current ID. Remove a character to delete its Skynet record and settings. If that VO character logs in again, Skynet creates a new record. Previously retired characters can also be removed.</p>
         <p id="admin-character-status" role="status"></p>
         <div class="admin-table-wrap" id="admin-character-list" role="region" aria-label="Registered characters" tabindex="0" hidden>
           <table class="admin-table">
@@ -995,22 +995,23 @@ function adminCharacterRow(character, account) {
   }
   const status = document.createElement('td');
   const retired = character.retired_at !== null;
-  status.textContent = retired ? 'Retired' : 'Active';
+  status.textContent = retired ? 'Previously retired' : 'Active';
   if (retired) status.className = 'retired-status';
   const actions = document.createElement('td');
   const action = document.createElement('button');
   action.type = 'button';
-  action.className = 'admin-character-action';
-  action.textContent = retired ? 'Restore' : 'Retire';
+  action.className = 'admin-character-action danger';
+  action.textContent = 'Remove';
   action.setAttribute('aria-label', action.textContent + ' ' + character.name + ' (Skynet ID ' + character.id + ')');
   action.addEventListener('click', () => {
     if (busy || !hasAdminAccess || byId('administration').hidden) return;
-    const who = character.name + ' (Skynet ID ' + character.id + ')';
-    const warning = retired
-      ? 'Restore ' + who + '? The character can log in again, but former alliance permissions and invitations are not restored.'
-      : 'Retire ' + who + '? This ends game sessions, removes alliance membership and clears invitations. The character ID and saved preferences are kept.';
+    const who = character.name + ' (Skynet ID ' + character.id
+      + (character.vo_character_id === null ? '' : ', VO ID ' + character.vo_character_id) + ')';
+    const warning = 'Permanently remove ' + who + '? This ends game sessions and deletes the character record, '
+      + 'alliance membership, permissions, invitations and character settings. The player account stays. '
+      + 'A later login creates a new character. This cannot be undone.';
     if (!window.confirm(warning)) return;
-    run(() => mutateAdminCharacter(retired ? 'restore' : 'retire', character.id));
+    run(() => mutateAdminCharacter('remove', character.id));
   });
   actions.append(action);
   row.append(name, owner, identity, status, actions);
@@ -1025,7 +1026,7 @@ async function mutateAdminCharacter(action, id, voId) {
   message();
   clearAdministration();
   const linking = action === 'link';
-  const pending = linking ? 'Linking' : action === 'retire' ? 'Retiring' : 'Restoring';
+  const pending = linking ? 'Linking' : 'Removing';
   administrationStatus(pending + ' character…');
   const fields = { character_id: String(id) };
   if (linking) fields.vo_character_id = voId;
@@ -1050,12 +1051,11 @@ async function mutateAdminCharacter(action, id, voId) {
   if (byId('administration').hidden) return;
   if (failure) {
     const expected = ['Character not found', 'Character already linked to a different VO ID', 'VO character ID already linked',
-      'Invalid character ID', 'Invalid VO character ID', 'Transfer alliance administration before retirement',
-      'An active unlinked character already uses this name', 'Membership change pending'];
+      'Invalid character ID', 'Invalid VO character ID', 'Transfer alliance administration before removal', 'Membership change pending'];
     message(expected.includes(failure.detail) ? failure.detail
       : 'The change could not be confirmed. Check the current character list before retrying.', 'error');
   } else {
-    const complete = linking ? 'Character link saved.' : action === 'retire' ? 'Character retired.' : 'Character restored.';
+    const complete = linking ? 'Character link saved.' : 'Character removed.';
     message(complete + (byId('admin-character-list').hidden ? ' Refresh accounts to check the saved change.' : ''));
   }
 }
@@ -1106,7 +1106,7 @@ function renderAdministration(result) {
   const retired = characters.filter(character => character.retired_at !== null).length;
   const unlinked = characters.filter(character => character.vo_character_id === null && character.retired_at === null).length;
   byId('admin-character-status').textContent = characters.length
-    ? (characters.length - retired) + ' active, ' + retired + ' retired, ' + unlinked + ' awaiting a VO ID'
+    ? (characters.length - retired) + ' active, ' + retired + ' previously retired, ' + unlinked + ' awaiting a VO ID'
     : 'No registered characters.';
   administrationStatus(accounts.length + (accounts.length === 1 ? ' registered account' : ' registered accounts'));
 }

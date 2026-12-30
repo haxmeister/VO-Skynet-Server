@@ -60,11 +60,11 @@ let accountRole = 0, adminFailure, malformedAdmin = false, delayAdminRead, logou
 let adminRequests = 0, confirmLink = true, linkFailure;
 const adminCharacters = [
   { id: 11, player_id: 7, name: 'Miner', vo_character_id: null, retired_at: null },
-  { id: 12, player_id: 8, name: 'Miner', vo_character_id: 54321, retired_at: null }
+  { id: 12, player_id: 8, name: 'Miner', vo_character_id: 54321, retired_at: 1798500000 }
 ];
 const linkWrites = [];
-const retirementWrites = [];
-let retirementFailure;
+const removalWrites = [];
+let removalFailure;
 const adminRows = [
   { player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot', is_admin: 1 },
   { player_id: 8, web_username: '<Test & User>', game_username: 'OtherPilot', is_admin: 0 },
@@ -114,14 +114,14 @@ async function fetch(path, options) {
     character.vo_character_id = Number(fields.vo_character_id);
     return reply(200);
   }
-  if (path === '/api/admin/character-retire' || path === '/api/admin/character-restore') {
-    retirementWrites.push([path, fields]);
+  if (path === '/api/admin/character-remove') {
+    removalWrites.push([path, fields]);
     assert.deepEqual(Object.keys(fields), ['character_id']);
-    if (retirementFailure) return reply(409, {}, retirementFailure);
+    if (removalFailure) return reply(409, {}, removalFailure);
     if (accountRole !== 1) return reply(403);
-    const character = adminCharacters.find(row => String(row.id) === fields.character_id);
-    assert.ok(character);
-    character.retired_at = path.endsWith('retire') ? 1798500000 : null;
+    const index = adminCharacters.findIndex(row => String(row.id) === fields.character_id);
+    assert.ok(index >= 0);
+    adminCharacters.splice(index, 1);
     return reply(200);
   }
   if (path === '/api/settings/get') {
@@ -336,32 +336,32 @@ const notice = () => get('notice').textContent;
   assert.match(get('admin-character-status').textContent, /0 awaiting a VO ID/);
   assert.match(notice(), /link saved/);
   assert.equal(charRows()[0].children[3].textContent, 'Active');
-  const retireButton = () => charRows()[0].children[4].children[0];
-  assert.equal(retireButton().textContent, 'Retire');
+  const removeButton = () => charRows()[0].children[4].children[0];
+  assert.equal(removeButton().textContent, 'Remove');
+  assert.equal(charRows()[1].children[3].textContent, 'Previously retired');
+  assert.equal(charRows()[1].children[4].children[0].textContent, 'Remove');
   confirmLink = false;
-  retireButton().fire('click');
+  removeButton().fire('click');
   await idle();
-  assert.equal(retirementWrites.length, 0, 'cancelled retirement not sent');
+  assert.equal(removalWrites.length, 0, 'cancelled removal not sent');
   confirmLink = true;
-  retirementFailure = 'Transfer alliance administration before retirement';
-  retireButton().fire('click');
+  removalFailure = 'Transfer alliance administration before removal';
+  removeButton().fire('click');
   await idle();
   assert.match(notice(), /Transfer alliance administration/);
   assert.equal(charRows()[0].children[3].textContent, 'Active');
-  retirementFailure = undefined;
-  retireButton().fire('click');
+  removalFailure = undefined;
+  removeButton().fire('click');
   await idle();
-  assert.deepEqual(retirementWrites.at(-1), ['/api/admin/character-retire', { character_id: '11' }]);
-  assert.equal(charRows()[0].children[3].textContent, 'Retired');
-  assert.equal(retireButton().textContent, 'Restore');
-  assert.match(get('admin-character-status').textContent, /1 active, 1 retired/);
-  assert.match(notice(), /Character retired/);
-  retireButton().fire('click');
+  assert.deepEqual(removalWrites.at(-1), ['/api/admin/character-remove', { character_id: '11' }]);
+  assert.equal(charRows().length, 1, 'removed record no longer listed');
+  assert.equal(charRows()[0].children[2].textContent, '54321');
+  assert.match(notice(), /Character removed/);
+  removeButton().fire('click');
   await idle();
-  assert.deepEqual(retirementWrites.at(-1), ['/api/admin/character-restore', { character_id: '11' }]);
-  assert.equal(charRows()[0].children[3].textContent, 'Active');
-  assert.equal(retireButton().textContent, 'Retire');
-  assert.match(notice(), /Character restored/);
+  assert.deepEqual(removalWrites.at(-1), ['/api/admin/character-remove', { character_id: '12' }]);
+  assert.equal(charRows().length, 0, 'previously retired record can be removed');
+  assert.match(get('admin-character-status').textContent, /No registered characters/);
 
   await fire('nav-account');
   assert.ok(hidden('administration') && !hidden('character-context'));

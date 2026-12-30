@@ -219,18 +219,16 @@ VO ID. A matching legacy record must be linked by the administrator
 before the player can use that record in the game. New characters have
 their own Skynet records, even when a linked character has the same name.
 
-The `admin_retire_character` and `admin_restore_character` methods take
-the website token, a hash with `character_id`, and a callback. The
-administrator list includes `retired_at` with a Unix time for retired
-records and null for active records. Both writes check the current
-administrator role before pausing live membership changes and again
-inside the worker transaction. The server closes only sessions selecting
-the retired character after a confirmed or uncertain retirement write.
-An uncertain restore also closes affected sessions. The settlement runs
-even after a timeout or logout. Restoration preserves character settings
-but grants no alliance membership, invitations or permissions. Ordinary
-character lists, selections, name searches and settings operations omit
-or reject retired records.
+The `admin_remove_character` method takes the website token, a hash with
+`character_id`, and a callback. The administrator list retains
+`retired_at` for previously retired records; the new operation removes
+active or previously retired records. The current administrator role
+is checked before pausing live membership changes and again inside the
+worker transaction. The server closes only sessions selecting the
+removed character on successful or uncertain settlement, even after an
+HTTP timeout or logout. The player's account and account-wide settings
+are untouched. Login with the same VO ID creates a fresh Skynet record.
+The old Skynet ID cannot be reused by that or any other character.
 
 ## Plugin preferences
 

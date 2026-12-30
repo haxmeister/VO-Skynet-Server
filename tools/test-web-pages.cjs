@@ -100,6 +100,15 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
         character.vo_character_id = Number(fields.vo_character_id);
         return answer(200);
       }
+      if (path === '/api/admin/character-remove') {
+        if (!loggedIn) return answer(401);
+        if (!globalAdmin) return answer(403);
+        assert.deepEqual(Object.keys(fields), ['character_id']);
+        const index = adminCharacters.findIndex(row => String(row.id) === fields.character_id);
+        if (index < 0) return answer(404);
+        adminCharacters.splice(index, 1);
+        return answer(200);
+      }
       if (path === '/api/settings/get') {
         if (!loggedIn) return answer(401);
         assert.ok(Object.keys(fields).every(key => key === 'character_id'));
@@ -312,6 +321,12 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     await text('#admin-characters', '12345');
     await text('#admin-character-status', '0 awaiting a VO ID');
     assert.equal(await page.locator('#admin-characters input').count(), 0);
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.locator('#admin-characters button', { hasText: 'Remove' }).click();
+    await text('#admin-characters', '12345');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#admin-characters button', { hasText: 'Remove' }).click();
+    await text('#admin-character-status', 'No registered characters');
 
     await page.setViewportSize({ width: 360, height: 800 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

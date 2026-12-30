@@ -31,9 +31,9 @@ sub _enabled ($self, $client, $action) {
         return 0;
     }
     my $character = $player ? $client->character : undef;
-    if ($character && $server->character_retirement_pending($character->id)
+    if ($character && $server->character_removal_pending($character->id)
         && $action ne 'account.logout' && $action ne 'account.status') {
-        $self->_reply($client, $action, ok => 0, error => 'Character retirement change pending; retry');
+        $self->_reply($client, $action, ok => 0, error => 'Character removal pending; retry');
         return 0;
     }
     return 1;

@@ -33,7 +33,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 19) {
+    elsif ($version < 1 || $version > 20) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -179,6 +179,24 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 19');
         $dbh->commit;
     }
+    if ($version < 20) {
+        # Preserve every existing ID and relationship while switching to
+        # AUTOINCREMENT. Foreign keys must be disabled during the rebuild.
+        $dbh->do('PRAGMA foreign_keys = OFF');
+        my $ok = eval {
+            $dbh->begin_work;
+            Skynet::Database::Account->migrate_character_removal($dbh);
+            die "Invalid character relationships after migration\n"
+                if @{ $dbh->selectall_arrayref('PRAGMA foreign_key_check') };
+            $dbh->do('PRAGMA user_version = 20');
+            $dbh->commit;
+            1;
+        };
+        my $error = $@;
+        eval { $dbh->rollback unless $dbh->{AutoCommit} } unless $ok;
+        $dbh->do('PRAGMA foreign_keys = ON');
+        die $error unless $ok;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -279,8 +297,7 @@ sub execute ($self, $request) {
         'private.admin.accounts' => ['accounts', 'admin_accounts'],
         'private.admin.link_character' => ['accounts', 'admin_link_character'],
         'private.admin.character_access' => ['accounts', 'admin_character_access'],
-        'private.admin.retire_character' => ['accounts', 'admin_retire_character'],
-        'private.admin.restore_character' => ['accounts', 'admin_restore_character'],
+        'private.admin.remove_character' => ['accounts', 'admin_remove_character'],
         'private.account.web_characters' => ['accounts', 'web_characters'],
         'private.account.request_email' => ['accounts', 'request_email'],
         'private.account.verify_email' => ['accounts', 'verify_email'],
