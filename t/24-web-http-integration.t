@@ -146,8 +146,39 @@ ok(!exists($login->{body}{session_token}), 'session token not in HTTP JSON');
 is(request('GET', '/api/account', undef, Origin => undef)->{status}, 401, 'unauthenticated details denied');
 my $details = request('GET', '/api/account', undef, Cookie => $cookie, Origin => undef);
 is_deeply($details->{body}{result}, {
-    player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot', email => undef, pending_email => $signup->{email},
+    player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot', email => undef, pending_email => $signup->{email}, is_admin => 0,
 }, 'HTTP details from real database');
+# The service-wide role is read from the database on each request and
+# cannot be changed over HTTP. An existing session sees grant and revoke.
+my %admin_headers = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.91');
+is(request('GET', '/api/admin/accounts', undef, 'X-Real-IP' => '192.0.2.91')->{status},
+    401, 'administrator list requires website session');
+is(request('GET', '/api/admin/accounts', undef, %admin_headers)->{status}, 403,
+    'ordinary account cannot list all accounts');
+is(request('POST', '/api/account/register', { %$signup, is_admin => 1 },
+    'X-Real-IP' => '192.0.2.91')->{status}, 400, 'signup cannot supply administrator flag');
+is(request('GET', '/api/admin/accounts?player_id=1', undef, %admin_headers)->{status}, 404,
+    'administrator caller cannot be chosen through query string');
+is(request('POST', '/api/admin/accounts', {}, %admin_headers)->{status}, 405,
+    'account list is read only');
+my $operator = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+$operator->sqlite_busy_timeout(1000);
+$operator->do('UPDATE player_web_credentials SET is_admin = 1 WHERE player_id = ?', undef, $id);
+is(request('GET', '/api/account', undef, %admin_headers)->{body}{result}{is_admin}, 1,
+    'existing session sees newly granted privilege');
+my $admin_list = request('GET', '/api/admin/accounts', undef, %admin_headers);
+is($admin_list->{status}, 200, 'administrator can list accounts');
+is_deeply($admin_list->{body}{result}{accounts}, [
+    { player_id => $id, web_username => 'WebPilot', game_username => 'GamePilot', is_admin => 1 },
+], 'administrator listing contains no email, password or token');
+is(request('GET', '/api/admin/accounts', undef, %admin_headers, Origin => 'https://other.test')->{status},
+    403, 'administrator list rejects foreign origin');
+$operator->do('UPDATE player_web_credentials SET is_admin = 0 WHERE player_id = ?', undef, $id);
+$operator->disconnect;
+is(request('GET', '/api/admin/accounts', undef, %admin_headers)->{status}, 403,
+    'revocation denies existing session without restart');
+is(request('GET', '/api/account', undef, %admin_headers)->{body}{result}{is_admin}, 0,
+    'own details reflect revoked privilege');
 is(request('GET', '/api/account/characters', undef, Origin => undef)->{status}, 401,
     'unauthenticated character list denied');
 is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{body}{result},

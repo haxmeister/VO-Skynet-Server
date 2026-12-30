@@ -191,6 +191,22 @@ settles, even if the website session ends or the request times out.
 An uncertain result invalidates both characters' cached membership.
 The operation is not exposed on the game port.
 
+## Skynet administration
+
+A Skynet administrator is a website account, not a character or an
+alliance role. All accounts default to ordinary players. Only the local
+operator tool (`tools/skynet-admin`) can grant or revoke this privilege.
+A website session still uses the normal website credentials and receives
+its own privilege in account details. The game login does not return
+the privilege and has no global administration methods.
+
+The administrator account-list operation derives the caller's player ID
+from the authenticated website session. The database tests the current
+privilege in the same query that reads the account list. Never authorize
+global administration using a browser-supplied role or a cached login
+flag. The administration page and other management actions will be
+added separately.
+
 ## Plugin preferences
 
 The `settings_get` and `settings_set` methods take the website

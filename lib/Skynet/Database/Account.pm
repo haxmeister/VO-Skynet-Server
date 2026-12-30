@@ -64,6 +64,14 @@ sub create_reset_schema ($class, $dbh) {
     $dbh->do('CREATE UNIQUE INDEX player_web_reset_token ON player_web_email(reset_token_hash)');
 }
 
+# Version 16 adds a service-wide privilege to website accounts only.
+sub create_admin_schema ($class, $dbh) {
+    $dbh->do(q{
+        ALTER TABLE player_web_credentials
+        ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1))
+    });
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -216,7 +224,7 @@ sub login_web ($self, $params) {
 sub web_details ($self, $params) {
     my $account = $self->{dbh}->selectrow_hashref(q{
         SELECT p.id AS player_id, p.username AS game_username,
-               w.username AS web_username,
+               w.username AS web_username, w.is_admin,
                e.verified_email AS email, e.pending_email
         FROM players p JOIN player_web_credentials w ON w.player_id = p.id
         LEFT JOIN player_web_email e ON e.player_id = p.id
@@ -224,6 +232,28 @@ sub web_details ($self, $params) {
     }, undef, $params->{player_id});
     return { ok => 0, error => 'Website account not found' } unless $account;
     return { ok => 1, result => $account };
+}
+
+# Authorize and read from one SQLite statement, using the caller's website
+# account ID supplied by the trusted session service. Every request checks
+# the current stored privilege; no administrator rights live in a session.
+sub admin_accounts ($self, $params) {
+    my $rows = $self->{dbh}->selectall_arrayref(q{
+        SELECT p.id AS player_id, p.username AS game_username,
+               w.username AS web_username, COALESCE(w.is_admin, 0) AS is_admin
+        FROM players p
+        LEFT JOIN player_web_credentials w ON w.player_id = p.id
+        WHERE EXISTS (
+            SELECT 1 FROM player_web_credentials actor
+            WHERE actor.player_id = ? AND actor.is_admin = 1
+        )
+        ORDER BY p.id
+    }, { Slice => {} }, $params->{player_id});
+
+    # An authorized administrator is themselves in the result, so an empty
+    # list always means the caller has no administrator privilege.
+    return { ok => 0, error => 'Skynet administrator required' } unless @$rows;
+    return { ok => 1, result => { accounts => $rows } };
 }
 
 # Request a replacement or resend. Only website ownership can authorize it.

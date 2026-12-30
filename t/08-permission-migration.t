@@ -48,7 +48,7 @@ ok(request('alliance.permission_grant', 10, target_character_id => 11, permissio
 $worker->close;
 
 $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($dbh->selectrow_array('PRAGMA user_version'), 15, 'v3 database upgraded to 15');
+is($dbh->selectrow_array('PRAGMA user_version'), 16, 'v3 database upgraded to 16');
 is($dbh->selectrow_array('SELECT count(*) FROM alliance_permissions'), 7, 'default and delegated grants committed');
 is_deeply($dbh->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration preserves foreign key integrity');
 $dbh->disconnect;

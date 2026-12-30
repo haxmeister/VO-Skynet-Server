@@ -1,0 +1,80 @@
+#!/usr/bin/env perl
+use v5.36;
+use Getopt::Long qw(GetOptions);
+use DBI;
+use DBD::SQLite 1.76;
+use DBD::SQLite::Constants qw(SQLITE_OPEN_READWRITE DBD_SQLITE_STRING_MODE_UNICODE_STRICT);
+
+# This is a local operator tool, never an HTTP or game operation.
+my $usage = <<'USAGE';
+Usage:
+  perl tools/skynet-admin --database PATH list
+  perl tools/skynet-admin --database PATH status WEBSITE_USERNAME
+  perl tools/skynet-admin --database PATH grant WEBSITE_USERNAME
+  perl tools/skynet-admin --database PATH revoke WEBSITE_USERNAME
+
+Use the existing Skynet database and the website username, not the
+game username. Run as the user who owns the server database.
+USAGE
+my ($path, $help);
+GetOptions('database=s' => \$path, 'help' => \$help) or die $usage;
+if ($help) { print $usage; exit 0 }
+my ($command, $username) = @ARGV;
+die $usage unless defined($command) && (
+    ($command eq 'list' && @ARGV == 1)
+    || ($command =~ /\A(?:status|grant|revoke)\z/ && @ARGV == 2
+        && $username =~ /\A[A-Za-z0-9_]{3,32}\z/)
+);
+die "Specify an existing Skynet database with --database PATH\n"
+    unless defined($path) && length($path) && $path !~ /[;\0]/
+        && $path !~ /\Afile:/ && -f $path;
+
+# Never create a database, adopt an unrelated one, or migrate it here.
+my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+    RaiseError => 1, PrintError => 0, AutoCommit => 1,
+    sqlite_open_flags => SQLITE_OPEN_READWRITE,
+    sqlite_string_mode => DBD_SQLITE_STRING_MODE_UNICODE_STRICT,
+    sqlite_use_immediate_transaction => 1,
+});
+$dbh->sqlite_busy_timeout(1000);
+my ($application) = $dbh->selectrow_array('PRAGMA application_id');
+my ($version) = $dbh->selectrow_array('PRAGMA user_version');
+die "This is not a Skynet database\n" unless $application == 0x534B594E;
+die "Unsupported database version; start the matching Skynet server first\n"
+    unless $version == 16;
+
+sub display ($account) {
+    my $role = $account->{is_admin} ? 'administrator' : 'player';
+    return "$account->{username} (player $account->{player_id}): $role\n";
+}
+
+if ($command eq 'list') {
+    my $rows = $dbh->selectall_arrayref(q{
+        SELECT player_id, username, is_admin FROM player_web_credentials
+        WHERE is_admin = 1 ORDER BY username
+    }, { Slice => {} });
+    print @$rows ? join('', map { display($_) } @$rows) : "No Skynet administrators.\n";
+}
+else {
+    my $write = $command ne 'status';
+    # Resolve the named website account and make the change in one
+    # transaction. SQLite serializes this short write with the DB worker.
+    $dbh->begin_work if $write;
+    my $account = $dbh->selectrow_hashref(q{
+        SELECT player_id, username, is_admin FROM player_web_credentials
+        WHERE username = ?
+    }, undef, $username);
+    unless ($account) {
+        $dbh->rollback if $write;
+        die "Website account not found\n";
+    }
+    if ($write) {
+        my $new = $command eq 'grant' ? 1 : 0;
+        $dbh->do('UPDATE player_web_credentials SET is_admin = ? WHERE player_id = ?',
+            undef, $new, $account->{player_id});
+        $dbh->commit;
+        $account->{is_admin} = $new;
+    }
+    print display($account);
+}
+$dbh->disconnect;

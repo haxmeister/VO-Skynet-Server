@@ -19,6 +19,7 @@ ok($old->{ok}, 'legacy website account created');
 my $id = $old->{result}{player_id};
 my $db = $worker->{dbh};
 $db->do('DROP TABLE player_web_email');
+$db->do('ALTER TABLE player_web_credentials DROP COLUMN is_admin');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
 $db->do('PRAGMA user_version = 12');
@@ -26,7 +27,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 15, 'version 12 upgraded');
+is($db->selectrow_array('PRAGMA user_version'), 16, 'version 12 upgraded');
 is($accounts->login_web({ username => 'OldWeb', password => $credentials{web_password} })->{result}{player_id}, $id, 'website account preserved');
 is($accounts->login({ username => 'OldGame', password => $credentials{game_password} })->{result}{player}{id}, $id, 'game account preserved');
 

@@ -43,6 +43,7 @@ $db->do(q{
     INSERT INTO player_web_email (player_id, pending_email, token_hash, expires_at)
     VALUES (?, ?, ?, ?)
 }, undef, $other_id, $verified, sha256_hex('other verification'), time + 3600);
+$db->do('ALTER TABLE player_web_credentials DROP COLUMN is_admin');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
 $db->do('PRAGMA user_version = 13');
@@ -51,7 +52,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 15, 'version 13 migrated to 15');
+is($db->selectrow_array('PRAGMA user_version'), 16, 'version 13 migrated to 16');
 my $details = $accounts->web_details({ player_id => $id })->{result};
 is($details->{email}, $verified, 'verified email preserved');
 is($details->{pending_email}, $pending, 'pending email preserved');

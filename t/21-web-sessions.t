@@ -109,6 +109,27 @@ $token = login()->{session_token};
 $now = 140;
 ok(!details($token)->{ok}, 'idle expiry at the limit');
 
+# Global administration always uses the authenticated session's player ID.
+# The privilege is not saved in that session.
+$token = login()->{session_token};
+my $admin_reply;
+$service->admin_accounts(undef, sub ($reply) { $admin_reply = $reply });
+is($admin_reply->{error}, 'Website login required', 'global administration requires a session');
+ok(!defined($server->database->take), 'anonymous admin request never reaches the worker');
+$admin_reply = undef;
+$service->admin_accounts($token, sub ($reply) { $admin_reply = $reply });
+my ($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
+is($admin_op, 'private.admin.accounts', 'account listing uses private worker operation');
+is_deeply($admin_params, { player_id => 7 }, 'admin identity comes from the website session');
+$admin_cb->({ ok => 0, error => 'Skynet administrator required' });
+is($admin_reply->{error}, 'Skynet administrator required', 'worker denial returned');
+$admin_reply = undef;
+$service->admin_accounts($token, sub ($reply) { $admin_reply = $reply });
+($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
+$service->logout($token);
+$admin_cb->({ ok => 1, result => { accounts => [{ player_id => 7 }] } });
+is($admin_reply->{error}, 'Website login required', 'late admin listing after logout is suppressed');
+
 # A response arriving after logout cannot return private details.
 $token = login()->{session_token};
 my $late;

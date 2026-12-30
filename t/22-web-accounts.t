@@ -63,7 +63,7 @@ ok($logged_in->{ok}, 'website credentials accepted');
 is($logged_in->{result}{player_id}, $id, 'website owner has correct player ID');
 my $token = $logged_in->{session_token};
 is_deeply(web_call('details', $token), {
-    ok => 1, result => { player_id => $id, game_username => 'GamePilot', web_username => 'WebOwner', email => undef, pending_email => undef },
+    ok => 1, result => { player_id => $id, game_username => 'GamePilot', web_username => 'WebOwner', email => undef, pending_email => undef, is_admin => 0 },
 }, 'website details show both usernames and no sensitive data');
 ok(!web_call('details', undef)->{ok}, 'no session cannot read details');
 
@@ -97,6 +97,8 @@ send_messages(
     { action => 'account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.web_details', player_id => $id },
+    { action => 'private.admin.accounts', player_id => $id },
+    { action => 'admin.accounts' },
     { action => 'private.account.web_characters', player_id => $id },
     { action => 'private.account.register_managed', web_username => 'Fake' },
     { action => 'private.account.request_password_reset', username => 'WebOwner' },
@@ -108,6 +110,7 @@ send_messages({ action => 'account.login', username => 'GamePilot', password => 
     character_name => 'Miner' });
 my $game = receive();
 is($game->{player}{id}, $id, 'game login uses account created by website');
+ok(!exists $game->{player}{is_admin}, 'game login does not return a website privilege');
 
 # Seed memberships and extra characters in this disposable test database.
 my $fixture = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
@@ -123,6 +126,8 @@ my $other_miner = $fixture->sqlite_last_insert_rowid;
 my $created = web_call('create_alliance', $token, { character_id => $miner, name => 'ITO' });
 ok($created->{ok}, 'website creates alliance for owned character');
 my $alliance = $created->{result}{alliance}{id};
+is(web_call('admin_accounts', $token)->{error}, 'Skynet administrator required',
+    'alliance administration does not confer global administration');
 is($created->{result}{alliance}{admin_character_id}, $miner, 'creator becomes administrator');
 is($server->active_character($miner)->alliance_id, $alliance, 'live character membership updated');
 ok($server->active_character($miner)->alliance_admin, 'live administrator role updated');

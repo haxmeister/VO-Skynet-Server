@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 14 Skynet databases are migrated to version 15
+database. Version 1 through 15 Skynet databases are migrated to version 16
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -94,10 +94,32 @@ Version 14 adds one-use website password reset tokens for verified email
 addresses. It does not change existing logins.
 Version 15 adds account and character plugin preferences. Existing players
 use the defaults until preferences are saved.
+Version 16 adds a website-only Skynet administrator privilege. Nobody
+receives it automatically.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
 Keep custom database paths and their WAL files out of Git.
+
+## Skynet administrators
+
+Skynet administrators are separate from alliance administrators. Use the
+local operator tool to grant or revoke the service-wide role. First start
+the updated server so that it migrates the database. Use the actual path
+from the server's `--database` option and the **website** username.
+
+```sh
+perl tools/skynet-admin --database skynet.sqlite3 list
+perl tools/skynet-admin --database skynet.sqlite3 grant MyWebUsername
+perl tools/skynet-admin --database skynet.sqlite3 status MyWebUsername
+perl tools/skynet-admin --database skynet.sqlite3 revoke MyWebUsername
+```
+
+Run the tool as the database owner. It will not create a database or
+change credentials. Grants and revocations take effect on the next web
+request, even in existing sessions. The admin-only account list API is
+available now; the administration page and other management actions are
+planned separately.
 
 To exercise the worker by itself:
 

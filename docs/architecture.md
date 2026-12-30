@@ -147,7 +147,7 @@ VO Lua client / RmlUi desktop client
 
 The main process owns network connections, RPC dispatch, authenticated identities, chat, live sightings, and message delivery. Keep temporary state in memory.
 
-The database worker owns all SQLite access, both reads and writes. Use WAL mode. The main process must not open the database or run SQL. Even a read can take long enough to delay network events.
+The database worker owns all SQLite access for the running server, both reads and writes. Use WAL mode. The main process must not open the database or run SQL. Even a read can take long enough to delay network events. The local operator-only `tools/skynet-admin` command is a maintenance exception: it directly opens an existing, version-checked database and makes a short, serialized privilege change. It never runs in the event loop or through a network request.
 
 Launch the worker as a separate executable, `bin/skynet-db-worker`, using
 Linux::Event::Kernel::Process. Private anonymous pipes carry JSON through
@@ -189,6 +189,9 @@ missing values. The worker checks ownership and the setting allowlist.
 Website writes notify the affected game connections after settlement;
 the game reads its own snapshot. These preferences do not change
 permissions or store local connection details.
+Version 16 adds `player_web_credentials.is_admin`, defaulting to 0 for
+all accounts. The global role is never given to a game connection; the
+worker reads the current flag for each privileged website operation.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.

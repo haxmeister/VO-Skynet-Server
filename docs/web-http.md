@@ -140,6 +140,7 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/account/login | username, password (website credentials) |
 | GET | /api/account | None |
 | GET | /api/account/characters | None |
+| GET | /api/admin/accounts | None (Skynet administrator only) |
 | POST | /api/settings/get | Optional character_id |
 | POST | /api/settings/set | name, value, optional character_id |
 | POST | /api/alliance/create | character_id, name |
@@ -166,6 +167,23 @@ Replies contain `ok` and either `result` or `error` (logout only needs
 requests return `verification_queued` (1 when a mail job was started, 0
 when it could not be queued). This does not confirm delivery. Account
 details include `email` (verified) and `pending_email`, each null if absent.
+They also include `is_admin` (0 or 1), the current website account's
+service-wide administrator privilege.
+
+`GET /api/admin/accounts` requires a website session. The database checks
+the administrator privilege on each request, including sessions issued
+before a grant or revocation. Missing sessions receive HTTP 401; ordinary
+players (including alliance administrators) receive HTTP 403. No game
+connection can use this operation. Its result contains an `accounts` array:
+
+```json
+{"ok":1,"result":{"accounts":[{"player_id":1,"web_username":"Owner","game_username":"Pilot","is_admin":1}]}}
+```
+
+Game-only development accounts have a null `web_username` and
+`is_admin: 0`. No email addresses, password hashes, tokens or other private
+credentials are returned. Grant and revoke operations are local-only;
+use the operator tool documented in the README.
 The character list requires a website session and returns only characters
 linked to that player. It takes no player ID or character ID from the
 browser. Its result contains a `characters` array, for example:

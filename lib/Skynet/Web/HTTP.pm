@@ -161,6 +161,11 @@ sub _failure ($tx, $action, $reply) {
     if ($error =~ /\A(?:Database |Server unavailable|Website session unavailable|Credential change already pending|Mail service unavailable)/) {
         return _error($tx, 503, 'Service unavailable; check account details before retrying a change');
     }
+    if ($action eq 'admin_accounts') {
+        return _error($tx, 403, 'Skynet administrator required')
+            if $error eq 'Skynet administrator required';
+        return _error($tx, 503, 'Administration request could not be confirmed');
+    }
     if ($action eq 'settings_get' || $action eq 'settings_set') {
         return _error($tx, 404, 'Character not found on this account')
             if $error eq 'Character not found on this account';
@@ -243,6 +248,13 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
     my %safe;
     if ($action eq 'details') {
         @safe{qw(player_id web_username game_username email pending_email)} = @$result{qw(player_id web_username game_username email pending_email)};
+        $safe{is_admin} = $result->{is_admin} ? 1 : 0;
+    }
+    elsif ($action eq 'admin_accounts') {
+        $safe{accounts} = [map {
+            my $account = $_;
+            +{ map { $_ => $account->{$_} } qw(player_id web_username game_username is_admin) }
+        } @{ $result->{accounts} }];
     }
     elsif ($action eq 'characters') {
         $safe{characters} = [map {
@@ -326,6 +338,7 @@ sub handle ($self, $tx, $req) {
     my %routes = (
         '/api/account' => ['GET', 'details'],
         '/api/account/characters' => ['GET', 'characters'],
+        '/api/admin/accounts' => ['GET', 'admin_accounts'],
         '/api/settings/get' => ['POST', 'settings_get'],
         '/api/settings/set' => ['POST', 'settings_set'],
         '/api/alliance/create' => ['POST', 'create_alliance'],
@@ -406,7 +419,7 @@ sub handle ($self, $tx, $req) {
         $accounts->logout($token);
         return _respond($tx, 200, { ok => 1 }, ['Set-Cookie', _set_cookie()]);
     }
-    if ($action eq 'details' || $action eq 'characters' || $action eq 'create_alliance' || $action =~ /\A(?:alliance|settings)_/ || $action eq 'change' || $action eq 'request_email') {
+    if ($action eq 'details' || $action eq 'characters' || $action eq 'admin_accounts' || $action eq 'create_alliance' || $action =~ /\A(?:alliance|settings)_/ || $action eq 'change' || $action eq 'request_email') {
         return _error($tx, 401, 'Website login required') unless defined $token;
     }
 
@@ -445,6 +458,9 @@ sub handle ($self, $tx, $req) {
     }
     elsif ($action eq 'characters') {
         $accounts->characters($token, $cb);
+    }
+    elsif ($action eq 'admin_accounts') {
+        $accounts->admin_accounts($token, $cb);
     }
     elsif ($action eq 'settings_get' || $action eq 'settings_set') {
         $accounts->$action($token, $fields, $cb);

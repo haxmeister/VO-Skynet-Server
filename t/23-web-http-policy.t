@@ -48,6 +48,15 @@ use Skynet::Web::HTTP;
         push @{ $self->{calls} }, ['details', $token];
         $cb->({ ok => 1, result => { player_id => 7, web_username => 'Owner', game_username => 'Pilot' } });
     }
+    sub admin_accounts ($self, $token, $cb) {
+        push @{ $self->{calls} }, ['admin_accounts', $token];
+        return $cb->({ ok => 0, error => 'Skynet administrator required' })
+            unless $self->{global_admin};
+        $cb->({ ok => 1, result => { accounts => [
+            { player_id => 7, web_username => 'Owner', game_username => 'Pilot',
+                is_admin => 1, password_hash => 'never return this', email => 'private@example.test' }
+        ] } });
+    }
     sub characters ($self, $token, $cb) {
         push @{ $self->{calls} }, ['characters', $token];
         $cb->({ ok => 1, result => { characters => [
@@ -247,7 +256,31 @@ is(status(request(method => 'GET', path => '/api/account', body => '', headers =
 my $details = request(method => 'GET', path => '/api/account', body => '', headers => { Cookie => $old, Origin => undef });
 is(status($details), 200, 'same-origin GET accepts session cookie');
 is_deeply(Skynet::Protocol::decode($details->{reply}{body})->{result},
-    { player_id => 7, web_username => 'Owner', game_username => 'Pilot', email => undef, pending_email => undef }, 'safe details');
+    { player_id => 7, web_username => 'Owner', game_username => 'Pilot', email => undef, pending_email => undef, is_admin => 0 }, 'safe details');
+
+my $admin_path = '/api/admin/accounts';
+my %admin_headers = (Cookie => $old, Origin => undef, 'X-Real-IP' => '192.0.2.89');
+is(status(request(method => 'GET', path => $admin_path, body => '', headers => {
+    'X-Real-IP' => '192.0.2.89' })), 401, 'admin list requires login');
+is(status(request(method => 'GET', path => $admin_path, body => '', headers => \%admin_headers)),
+    403, 'ordinary player cannot use admin list');
+$accounts->{global_admin} = 1;
+my $admin_list = request(method => 'GET', path => $admin_path, body => '', headers => \%admin_headers);
+is(status($admin_list), 200, 'authorized admin account list');
+is_deeply(Skynet::Protocol::decode($admin_list->{reply}{body})->{result}, { accounts => [
+    { player_id => 7, web_username => 'Owner', game_username => 'Pilot', is_admin => 1 },
+] }, 'admin list allowlists safe fields');
+is(status(request(method => 'GET', path => "$admin_path?player_id=7", body => '', headers => \%admin_headers)),
+    404, 'admin list has no caller query parameter');
+is(status(request(method => 'GET', path => $admin_path, body => '{}', headers => \%admin_headers)),
+    400, 'admin list has no caller body');
+is(status(request(path => $admin_path, body => '{}', headers => \%admin_headers)), 405,
+    'admin list is read-only');
+is(status(request(method => 'GET', path => $admin_path, body => '', headers => {
+    %admin_headers, Origin => 'https://foreign.test' })), 403, 'no cross-origin admin list');
+$accounts->{global_admin} = 0;
+is(status(request(method => 'GET', path => $admin_path, body => '', headers => \%admin_headers)),
+    403, 'same session denied following privilege revocation');
 
 my $character_path = '/api/account/characters';
 is(status(request(method => 'GET', path => $character_path, body => '')), 401, 'character list requires cookie');

@@ -203,6 +203,12 @@ sub details ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_details', $callback);
 }
 
+# Only the authenticated website session supplies the caller's player ID.
+# The database checks the administrator flag on every request.
+sub admin_accounts ($self, $token, $callback) {
+    return $self->_account_read($token, 'private.admin.accounts', $callback);
+}
+
 sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
 }
