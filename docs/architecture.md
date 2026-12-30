@@ -452,7 +452,7 @@ Handle errors, timeouts, worker exit, and pending-request cleanup in the databas
 
 Develop a desktop client alongside the server in `tools/desktop-client/`. Use Perl, Linux::Event, and the existing RmlUi bindings with SDL3/OpenGL. Keep client GUI dependencies separate from server dependencies, so the VPS does not need graphics libraries.
 
-Reuse Skynet::Protocol and the same network protocol as the in-game Lua client. The desktop client starts as a tool for testing each new feature and inspecting incoming and outgoing messages. It grows into a real chat client, and later a remote administration interface. Administration uses the same authenticated protocol with server-side permissions.
+The desktop client uses Skynet::Protocol and the same network protocol as the in-game Lua client. It was used to test server features. It is no longer required for normal Skynet use. Account, alliance and global administration belong on the HTTPS website, not the game protocol.
 
 Keep desktop client code, RmlUi assets, and its tests in its own tools directory.
 

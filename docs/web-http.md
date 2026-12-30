@@ -80,6 +80,14 @@ the page reloads the current values or asks you to refresh. Connected
 game plugins refresh their settings automatically. Chat and
 target-standing displays that use the preferences are still in development.
 
+A Skynet administrator has an extra **Administration** view with a list
+of registered accounts, player IDs, both usernames and Skynet roles.
+This is independent of the character selector and alliance membership.
+Use **Refresh accounts** to reload the list. If access is revoked, the
+next refresh or navigation removes the administration view and its data.
+An expired session returns to sign-in. Administrator grants and revocations
+still use the local operator tool; the page is read-only.
+
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
 
@@ -106,8 +114,8 @@ curl -i -H 'Host: skynet.test' -H 'X-Forwarded-Proto: https' \
 This tests only the page response, not browser login. A real browser needs
 the configured HTTPS origin and trusted proxy for the secure cookie.
 
-Run `node tools/test-web-settings.cjs` to test settings page behavior
-with a simulated DOM and API. It uses only Node's built-in modules and
+Run `node tools/test-web-settings.cjs` to test settings and administration
+page behavior with a simulated DOM and API. It uses only Node's built-in modules and
 Perl to load the actual website assets.
 
 An optional browser smoke test uses Node.js, Playwright and Chromium

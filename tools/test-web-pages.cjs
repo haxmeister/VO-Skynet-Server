@@ -29,6 +29,7 @@ const accountSettings = { show_public_chat: 1, show_alliance_chat: 1 };
 const characterSettings = new Map();
 const settingWrites = [];
 let failSettingsRead = false, failSettingsWrite = false;
+let globalAdmin = 0, failAdminList = 0;
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 let traderInvitations = [];
 const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
@@ -57,7 +58,17 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
       });
       if (path === '/api/account' && req.method() === 'GET') {
         if (!loggedIn) return answer(401);
-        return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername, email: verifiedEmail, pending_email: pendingEmail });
+        return answer(200, { player_id: 7, web_username: valid.web_username, game_username: gameUsername, email: verifiedEmail, pending_email: pendingEmail, is_admin: globalAdmin });
+      }
+      if (path === '/api/admin/accounts' && req.method() === 'GET') {
+        if (!loggedIn) return answer(401);
+        if (failAdminList) return answer(failAdminList);
+        if (!globalAdmin) return answer(403);
+        return answer(200, { accounts: [
+          { player_id: 7, web_username: valid.web_username, game_username: gameUsername, is_admin: 1 },
+          { player_id: 8, web_username: 'OtherWeb', game_username: 'OtherGame', is_admin: 0 },
+          { player_id: 9, web_username: null, game_username: 'DevPilot', is_admin: 0 }
+        ] });
       }
       if (path === '/api/account/characters' && req.method() === 'GET') {
         return loggedIn ? answer(200, { characters }) : answer(401);
@@ -271,6 +282,38 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     await text('#player-id', '7');
     await visible(page.locator('#console-nav'));
     assert.equal(await page.locator('#character-select').isDisabled(), true);
+    assert.equal(await page.locator('#nav-administration').isVisible(), false);
+    globalAdmin = 1;
+    await page.locator('#refresh').click();
+    await visible(page.locator('#nav-administration'));
+    await page.locator('#nav-administration').click();
+    await visible(page.locator('#administration'));
+    await visible(page.locator('#admin-account-list'));
+    assert.equal(await page.locator('#admin-accounts tr').count(), 3);
+    await text('#admin-accounts', 'OtherWeb');
+    await text('#admin-accounts', 'Not linked');
+    await text('#admin-accounts', 'Administrator');
+    assert.equal(await page.locator('#character-context').isVisible(), false);
+    await page.setViewportSize({ width: 360, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.setViewportSize({ width: 1100, height: 860 });
+    failAdminList = 503;
+    await page.locator('#refresh-administration').click();
+    await text('#admin-status', 'Accounts could not be loaded');
+    assert.equal(await page.locator('#admin-accounts tr').count(), 0);
+    assert.equal(await page.locator('#admin-account-list').isVisible(), false);
+    failAdminList = 0;
+    await page.locator('#refresh-administration').click();
+    await visible(page.locator('#admin-account-list'));
+    failAdminList = 403;
+    await page.locator('#refresh-administration').click();
+    await visible(page.locator('#account'));
+    await text('#notice', 'administrator access is required');
+    assert.equal(await page.locator('#nav-administration').isVisible(), false);
+    assert.equal(await page.locator('#admin-accounts tr').count(), 0);
+    failAdminList = 0;
+    globalAdmin = 0;
+
     await page.locator('#nav-characters').click();
     await visible(page.locator('#characters'));
     await text('#character-status', 'No characters are linked yet');

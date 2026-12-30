@@ -204,8 +204,12 @@ The administrator account-list operation derives the caller's player ID
 from the authenticated website session. The database tests the current
 privilege in the same query that reads the account list. Never authorize
 global administration using a browser-supplied role or a cached login
-flag. The administration page and other management actions will be
-added separately.
+flag. The website's Administration view uses the flag to show or hide
+its navigation item, but a fresh account-list request is required
+before showing any records. The page clears old records on refresh,
+navigation, sign-out or failure. A rejected administrator request
+returns the player to the Account view; an expired session returns
+to sign-in. The page is read-only for now.
 
 ## Plugin preferences
 

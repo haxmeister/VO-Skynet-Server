@@ -192,6 +192,11 @@ is_deeply(headers($page, 'content-type'), ['text/html; charset=utf-8'], 'HTML MI
 like($page->{reply}{body}, qr{<script src="/assets/account.js" defer></script>}, 'external script only');
 like($page->{reply}{body}, qr{<link rel="stylesheet" href="/assets/account.css">}, 'external stylesheet');
 like($page->{reply}{body}, qr{id="nav-settings" aria-controls="settings"}, 'settings navigation available');
+like($page->{reply}{body}, qr{id="nav-administration" aria-controls="administration" hidden}, 'administration navigation hidden until authorized');
+like($page->{reply}{body}, qr{id="administration"[^>]*hidden}, 'administration panel initially hidden');
+like($page->{reply}{body}, qr{id="admin-account-list"[^>]*hidden}, 'account list initially hidden');
+like($page->{reply}{body}, qr{<tbody id="admin-accounts"></tbody>}, 'static page contains no privileged account records');
+
 like($page->{reply}{body}, qr{id="settings-account"[^>]*disabled hidden}, 'account settings hidden and disabled until loaded');
 like($page->{reply}{body}, qr{id="settings-character"[^>]*disabled hidden}, 'character settings hidden and disabled until loaded');
 for my $setting (qw(show_public_chat show_alliance_chat show_target_standing)) {

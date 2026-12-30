@@ -117,9 +117,10 @@ perl tools/skynet-admin --database skynet.sqlite3 revoke MyWebUsername
 
 Run the tool as the database owner. It will not create a database or
 change credentials. Grants and revocations take effect on the next web
-request, even in existing sessions. The admin-only account list API is
-available now; the administration page and other management actions are
-planned separately.
+request, even in existing sessions. Sign in to the account website and
+open **Administration** to see all registered accounts and their Skynet
+roles. Refresh account details if you have just been granted access.
+The list is read-only; other management actions are planned separately.
 
 To exercise the worker by itself:
 

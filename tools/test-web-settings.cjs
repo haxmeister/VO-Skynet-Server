@@ -1,4 +1,4 @@
-// Test the actual account JavaScript with a small DOM and API stand-in.
+// Test the actual settings and administration JavaScript with a small DOM and API stand-in.
 // No browser binary or npm packages are needed. test-web-pages.cjs tests
 // the full rendered website with Playwright when a browser is available.
 'use strict';
@@ -56,6 +56,13 @@ const document = {
 };
 let loggedIn = true, characters = [], readFailure, writeFailure, delayWrite;
 let malformedRead = false;
+let accountRole = 0, adminFailure, malformedAdmin = false, delayAdminRead, logoutFailure;
+let adminRequests = 0;
+const adminRows = [
+  { player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot', is_admin: 1 },
+  { player_id: 8, web_username: '<Test & User>', game_username: 'OtherPilot', is_admin: 0 },
+  { player_id: 9, web_username: null, game_username: 'DevPilot', is_admin: 0 }
+];
 const account = { show_public_chat: 1, show_alliance_chat: 1 };
 const perCharacter = new Map();
 const writes = [];
@@ -68,9 +75,23 @@ async function fetch(path, options) {
   assert.equal(options.cache, 'no-store');
   if (!loggedIn) return reply(401, {}, 'Website login required');
   if (path === '/api/account') return reply(200, {
-    player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot'
+    player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot', is_admin: accountRole
   });
   if (path === '/api/account/characters') return reply(200, { characters });
+  if (path === '/api/admin/accounts') {
+    assert.equal(options.method, undefined);
+    assert.equal(options.body, undefined);
+    adminRequests++;
+    if (delayAdminRead) await delayAdminRead;
+    if (adminFailure) return reply(adminFailure);
+    if (accountRole !== 1) return reply(403);
+    return reply(200, { accounts: malformedAdmin ? [{ player_id: 7, is_admin: 1 }] : adminRows });
+  }
+  if (path === '/api/account/logout') {
+    if (logoutFailure) return reply(logoutFailure);
+    loggedIn = false;
+    return reply(200);
+  }
   assert.equal(options.method, 'POST');
   assert.equal(options.headers['X-Skynet-CSRF'], '1');
   assert.equal(options.headers['Content-Type'], 'application/json');
@@ -233,4 +254,103 @@ const notice = () => get('notice').textContent;
   assert.equal(checked('show_public_chat'), false);
   assert.match(notice(), /session has ended/);
   console.log('Settings page: scoped saves, character switching, refresh, failures and session cleanup passed');
+
+  // Start another account read, as at sign-in. All prior session data is gone.
+  loggedIn = true;
+  await vm.runInContext('run(() => readAccount())', context);
+  assert.ok(!hidden('account') && hidden('nav-administration'));
+  await fire('nav-administration'); // even a forced click must not request the list
+  assert.ok(hidden('administration') && !hidden('account'));
+  assert.equal(adminRequests, 0);
+  accountRole = '1'; // invalid role type must fail closed
+  await fire('refresh');
+  assert.ok(hidden('nav-administration'));
+
+  accountRole = 1;
+  await fire('refresh');
+  assert.ok(!hidden('nav-administration'));
+  await fire('nav-administration');
+  assert.ok(!hidden('administration') && !hidden('admin-account-list') && hidden('character-context'));
+  assert.equal(get('nav-administration').attributes['aria-current'], 'page');
+  assert.equal(get('admin-status').textContent, '3 registered accounts');
+  const rows = () => get('admin-accounts').children.map(row => row.children.map(cell => cell.textContent));
+  assert.deepEqual(rows(), [
+    ['7', 'WebPilot', 'GamePilot', 'Administrator'],
+    ['8', '<Test & User>', 'OtherPilot', 'Player'],
+    ['9', 'Not linked', 'DevPilot', 'Player']
+  ]);
+  assert.equal(get('admin-accounts').children[0].children[3].className, 'admin-role');
+  await fire('nav-account');
+  assert.ok(hidden('administration') && !hidden('character-context'));
+  assert.deepEqual(rows(), []);
+  await fire('nav-administration');
+  adminFailure = 503;
+  await fire('refresh-administration');
+  assert.ok(!hidden('administration') && hidden('admin-account-list'));
+  assert.deepEqual(rows(), []);
+  assert.match(get('admin-status').textContent, /could not be loaded/);
+  adminFailure = 429;
+  await fire('refresh-administration');
+  assert.match(get('admin-status').textContent, /Too many requests/);
+  adminFailure = undefined;
+  malformedAdmin = true;
+  await fire('refresh-administration');
+  assert.ok(hidden('admin-account-list'));
+  assert.deepEqual(rows(), []);
+  malformedAdmin = false;
+  await fire('refresh-administration');
+  assert.equal(rows().length, 3);
+  let releaseRead;
+  delayAdminRead = new Promise(resolve => { releaseRead = resolve; });
+  get('refresh-administration').fire('click');
+  assert.ok(hidden('admin-account-list'));
+  assert.deepEqual(rows(), []);
+  assert.ok(get('refresh-administration').disabled, 'refresh disabled while the list is loading');
+  releaseRead();
+  await idle();
+  delayAdminRead = undefined;
+  assert.equal(rows().length, 3);
+
+  accountRole = 0;
+  const beforeRevoke = adminRequests;
+  await fire('refresh-administration');
+  assert.ok(!hidden('account') && hidden('nav-administration') && hidden('administration'));
+  assert.deepEqual(rows(), []);
+  assert.equal(adminRequests, beforeRevoke);
+  assert.match(notice(), /administrator access is required/);
+
+  accountRole = 1;
+  await fire('refresh');
+  await fire('nav-administration');
+  adminFailure = 403; // privilege revoked after account details were read
+  await fire('refresh-administration');
+  assert.ok(!hidden('account') && hidden('nav-administration') && hidden('administration'));
+  assert.deepEqual(rows(), []);
+  assert.match(notice(), /administrator access is required/);
+
+  adminFailure = undefined;
+  await fire('refresh');
+  await fire('nav-administration');
+  assert.equal(rows().length, 3);
+  adminFailure = 401;
+  await fire('refresh-administration');
+  assert.ok(!hidden('login') && hidden('nav-administration') && hidden('administration'));
+  assert.deepEqual(rows(), []);
+  assert.match(notice(), /session has ended/);
+
+  adminFailure = undefined;
+  await vm.runInContext('run(() => readAccount())', context);
+  await fire('nav-administration');
+  logoutFailure = 503;
+  await fire('logout');
+  assert.ok(!hidden('administration') && hidden('admin-account-list'));
+  assert.deepEqual(rows(), []);
+  assert.match(notice(), /Sign-out could not be confirmed/);
+  logoutFailure = undefined;
+  await fire('refresh-administration');
+  assert.equal(rows().length, 3);
+  await fire('logout');
+  assert.ok(!hidden('login') && hidden('nav-administration') && hidden('administration'));
+  assert.deepEqual(rows(), []);
+  console.log('Administration page: role gating, account list, read failures, revocation, expiration and logout passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

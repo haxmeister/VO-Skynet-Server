@@ -70,8 +70,9 @@ my $html = <<'HTML';
         <button type="button" class="secondary" id="nav-characters" aria-controls="characters">Characters</button>
         <button type="button" class="secondary" id="nav-alliance" aria-controls="alliance">Alliance</button>
         <button type="button" class="secondary" id="nav-settings" aria-controls="settings">Settings</button>
+        <button type="button" class="secondary" id="nav-administration" aria-controls="administration" hidden>Administration</button>
       </div>
-      <label class="context-select">Character
+      <label class="context-select" id="character-context">Character
         <select id="character-select" disabled></select>
       </label>
       <button type="button" id="logout" class="secondary">Sign out</button>
@@ -185,6 +186,17 @@ my $html = <<'HTML';
       <p id="settings-status" class="settings-status" role="status" hidden></p>
       <button type="button" class="link refresh" id="refresh-settings">Refresh settings</button>
     </section>
+    <section id="administration" class="panel wide" aria-labelledby="administration-title" hidden>
+      <h1 id="administration-title" tabindex="-1">Skynet administration</h1>
+      <p id="admin-status" role="status" hidden></p>
+      <div class="admin-table-wrap" id="admin-account-list" role="region" aria-label="Registered accounts" tabindex="0" hidden>
+        <table class="admin-table">
+          <thead><tr><th scope="col">Player ID</th><th scope="col">Website username</th><th scope="col">Game username</th><th scope="col">Skynet role</th></tr></thead>
+          <tbody id="admin-accounts"></tbody>
+        </table>
+      </div>
+      <button type="button" class="link refresh" id="refresh-administration">Refresh accounts</button>
+    </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
       <h1 id="verify-title" tabindex="-1">Verify your email</h1>
       <p>Confirm this email address for the Skynet account that requested the link. If you did not request it, do not continue.</p>
@@ -287,6 +299,14 @@ button.danger:hover:not(:disabled) { background: #472c30; }
 .settings-group legend { overflow-wrap: anywhere; max-width: 100%; }
 .settings-group p { padding: 0 .5rem; }
 .settings-status { margin: 1rem 0 0; }
+.admin-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
+.admin-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.admin-table { width: 100%; min-width: 28rem; border-collapse: collapse; text-align: left; }
+.admin-table th, .admin-table td { padding: .85rem 1rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.admin-table th { color: var(--muted); font-size: .85rem; background: #14212a; }
+.admin-table tbody tr:last-child td { border-bottom: 0; }
+.admin-table .admin-role { color: var(--accent); font-weight: 650; }
+#admin-status { margin: 1rem 0; }
 #alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
@@ -306,7 +326,7 @@ my $js = <<'JS';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const consoleViews = ['account', 'characters', 'alliance', 'settings'];
+const consoleViews = ['account', 'characters', 'alliance', 'settings', 'administration'];
 const panels = ['loading', 'login', 'register', ...consoleViews, 'verify', 'forgot', 'reset'];
 const forms = ['login-form', 'register-form', 'change-form', 'email-form', 'forgot-form', 'reset-form', 'alliance-create-form', 'alliance-find-form'].map(byId);
 const notice = byId('notice');
@@ -314,6 +334,7 @@ let busy = false;
 let verificationToken;
 let resetToken;
 let currentPlayer;
+let hasAdminAccess = false;
 let characterContexts = [];
 let selectedCharacter;
 let permissionEditor;
@@ -351,14 +372,18 @@ function clearPasswords() {
 
 function show(panel) {
   clearPasswords();
+  if (!consoleViews.includes(panel)) setAdminAccess(false);
+  if (panel === 'administration' && !hasAdminAccess) panel = 'account';
   for (const id of panels) byId(id).hidden = id !== panel;
   const inConsole = consoleViews.includes(panel);
   byId('console-nav').hidden = !inConsole;
+  byId('character-context').hidden = panel === 'administration';
   for (const view of consoleViews) {
     if (view === panel) byId('nav-' + view).setAttribute('aria-current', 'page');
     else byId('nav-' + view).removeAttribute('aria-current');
   }
   if (panel !== 'settings') clearSettings();
+  if (panel !== 'administration') clearAdministration();
   if (!inConsole) {
     currentPlayer = undefined;
     selectedCharacter = undefined;
@@ -885,11 +910,86 @@ async function changeSetting(name, checked) {
   }
 }
 
+// The account flag only controls navigation. The database authorizes the
+// account list independently every time it is requested.
+function setAdminAccess(value) {
+  hasAdminAccess = value === 1 || value === true;
+  byId('nav-administration').hidden = !hasAdminAccess;
+  if (!hasAdminAccess) clearAdministration();
+}
+
+function administrationStatus(text) {
+  byId('admin-status').textContent = text;
+  byId('admin-status').hidden = !text;
+}
+
+function clearAdministration() {
+  byId('admin-accounts').replaceChildren();
+  byId('admin-account-list').hidden = true;
+  administrationStatus('');
+}
+
+function renderAdministration(result) {
+  // Validate the complete snapshot before revealing any rows.
+  const accounts = result?.accounts;
+  if (!Array.isArray(accounts) || !accounts.every(account => account
+      && ((Number.isSafeInteger(account.player_id) && account.player_id > 0)
+        || (typeof account.player_id === 'string' && /^[1-9][0-9]*$/.test(account.player_id)))
+      && (account.web_username === null || typeof account.web_username === 'string')
+      && typeof account.game_username === 'string'
+      && [0, 1, false, true].includes(account.is_admin))) {
+    throw new Error('Invalid administrator accounts response');
+  }
+  if (!accounts.some(account => String(account.player_id) === String(currentPlayer)
+      && (account.is_admin === 1 || account.is_admin === true))) {
+    throw new Error('Invalid administrator context');
+  }
+  const rows = accounts.map(account => {
+    const admin = account.is_admin === 1 || account.is_admin === true;
+    const row = document.createElement('tr');
+    const values = [account.player_id, account.web_username ?? 'Not linked',
+      account.game_username, admin ? 'Administrator' : 'Player'];
+    for (const [index, value] of values.entries()) {
+      const cell = document.createElement('td');
+      cell.textContent = String(value);
+      if (admin && index === 3) cell.className = 'admin-role';
+      row.append(cell);
+    }
+    return row;
+  });
+  byId('admin-accounts').replaceChildren(...rows);
+  byId('admin-account-list').hidden = false;
+  administrationStatus(accounts.length + (accounts.length === 1 ? ' registered account' : ' registered accounts'));
+}
+
+async function loadAdministration() {
+  clearAdministration();
+  administrationStatus('Loading accounts…');
+  try {
+    renderAdministration(await api('/api/admin/accounts'));
+    return true;
+  } catch (error) {
+    clearAdministration();
+    if (error.status === 401) throw error;
+    if (error.status === 403) {
+      setAdminAccess(false);
+      return false;
+    }
+    administrationStatus(error.status === 429 ? 'Too many requests. Wait a little, then refresh accounts.'
+      : 'Accounts could not be loaded. Refresh to try again.');
+    return true;
+  }
+}
+
 async function readAccount({ expired = false, panel = 'account' } = {}) {
+  // Never keep the previous privileged list on screen during a recheck.
+  clearAdministration();
+  if (!byId('administration').hidden) administrationStatus('Checking administrator access…');
   try {
     const details = await api('/api/account');
     if (currentPlayer !== details.player_id) selectedCharacter = undefined;
     currentPlayer = details.player_id;
+    setAdminAccess(details.is_admin);
     fillAccount(details);
     try {
       const result = await api('/api/account/characters');
@@ -900,6 +1000,13 @@ async function readAccount({ expired = false, panel = 'account' } = {}) {
     }
     if (panel === 'alliance') await loadAlliance();
     if (panel === 'settings') await loadSettings();
+    if (panel === 'administration') {
+      if (!hasAdminAccess || !await loadAdministration()) {
+        show('account');
+        message('Skynet administrator access is required.', 'error');
+        return true;
+      }
+    }
     show(panel);
     return true;
   } catch (error) {
@@ -1071,12 +1178,17 @@ submit(byId('change-form'), fields => {
 byId('logout').addEventListener('click', () => run(async () => {
   message();
   clearPasswords();
+  clearAdministration();
+  if (!byId('administration').hidden) administrationStatus('Signing out…');
   try {
     await api('/api/account/logout', {});
     for (const form of forms) form.reset();
     show('login');
     message('Signed out.');
-  } catch (error) { message(errorText(error, 'logout'), 'error'); }
+  } catch (error) {
+    if (!byId('administration').hidden) administrationStatus('Refresh accounts to reload the list.');
+    message(errorText(error, 'logout'), 'error');
+  }
 }));
 byId('character-select').addEventListener('change', () => {
   if (busy) return;
@@ -1107,6 +1219,10 @@ for (const name of Object.keys(settingFields)) {
 byId('refresh-settings').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'settings' });
+}));
+byId('refresh-administration').addEventListener('click', () => run(async () => {
+  message();
+  await readAccount({ expired: true, panel: 'administration' });
 }));
 byId('refresh-characters').addEventListener('click', () => run(async () => {
   message();
@@ -1187,6 +1303,7 @@ byId('refresh').addEventListener('click', () => run(async () => {
 window.addEventListener('pageshow', event => {
   if (event.persisted) {
     clearPasswords();
+    setAdminAccess(false);
     window.location.reload();
   }
 });
