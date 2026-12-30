@@ -218,7 +218,7 @@ $inspect->disconnect;
 # by the private web API. Rotation must revoke that connection.
 my $game = peer($server->port);
 my $frame = frame_message({ action => 'account.login',
-    username => 'GamePilot', password => $signup->{game_password}, character_name => 'Pilot', vo_character_id => 12345 });
+    username => 'GamePilot', password => $signup->{game_password}, character_name => 'Pilot', vo_character_id => 12345, faction_id => 3, guild_tag => 'FAMY' });
 is(syswrite($game, $frame), length($frame), 'game login sent');
 my $select = IO::Select->new($game);
 my $input = '';
@@ -234,7 +234,7 @@ my $logged_in = take_message(\$input);
 is($logged_in->{player}{id}, $id, 'website signup authenticates on the public game listener');
 is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{body}{result},
     { characters => [{ id => $logged_in->{character}{id}, name => 'Pilot', vo_character_id => 12345,
-        alliance_id => undef, alliance_name => undef, alliance_role => undef }] },
+        alliance_id => undef, alliance_name => undef, alliance_role => undef, faction_id => 3, guild_tag => 'FAMY' }] },
     'game login links a character visible on website');
 my $alliance_fields = { character_id => $logged_in->{character}{id}, name => 'HTTP Alliance' };
 is(request('POST', '/api/alliance/create', $alliance_fields, 'X-Real-IP' => '192.0.2.31')->{status},
@@ -254,7 +254,7 @@ is(request('POST', '/api/alliance/create', { %$alliance_fields, name => 'Another
 # Exercise the invitation routes over the real listener with a linked offline character.
 my $invitation_fixture = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
 $invitation_fixture->sqlite_busy_timeout(1000);
-$invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Invitee');
+$invitation_fixture->do('INSERT INTO characters (player_id, name, faction_id, guild_tag) VALUES (?, ?, ?, ?)', undef, $id, 'Invitee', 1, '');
 my $invitee = $invitation_fixture->sqlite_last_insert_rowid;
 $invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Other Leader');
 my $other_leader = $invitation_fixture->sqlite_last_insert_rowid;
@@ -271,7 +271,7 @@ is(request('POST', '/api/admin/character-link', $link_fields, %link_http)->{stat
     'global administrator can confirm an existing character link idempotently');
 my $link_list = request('GET', '/api/admin/accounts', undef, %link_http)->{body}{result}{characters};
 my ($link_record) = grep { $_->{id} == $link_fields->{character_id} } @$link_list;
-is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345, retired_at => undef },
+is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345, retired_at => undef, faction_id => 3, guild_tag => 'FAMY' },
     'confirmed VO ID in administrator list');
 is(request('POST', '/api/admin/character-link', { character_id => $invitee, vo_character_id => 12345 }, %link_http)->{status},
     409, 'duplicate VO ID denied');
@@ -284,13 +284,13 @@ is(request('POST', '/api/admin/character-link', { character_id => $invitee, vo_c
 my %invite_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.33');
 my $creator_id = $logged_in->{character}{id};
 my $found = request('POST', '/api/alliance/find-character', { character_id => $creator_id, name => 'Invitee' }, %invite_http);
-is_deeply($found->{body}{result}{characters}, [{ id => $invitee, name => 'Invitee' }], 'real HTTP exact-name lookup');
+is_deeply($found->{body}{result}{characters}, [{ id => $invitee, name => 'Invitee', faction_id => 1, guild_tag => '' }], 'real HTTP exact-name lookup');
 my $sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
 is($sent_invite->{status}, 201, 'real HTTP invitation sent');
 my $sent_id = $sent_invite->{body}{result}{invitation}{id};
 my $inbox = request('POST', '/api/alliance/invitations', { character_id => $invitee }, %invite_http);
 is_deeply($inbox->{body}{result}{invitations}, [{ id => $sent_id, alliance_id => $created_alliance->{id},
-    alliance_name => 'HTTP Alliance', invited_by => 'Pilot' }], 'real HTTP invitation inbox');
+    alliance_name => 'HTTP Alliance', invited_by => 'Pilot', invited_by_faction_id => 3, invited_by_guild_tag => 'FAMY' }], 'real HTTP invitation inbox');
 is(request('POST', '/api/alliance/decline', { character_id => $invitee, invitation_id => $sent_id }, %invite_http)->{status},
     200, 'real HTTP decline succeeds');
 $sent_invite = request('POST', '/api/alliance/invite', { character_id => $creator_id, target_character_id => $invitee }, %invite_http);
@@ -303,8 +303,8 @@ is($member_status->{body}{result}{alliance}{id}, $created_alliance->{id}, 'membe
 ok(!scalar(grep($_ eq 'invite', @{ $member_status->{body}{result}{alliance}{permissions} })), 'member lacks invite grant');
 
 is_deeply($member_status->{body}{result}{members}, [
-    { id => $invitee, name => 'Invitee', role => 'member' },
-    { id => $creator_id, name => 'Pilot', role => 'administrator' },
+    { id => $invitee, name => 'Invitee', role => 'member', faction_id => 1, guild_tag => '' },
+    { id => $creator_id, name => 'Pilot', role => 'administrator', faction_id => 3, guild_tag => 'FAMY' },
 ], 'real HTTP member roster has only safe fields');
 my $admin_status = request('POST', '/api/alliance/status', { character_id => $creator_id }, %invite_http);
 my ($member_grants) = grep { $_->{id} == $invitee } @{ $admin_status->{body}{result}{members} };

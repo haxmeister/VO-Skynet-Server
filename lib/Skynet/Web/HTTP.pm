@@ -6,6 +6,7 @@ use Digest::SHA qw(sha256_hex);
 use Socket qw(AF_INET AF_INET6 inet_pton inet_ntop);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use Skynet::Protocol;
+use Skynet::Appearance;
 use Skynet::Web::Pages;
 
 use constant MAX_BODY => 8192;
@@ -264,7 +265,8 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         } @{ $result->{accounts} }];
         $safe{characters} = [map {
             my $character = $_;
-            +{ map { $_ => $character->{$_} } qw(id player_id name vo_character_id retired_at) }
+            +{ (map { $_ => $character->{$_} } qw(id player_id name vo_character_id retired_at)),
+                Skynet::Appearance::fields($character) }
         } @{ $result->{characters} }];
     }
     elsif ($action =~ /\Aadmin_(?:link|remove)_character\z/) {
@@ -274,7 +276,8 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         $safe{characters} = [map {
             my $character = $_;
             +{ (map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role)),
-                (defined($character->{vo_character_id}) ? (vo_character_id => 0 + $character->{vo_character_id}) : ()) }
+                (defined($character->{vo_character_id}) ? (vo_character_id => 0 + $character->{vo_character_id}) : ()),
+                Skynet::Appearance::fields($character) }
         } @{ $result->{characters} }];
     }
     elsif ($action eq 'settings_get') {
@@ -294,19 +297,21 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
             my %supported = $admin ? map { $_ => 1 } @{ $alliance->{permissions} } : ();
             $safe{members} = [map {
                 my $member = $_;
-                my %entry = (id => $member->{id}, name => $member->{name}, role => $member->{role});
+                my %entry = (id => $member->{id}, name => $member->{name}, role => $member->{role},
+                    Skynet::Appearance::fields($member));
                 $entry{permissions} = [grep { $supported{$_} } @{ $member->{permissions} // [] }] if $admin;
                 \%entry;
             } @{ $result->{members} // [] }];
         }
     }
     elsif ($action eq 'alliance_find_character') {
-        $safe{characters} = [map { +{ id => $_->{id}, name => $_->{name} } } @{ $result->{characters} }];
+        $safe{characters} = [map { +{ id => $_->{id}, name => $_->{name}, Skynet::Appearance::fields($_) } } @{ $result->{characters} }];
     }
     elsif ($action eq 'alliance_invitations') {
         $safe{invitations} = [map {
             my $invitation = $_;
-            +{ map { $_ => $invitation->{$_} } qw(id alliance_id alliance_name invited_by) }
+            +{ (map { $_ => $invitation->{$_} } qw(id alliance_id alliance_name invited_by)),
+                Skynet::Appearance::fields($invitation, 'invited_by_') }
         } @{ $result->{invitations} }];
     }
     elsif ($action eq 'alliance_invite') {

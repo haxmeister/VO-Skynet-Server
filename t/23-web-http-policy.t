@@ -56,7 +56,7 @@ use Skynet::Web::HTTP;
             { player_id => 7, web_username => 'Owner', game_username => 'Pilot',
                 is_admin => 1, password_hash => 'never return this', email => 'private@example.test' }
         ], characters => [
-            { id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef, private => 'secret' }
+            { id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef, faction_id => 3, guild_tag => 'FAMY', private => 'secret' }
         ] } });
     }
     sub admin_link_character ($self, $token, $params, $cb) {
@@ -75,9 +75,9 @@ use Skynet::Web::HTTP;
         push @{ $self->{calls} }, ['characters', $token];
         $cb->({ ok => 1, result => { characters => [
             { id => 11, name => 'Pilot', vo_character_id => 12345, alliance_id => 5, alliance_name => 'ITO',
-              alliance_role => 'administrator', player_id => 7, password_hash => 'secret' },
+              alliance_role => 'administrator', faction_id => 3, guild_tag => 'FAMY', player_id => 7, password_hash => 'secret' },
             { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef,
-              alliance_role => undef },
+              alliance_role => undef, faction_id => 4, guild_tag => '[invalid]' },
         ] } });
     }
     sub settings_get ($self, $token, $params, $cb) {
@@ -106,12 +106,12 @@ use Skynet::Web::HTTP;
     sub alliance_status ($self, $token, $params, $cb) {
         $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => $params->{character_id} == 11 ? 'administrator' : 'member',
             admin_character_id => 11, permissions => $params->{character_id} == 11 ? ['invite'] : [], private => 'secret' }, members => [
-            { id => 11, name => 'Pilot', role => 'administrator', player_id => 7, permissions => ['invite'] },
-            { id => 12, name => 'Trader', role => 'member', permissions => ['secret'] },
+            { id => 11, name => 'Pilot', role => 'administrator', faction_id => 3, guild_tag => 'FAMY', player_id => 7, permissions => ['invite'] },
+            { id => 12, name => 'Trader', role => 'member', faction_id => 1, guild_tag => '', permissions => ['secret'] },
         ] } });
     }
     sub alliance_find_character ($self, $token, $params, $cb) {
-        $cb->({ ok => 1, result => { characters => [{ id => 12, name => 'Trader', player_id => 8 }] } });
+        $cb->({ ok => 1, result => { characters => [{ id => 12, name => 'Trader', faction_id => 1, guild_tag => '', player_id => 8 }] } });
     }
     sub alliance_invite ($self, $token, $params, $cb) {
         return $cb->({ ok => 0, error => 'Alliance invitation permission required' }) if $params->{character_id} == 12;
@@ -120,7 +120,7 @@ use Skynet::Web::HTTP;
     }
     sub alliance_invitations ($self, $token, $params, $cb) {
         $cb->({ ok => 1, result => { invitations => [{ id => 17, alliance_id => 5, alliance_name => 'ITO',
-            invited_by => 'Pilot', player_id => 99 }] } });
+            invited_by => 'Pilot', invited_by_faction_id => 3, invited_by_guild_tag => 'FAMY', player_id => 99 }] } });
     }
     sub alliance_accept ($self, $token, $params, $cb) {
         $cb->({ ok => 1, result => { alliance => { id => 5, name => 'ITO', role => 'member', admin_character_id => 11 } } });
@@ -288,7 +288,7 @@ my $admin_list = request(method => 'GET', path => $admin_path, body => '', heade
 is(status($admin_list), 200, 'authorized admin account list');
 is_deeply(Skynet::Protocol::decode($admin_list->{reply}{body})->{result}, { accounts => [
     { player_id => 7, web_username => 'Owner', game_username => 'Pilot', is_admin => 1 },
-], characters => [{ id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef }] }, 'admin list allowlists safe fields');
+], characters => [{ id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef, faction_id => 3, guild_tag => 'FAMY' }] }, 'admin list allowlists safe fields including appearance');
 is(status(request(method => 'GET', path => "$admin_path?player_id=7", body => '', headers => \%admin_headers)),
     404, 'admin list has no caller query parameter');
 is(status(request(method => 'GET', path => $admin_path, body => '{}', headers => \%admin_headers)),
@@ -355,7 +355,7 @@ my $character_list = request(method => 'GET', path => $character_path, body => '
     headers => { Cookie => $old, Origin => undef });
 is(status($character_list), 200, 'authenticated character list');
 is_deeply(Skynet::Protocol::decode($character_list->{reply}{body})->{result}, { characters => [
-    { id => 11, name => 'Pilot', vo_character_id => 12345, alliance_id => 5, alliance_name => 'ITO', alliance_role => 'administrator' },
+    { id => 11, name => 'Pilot', vo_character_id => 12345, alliance_id => 5, alliance_name => 'ITO', alliance_role => 'administrator', faction_id => 3, guild_tag => 'FAMY' },
     { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef, alliance_role => undef },
 ] }, 'only safe character context fields returned');
 is_deeply(headers($character_list, 'set-cookie'), [], 'read does not rotate session');
@@ -400,17 +400,17 @@ my %invite_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.32');
 for my $case (
     ['status', { character_id => 11 }, 200, { alliance => { id => 5, name => 'ITO',
         admin_character_id => 11, role => 'administrator', permissions => ['invite'] },
-        members => [{ id => 11, name => 'Pilot', role => 'administrator', permissions => ['invite'] },
-            { id => 12, name => 'Trader', role => 'member', permissions => [] }] }],
+        members => [{ id => 11, name => 'Pilot', role => 'administrator', faction_id => 3, guild_tag => 'FAMY', permissions => ['invite'] },
+            { id => 12, name => 'Trader', role => 'member', faction_id => 1, guild_tag => '', permissions => [] }] }],
     ['status', { character_id => 12 }, 200, { alliance => { id => 5, name => 'ITO',
         admin_character_id => 11, role => 'member', permissions => [] },
-        members => [{ id => 11, name => 'Pilot', role => 'administrator' },
-            { id => 12, name => 'Trader', role => 'member' }] }],
-    ['find-character', { character_id => 11, name => 'Trader' }, 200, { characters => [{ id => 12, name => 'Trader' }] }],
+        members => [{ id => 11, name => 'Pilot', role => 'administrator', faction_id => 3, guild_tag => 'FAMY' },
+            { id => 12, name => 'Trader', role => 'member', faction_id => 1, guild_tag => '' }] }],
+    ['find-character', { character_id => 11, name => 'Trader' }, 200, { characters => [{ id => 12, name => 'Trader', faction_id => 1, guild_tag => '' }] }],
     ['invite', { character_id => 11, target_character_id => 12 }, 201,
         { invitation => { id => 17, alliance_id => 5, character_id => 12 } }],
     ['invitations', { character_id => 12 }, 200, { invitations => [{ id => 17, alliance_id => 5,
-        alliance_name => 'ITO', invited_by => 'Pilot' }] }],
+        alliance_name => 'ITO', invited_by => 'Pilot', invited_by_faction_id => 3, invited_by_guild_tag => 'FAMY' }] }],
     ['accept', { character_id => 12, invitation_id => 17 }, 200,
         { alliance => { id => 5, name => 'ITO', admin_character_id => 11, role => 'member' } }],
     ['decline', { character_id => 12, invitation_id => 17 }, 200, {}],
