@@ -231,6 +231,39 @@ sub admin_link_character ($self, $token, $params, $callback) {
     });
 }
 
+# Authorize before blocking live sessions. The worker checks the role again
+# in the write transaction, and settlement is independent of the web session.
+sub _admin_retirement ($self, $token, $params, $callback, $retire) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    my $id = $params->{character_id};
+    return $callback->(_error('Invalid character ID'))
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+    my $identity = { player_id => $session->{player_id}, character_id => 0 + $id };
+    return $self->_request('private.admin.character_access', $identity, sub ($authorized) {
+        my $current = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $current && $current == $session;
+        return $callback->($authorized) unless $authorized->{ok};
+        my $server = $self->{server} or return $callback->(_error('Server unavailable'));
+        return $server->change_character_retirement($identity, $retire, sub ($reply) {
+            my $active = $self->_session($token, 0);
+            return $callback->(_error('Website login required'))
+                unless $active && $active == $session;
+            return $callback->($reply);
+        });
+    });
+}
+
+sub admin_retire_character ($self, $token, $params, $callback) {
+    return $self->_admin_retirement($token, $params, $callback, 1);
+}
+sub admin_restore_character ($self, $token, $params, $callback) {
+    return $self->_admin_retirement($token, $params, $callback, 0);
+}
+
 sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
 }

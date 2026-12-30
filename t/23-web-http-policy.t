@@ -56,13 +56,24 @@ use Skynet::Web::HTTP;
             { player_id => 7, web_username => 'Owner', game_username => 'Pilot',
                 is_admin => 1, password_hash => 'never return this', email => 'private@example.test' }
         ], characters => [
-            { id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, private => 'secret' }
+            { id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef, private => 'secret' }
         ] } });
     }
     sub admin_link_character ($self, $token, $params, $cb) {
         push @{ $self->{calls} }, ['admin_link_character', $token, $params];
         return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
         return $cb->({ ok => 0, error => 'VO character ID already linked' }) if $params->{vo_character_id} == 9;
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub admin_retire_character ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['admin_retire_character', $token, $params];
+        return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
+        return $cb->({ ok => 0, error => 'Transfer alliance administration before retirement' }) if $params->{character_id} == 99;
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub admin_restore_character ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['admin_restore_character', $token, $params];
+        return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
         $cb->({ ok => 1, result => { private => 'secret' } });
     }
     sub characters ($self, $token, $cb) {
@@ -282,7 +293,7 @@ my $admin_list = request(method => 'GET', path => $admin_path, body => '', heade
 is(status($admin_list), 200, 'authorized admin account list');
 is_deeply(Skynet::Protocol::decode($admin_list->{reply}{body})->{result}, { accounts => [
     { player_id => 7, web_username => 'Owner', game_username => 'Pilot', is_admin => 1 },
-], characters => [{ id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef }] }, 'admin list allowlists safe fields');
+], characters => [{ id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, retired_at => undef }] }, 'admin list allowlists safe fields');
 is(status(request(method => 'GET', path => "$admin_path?player_id=7", body => '', headers => \%admin_headers)),
     404, 'admin list has no caller query parameter');
 is(status(request(method => 'GET', path => $admin_path, body => '{}', headers => \%admin_headers)),
@@ -315,6 +326,28 @@ is_deeply(Skynet::Protocol::decode($linked->{reply}{body})->{result}, {}, 'link 
 is(status(request(path => $link_path, body => '{"character_id":11,"vo_character_id":9}',
     headers => \%link_headers)), 409, 'duplicate VO ID reports conflict');
 $accounts->{global_admin} = 0;
+
+for my $operation (qw(retire restore)) {
+    my $path = '/api/admin/character-' . $operation;
+    my %headers = (Cookie => $old, 'X-Real-IP' => $operation eq 'retire' ? '192.0.2.100' : '192.0.2.101');
+    my $body = '{"character_id":11}';
+    is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => $headers{'X-Real-IP'} })),
+        401, "$operation requires session");
+    is(status(request(path => $path, body => $body, headers => \%headers)), 403, "$operation requires global administrator");
+    $accounts->{global_admin} = 1;
+    is(status(request(path => $path, body => $body, headers => { %headers, 'X-Skynet-CSRF' => undef })),
+        403, "$operation requires CSRF header");
+    is(status(request(path => $path, body => '{"character_id":11,"player_id":7}', headers => \%headers)),
+        400, "$operation rejects caller ID");
+    my $result = request(path => $path, body => $body, headers => \%headers);
+    is(status($result), 200, "$operation acknowledges valid request");
+    is_deeply(Skynet::Protocol::decode($result->{reply}{body})->{result}, {}, "$operation acknowledgement only");
+    if ($operation eq 'retire') {
+        is(status(request(path => $path, body => '{"character_id":99}', headers => \%headers)),
+            409, 'leader retirement reports conflict');
+    }
+    $accounts->{global_admin} = 0;
+}
 
 my $character_path = '/api/account/characters';
 is(status(request(method => 'GET', path => $character_path, body => '')), 401, 'character list requires cookie');

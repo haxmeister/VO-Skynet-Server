@@ -30,6 +30,12 @@ sub _enabled ($self, $client, $action) {
         $self->_reply($client, $action, ok => 0, error => 'Game credentials are being changed; retry');
         return 0;
     }
+    my $character = $player ? $client->character : undef;
+    if ($character && $server->character_retirement_pending($character->id)
+        && $action ne 'account.logout' && $action ne 'account.status') {
+        $self->_reply($client, $action, ok => 0, error => 'Character retirement change pending; retry');
+        return 0;
+    }
     return 1;
 }
 

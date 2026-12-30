@@ -231,7 +231,8 @@ A game login:
 After checking the password, Skynet finds the character by its VO ID or
 creates a new Skynet record. A known ID on the same account keeps the
 same Skynet ID, alliance and settings even if the name changes. An ID
-linked to another account is denied. An unknown ID with the same name
+linked to another account is denied. A retired character is denied with
+`Character is retired` until a website administrator restores it. An unknown ID with the same name
 as an unlinked record on the account is denied until an administrator
 confirms the original ID. An unknown ID sharing a name with an already
 linked character gets a separate record. The game session cannot switch
@@ -404,7 +405,7 @@ Required `name`: the nonempty character name.
 {"action":"alliance.find_character_result","ok":1,"characters":[{"id":11,"name":"Other Pilot"}]}
 ```
 
-Returns up to 100 matches, ordered by ID. Multiple records may share a
+Returns up to 100 active matches, ordered by ID. Retired characters are excluded. Multiple records may share a
 name, even on the same account. An empty array
 means no match. Player account names are not returned.
 

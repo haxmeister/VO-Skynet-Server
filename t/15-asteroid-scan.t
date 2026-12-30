@@ -35,6 +35,7 @@ $db->do('DROP TABLE player_web_credentials');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
 $db->do('DROP INDEX characters_legacy_name');
+$db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 7');
@@ -189,7 +190,7 @@ $server->stop;
 
 # Inspect the temporary database and inject a storage failure to exercise rollback.
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 18, 'version 7 upgraded to 18');
+is($db->selectrow_array('PRAGMA user_version'), 19, 'version 7 upgraded to 19');
 is($db->selectrow_array('SELECT count(*) FROM asteroids WHERE sector=5 AND object_id=2'), 3,
     'private records retained alongside the public one');
 is_deeply($db->selectall_arrayref(q{

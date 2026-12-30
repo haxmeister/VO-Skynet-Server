@@ -156,6 +156,8 @@ allow CORS. Requests use exact paths without query strings.
 | GET | /api/account/characters | None |
 | GET | /api/admin/accounts | None (Skynet administrator only) |
 | POST | /api/admin/character-link | character_id, vo_character_id (Skynet administrator only) |
+| POST | /api/admin/character-retire | character_id (Skynet administrator only) |
+| POST | /api/admin/character-restore | character_id (Skynet administrator only) |
 | POST | /api/settings/get | Optional character_id |
 | POST | /api/settings/set | name, value, optional character_id |
 | POST | /api/alliance/create | character_id, name |
@@ -191,10 +193,10 @@ before a grant or revocation. Missing sessions receive HTTP 401; ordinary
 players (including alliance administrators) receive HTTP 403. No game
 connection can use this operation. Its result contains `accounts` and
 `characters` arrays. Each character has its Skynet ID, owner player ID,
-name and optional VO ID. Unlinked records have a null VO ID.
+name, optional VO ID and `retired_at` (Unix seconds, or null for an active character). Unlinked records have a null VO ID.
 
 ```json
-{"ok":1,"result":{"accounts":[{"player_id":1,"web_username":"Owner","game_username":"Pilot","is_admin":1}],"characters":[{"id":10,"player_id":1,"name":"Pilot","vo_character_id":null}]}}
+{"ok":1,"result":{"accounts":[{"player_id":1,"web_username":"Owner","game_username":"Pilot","is_admin":1}],"characters":[{"id":10,"player_id":1,"name":"Pilot","vo_character_id":null,"retired_at":null}]}}
 ```
 
 `POST /api/admin/character-link` accepts the existing Skynet
@@ -205,14 +207,27 @@ target record and uniqueness in a transaction. A success returns
 existing link or a VO ID already used by another record returns HTTP 409.
 A missing character returns 404; ordinary logged-in players receive 403.
 No request can specify the administrator's account ID. This records an
-explicit administrator link, not VO-provided proof of identity. The
-game login protocol is unchanged in this release.
+explicit administrator link, not VO-provided proof of identity.
+
+`POST /api/admin/character-retire` and `POST /api/admin/character-restore`
+accept only the existing Skynet `character_id`. They require a live
+website session, CSRF header and the current global administrator role.
+Success returns `{"ok":1,"result":{}}`. Both operations are idempotent.
+Retirement atomically clears alliance membership, grants and invitations
+sent or received, while retaining the character's ID and saved settings.
+If the character still administers an alliance, retirement returns 409
+until leadership is transferred. Restoration reactivates the character
+without restoring alliance privileges. A competing active unlinked record
+with the same account and name also returns 409 on restore. Missing
+characters return 404; revoked or ordinary administrators receive 403.
+On timeout, refresh the list before retrying. The server ends affected
+game sessions when retirement settles, even if the HTTP caller timed out.
 
 Game-only development accounts have a null `web_username` and
 `is_admin: 0`. No email addresses, password hashes, tokens or other private
 credentials are returned. Grant and revoke operations are local-only;
 use the operator tool documented in the README.
-The character list requires a website session and returns only characters
+The character list requires a website session and returns only active characters
 linked to that player. It takes no player ID or character ID from the
 browser. Its result contains a `characters` array, for example:
 

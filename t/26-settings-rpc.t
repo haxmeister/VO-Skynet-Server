@@ -17,6 +17,7 @@ use JSON::PP ();
     package Local::Server;
     sub database ($self) { $self->{database} }
     sub credential_change_pending ($self, $id) { $self->{credential_pending} }
+    sub character_retirement_pending ($self, $id) { $self->{retirement_pending} }
 }
 {
     package Local::Client;
@@ -68,6 +69,13 @@ ok(!$db->{pending}, 'no game write handler');
 $server->{credential_pending} = 1;
 dispatch(action => 'settings.get');
 is($client->{sent}[-1]{error}, 'Game credentials are being changed; retry', 'existing credential guard applies');
+
+delete $server->{credential_pending};
+$server->{retirement_pending} = 1;
+dispatch(action => 'settings.get');
+is($client->{sent}[-1]{error}, 'Character retirement change pending; retry', 'pending retirement blocks character work');
+ok(!$db->{pending}, 'pending retirement does not submit work');
+delete $server->{retirement_pending};
 
 my $defaults = Skynet::Settings::defaults('account');
 $defaults->{show_public_chat} = 0;

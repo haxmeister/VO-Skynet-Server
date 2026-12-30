@@ -197,11 +197,11 @@ my $html = <<'HTML';
       </div>
       <section class="section-heading" id="admin-character-section" hidden>
         <h2>Characters</h2>
-        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login uses permanent VO IDs. Ask the player to use /skynet account character to see their current ID.</p>
+        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login uses permanent VO IDs. Ask the player to use /skynet account character to see their current ID. Retire deleted characters to remove access without deleting their records. Restoring a character does not restore its former alliance or invitations.</p>
         <p id="admin-character-status" role="status"></p>
         <div class="admin-table-wrap" id="admin-character-list" role="region" aria-label="Registered characters" tabindex="0" hidden>
           <table class="admin-table">
-            <thead><tr><th scope="col">Character (Skynet ID)</th><th scope="col">Account (Player ID)</th><th scope="col">VO character ID</th></tr></thead>
+            <thead><tr><th scope="col">Character (Skynet ID)</th><th scope="col">Account (Player ID)</th><th scope="col">VO character ID</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
             <tbody id="admin-characters"></tbody>
           </table>
         </div>
@@ -321,7 +321,8 @@ button.danger:hover:not(:disabled) { background: #472c30; }
 #admin-character-section { margin-top: 1.5rem; }
 .admin-link-form { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 10rem; }
 .admin-link-form input { flex: 1 1 9rem; width: auto; padding: .5rem; }
-.admin-link-form button { padding: .5rem .8rem; }
+.admin-link-form button, .admin-character-action { padding: .5rem .8rem; }
+.admin-table .retired-status { color: var(--muted); }
 #alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
@@ -992,17 +993,45 @@ function adminCharacterRow(character, account) {
     });
     identity.append(form);
   }
-  row.append(name, owner, identity);
+  const status = document.createElement('td');
+  const retired = character.retired_at !== null;
+  status.textContent = retired ? 'Retired' : 'Active';
+  if (retired) status.className = 'retired-status';
+  const actions = document.createElement('td');
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'admin-character-action';
+  action.textContent = retired ? 'Restore' : 'Retire';
+  action.setAttribute('aria-label', action.textContent + ' ' + character.name + ' (Skynet ID ' + character.id + ')');
+  action.addEventListener('click', () => {
+    if (busy || !hasAdminAccess || byId('administration').hidden) return;
+    const who = character.name + ' (Skynet ID ' + character.id + ')';
+    const warning = retired
+      ? 'Restore ' + who + '? The character can log in again, but former alliance permissions and invitations are not restored.'
+      : 'Retire ' + who + '? This ends game sessions, removes alliance membership and clears invitations. The character ID and saved preferences are kept.';
+    if (!window.confirm(warning)) return;
+    run(() => mutateAdminCharacter(retired ? 'restore' : 'retire', character.id));
+  });
+  actions.append(action);
+  row.append(name, owner, identity, status, actions);
   return row;
 }
 
-async function linkAdminCharacter(id, voId) {
+function linkAdminCharacter(id, voId) {
+  return mutateAdminCharacter('link', id, voId);
+}
+
+async function mutateAdminCharacter(action, id, voId) {
   message();
   clearAdministration();
-  administrationStatus('Linking character…');
+  const linking = action === 'link';
+  const pending = linking ? 'Linking' : action === 'retire' ? 'Retiring' : 'Restoring';
+  administrationStatus(pending + ' character…');
+  const fields = { character_id: String(id) };
+  if (linking) fields.vo_character_id = voId;
   let failure;
   try {
-    await api('/api/admin/character-link', { character_id: String(id), vo_character_id: voId });
+    await api('/api/admin/character-' + action, fields);
   } catch (error) {
     if (error.status === 401) { settingsSessionEnded(); return; }
     if (error.status === 403) {
@@ -1021,11 +1050,13 @@ async function linkAdminCharacter(id, voId) {
   if (byId('administration').hidden) return;
   if (failure) {
     const expected = ['Character not found', 'Character already linked to a different VO ID', 'VO character ID already linked',
-      'Invalid character ID', 'Invalid VO character ID'];
+      'Invalid character ID', 'Invalid VO character ID', 'Transfer alliance administration before retirement',
+      'An active unlinked character already uses this name', 'Membership change pending'];
     message(expected.includes(failure.detail) ? failure.detail
-      : 'The link could not be confirmed. Check the current character list before retrying.', 'error');
+      : 'The change could not be confirmed. Check the current character list before retrying.', 'error');
   } else {
-    message('Character link saved.' + (byId('admin-character-list').hidden ? ' Refresh accounts to check the saved ID.' : ''));
+    const complete = linking ? 'Character link saved.' : action === 'retire' ? 'Character retired.' : 'Character restored.';
+    message(complete + (byId('admin-character-list').hidden ? ' Refresh accounts to check the saved change.' : ''));
   }
 }
 
@@ -1049,7 +1080,8 @@ function renderAdministration(result) {
   if (!Array.isArray(characters) || !characters.every(character => character
       && validAdminId(character.id) && owners.has(String(character.player_id))
       && typeof character.name === 'string'
-      && (character.vo_character_id === null || validAdminId(character.vo_character_id)))) {
+      && (character.vo_character_id === null || validAdminId(character.vo_character_id))
+      && (character.retired_at === null || validAdminId(character.retired_at)))) {
     throw new Error('Invalid administrator characters response');
   }
   const characterRows = characters.map(character => adminCharacterRow(character, owners.get(String(character.player_id))));
@@ -1071,9 +1103,10 @@ function renderAdministration(result) {
   byId('admin-characters').replaceChildren(...characterRows);
   byId('admin-character-section').hidden = false;
   byId('admin-character-list').hidden = characters.length === 0;
-  const unlinked = characters.filter(character => character.vo_character_id === null).length;
+  const retired = characters.filter(character => character.retired_at !== null).length;
+  const unlinked = characters.filter(character => character.vo_character_id === null && character.retired_at === null).length;
   byId('admin-character-status').textContent = characters.length
-    ? characters.length + (characters.length === 1 ? ' character' : ' characters') + ', ' + unlinked + ' awaiting a VO ID'
+    ? (characters.length - retired) + ' active, ' + retired + ' retired, ' + unlinked + ' awaiting a VO ID'
     : 'No registered characters.';
   administrationStatus(accounts.length + (accounts.length === 1 ? ' registered account' : ' registered accounts'));
 }

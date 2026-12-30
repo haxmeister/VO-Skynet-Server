@@ -37,6 +37,7 @@ ok($worker->{settings}->set({ player_id => $admin, character_id => $id, name => 
 
 # Recreate the v16 schema, retaining the real records and relationships.
 $db->do('DROP INDEX characters_legacy_name');
+$db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 16');
@@ -44,7 +45,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 18, 'migrated version 16 to 18');
+is($db->selectrow_array('PRAGMA user_version'), 19, 'migrated version 16 to 19');
 is_deeply($db->selectall_arrayref('SELECT vo_character_id FROM characters ORDER BY id'), [[undef], [undef]],
     'no identity guessed from names');
 
@@ -64,8 +65,8 @@ is(link_id($admin, $other_id, 12345)->{error}, 'VO character ID already linked',
 is(link_id($admin, $id, 54321)->{error}, 'Character already linked to a different VO ID', 'cannot replace an assigned ID');
 ok(link_id($admin, $other_id, 54321)->{ok}, 'same name may have distinct permanent IDs on different accounts');
 is_deeply(listing()->{characters}, [
-    { id => $id, player_id => $admin, name => 'Original', vo_character_id => 12345 },
-    { id => $other_id, player_id => $player, name => 'Original', vo_character_id => 54321 },
+    { id => $id, player_id => $admin, name => 'Original', vo_character_id => 12345, retired_at => undef },
+    { id => $other_id, player_id => $player, name => 'Original', vo_character_id => 54321, retired_at => undef },
 ], 'admin list shows explicit links without confusing names');
 is(scalar @{ listing()->{accounts} }, 2, 'accounts appear once');
 
@@ -75,13 +76,14 @@ is($worker->{settings}->get({ player_id => $admin, character_id => $id })->{resu
     'character preference preserved');
 # Reopen a representative v17 database with its old uniqueness constraint.
 $db->do('DROP INDEX characters_legacy_name');
+$db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('CREATE UNIQUE INDEX characters_v17_name ON characters(player_id, name)');
 $db->do('PRAGMA user_version = 17');
 $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 18, 'v17 upgrades to v18');
+is($db->selectrow_array('PRAGMA user_version'), 19, 'v17 upgrades to v19');
 is($db->selectrow_array('SELECT vo_character_id FROM characters WHERE id = ?', undef, $id), 12345,
     'v17 link remains after schema rebuild');
 is($db->selectrow_array('SELECT admin_character_id FROM alliances WHERE id = ?', undef, $alliance_id), $id,

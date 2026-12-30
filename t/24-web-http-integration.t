@@ -271,7 +271,7 @@ is(request('POST', '/api/admin/character-link', $link_fields, %link_http)->{stat
     'global administrator can confirm an existing character link idempotently');
 my $link_list = request('GET', '/api/admin/accounts', undef, %link_http)->{body}{result}{characters};
 my ($link_record) = grep { $_->{id} == $link_fields->{character_id} } @$link_list;
-is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345 },
+is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345, retired_at => undef },
     'confirmed VO ID in administrator list');
 is(request('POST', '/api/admin/character-link', { character_id => $invitee, vo_character_id => 12345 }, %link_http)->{status},
     409, 'duplicate VO ID denied');

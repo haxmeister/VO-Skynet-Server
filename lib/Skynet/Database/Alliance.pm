@@ -62,7 +62,7 @@ sub _member ($self, $p) {
     return $self->{dbh}->selectrow_hashref(q{
         SELECT c.id, c.alliance_id, a.name AS alliance_name, a.admin_character_id
         FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id
-        WHERE c.id = ? AND c.player_id = ?
+        WHERE c.id = ? AND c.player_id = ? AND c.retired_at IS NULL
     }, undef, $p->{character_id}, $p->{player_id});
 }
 
@@ -196,7 +196,7 @@ sub create ($self, $p) {
 sub find_character ($self, $p) {
     return $self->_error('Character not found') unless $self->_member($p);
     my $characters = $self->{dbh}->selectall_arrayref(
-        'SELECT id, name FROM characters WHERE name = ? ORDER BY id LIMIT 100',
+        'SELECT id, name FROM characters WHERE name = ? AND retired_at IS NULL ORDER BY id LIMIT 100',
         { Slice => {} }, $p->{name},
     );
     return $self->_ok(characters => $characters);
@@ -209,7 +209,7 @@ sub invite ($self, $p) {
         return $self->_error('Alliance invitation permission required') unless $self->_allowed($member, 'invite');
         my $dbh = $self->{dbh};
         my $target = $dbh->selectrow_hashref(
-            'SELECT id, name, alliance_id FROM characters WHERE id = ?', undef, $p->{target_character_id},
+            'SELECT id, name, alliance_id FROM characters WHERE id = ? AND retired_at IS NULL', undef, $p->{target_character_id},
         ) or return $self->_error('Target character not found');
         return $self->_error('Target already belongs to this alliance')
             if defined($target->{alliance_id}) && $target->{alliance_id} == $member->{alliance_id};

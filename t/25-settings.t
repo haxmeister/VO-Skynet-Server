@@ -165,6 +165,7 @@ $db->do('ALTER TABLE player_web_credentials DROP COLUMN is_admin');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
 $db->do('DROP INDEX characters_legacy_name');
+$db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 14');
@@ -177,7 +178,7 @@ is_deeply(web_call('settings_get', $owner, { character_id => $miner_id })->{resu
     character_id => $miner_id, account => $account_defaults, character => $character_defaults,
 }, 'v14 migration preserves account and character and supplies defaults');
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($db->selectrow_array('PRAGMA user_version'), 18, 'v14 marked as migrated');
+is($db->selectrow_array('PRAGMA user_version'), 19, 'v14 marked as migrated');
 $db->disconnect;
 $server->stop;
 done_testing;

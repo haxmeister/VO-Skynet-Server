@@ -108,6 +108,18 @@ sub migrate_vo_identity ($class, $dbh) {
     $dbh->do('CREATE UNIQUE INDEX characters_legacy_name ON characters(player_id, name) WHERE vo_character_id IS NULL');
 }
 
+# Version 19 retains a retired character's identity while removing its active context.
+# Only active, unlinked development records need unique names within an account.
+sub create_retirement_schema ($class, $dbh) {
+    $dbh->do(q{
+        ALTER TABLE characters ADD COLUMN retired_at INTEGER
+        CHECK (retired_at IS NULL OR
+            (typeof(retired_at) = 'integer' AND retired_at > 0 AND alliance_id IS NULL))
+    });
+    $dbh->do('DROP INDEX characters_legacy_name');
+    $dbh->do('CREATE UNIQUE INDEX characters_legacy_name ON characters(player_id, name) WHERE vo_character_id IS NULL AND retired_at IS NULL');
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -277,7 +289,7 @@ sub admin_accounts ($self, $params) {
     my $rows = $self->{dbh}->selectall_arrayref(q{
         SELECT p.id AS player_id, p.username AS game_username,
                w.username AS web_username, COALESCE(w.is_admin, 0) AS is_admin,
-               c.id AS character_id, c.name AS character_name, c.vo_character_id
+               c.id AS character_id, c.name AS character_name, c.vo_character_id, c.retired_at
         FROM players p
         LEFT JOIN player_web_credentials w ON w.player_id = p.id
         LEFT JOIN characters c ON c.player_id = p.id
@@ -299,6 +311,7 @@ sub admin_accounts ($self, $params) {
             push @characters, {
                 id => $row->{character_id}, player_id => $row->{player_id},
                 name => $row->{character_name}, vo_character_id => $row->{vo_character_id},
+                retired_at => $row->{retired_at},
             };
         }
     }
@@ -342,6 +355,66 @@ sub admin_link_character ($self, $params) {
     $dbh->commit;
     return { ok => 1, result => {} };
 }
+
+# Check administrator authority before the main process pauses a character.
+# The actual mutation checks authority again in its own transaction.
+sub admin_character_access ($self, $params) {
+    my $id = $params->{character_id};
+    return { ok => 0, error => 'Invalid character ID' }
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+    my ($allowed) = $self->{dbh}->selectrow_array(q{
+        SELECT 1 FROM player_web_credentials WHERE player_id = ? AND is_admin = 1
+    }, undef, $params->{player_id});
+    return { ok => 0, error => 'Skynet administrator required' } unless $allowed;
+    my $character = $self->{dbh}->selectrow_hashref(
+        'SELECT id, player_id, name, vo_character_id, retired_at FROM characters WHERE id = ?', undef, $id);
+    return { ok => 0, error => 'Character not found' } unless $character;
+    return { ok => 1, result => $character };
+}
+
+# Retire without deleting the permanent ID, preferences, or any historical references.
+# Restoration reactivates the record, not its former alliance privileges.
+sub _change_retirement ($self, $params, $retire) {
+    my $dbh = $self->{dbh};
+    $dbh->begin_work;
+    my $access = $self->admin_character_access($params);
+    unless ($access->{ok}) {
+        $dbh->rollback;
+        return $access;
+    }
+    my $character = $access->{result};
+    my $id = $character->{id};
+    if ($retire && !defined $character->{retired_at}) {
+        my ($admin) = $dbh->selectrow_array(
+            'SELECT id FROM alliances WHERE admin_character_id = ?', undef, $id);
+        if (defined $admin) {
+            $dbh->rollback;
+            return { ok => 0, error => 'Transfer alliance administration before retirement' };
+        }
+        $dbh->do('DELETE FROM alliance_invitations WHERE character_id = ? OR invited_by = ?', undef, $id, $id);
+        $dbh->do('DELETE FROM alliance_permissions WHERE character_id = ?', undef, $id);
+        $dbh->do('UPDATE characters SET alliance_id = NULL, retired_at = ? WHERE id = ?', undef, time, $id);
+    }
+    elsif (!$retire && defined $character->{retired_at}) {
+        # Unlinked legacy records may have newer active name-only test records.
+        if (!defined $character->{vo_character_id}) {
+            my ($other) = $dbh->selectrow_array(q{
+                SELECT id FROM characters WHERE player_id = ? AND name = ?
+                  AND vo_character_id IS NULL AND retired_at IS NULL
+            }, undef, $character->{player_id}, $character->{name});
+            if (defined $other) {
+                $dbh->rollback;
+                return { ok => 0, error => 'An active unlinked character already uses this name' };
+            }
+        }
+        $dbh->do('UPDATE characters SET retired_at = NULL WHERE id = ?', undef, $id);
+    }
+    $dbh->commit;
+    return { ok => 1, result => {} };
+}
+
+sub admin_retire_character ($self, $params) { return $self->_change_retirement($params, 1) }
+sub admin_restore_character ($self, $params) { return $self->_change_retirement($params, 0) }
 
 # Request a replacement or resend. Only website ownership can authorize it.
 sub request_email ($self, $params) {
@@ -543,17 +616,18 @@ sub _attach_vo_character ($self, $player_id, $name, $vo_id) {
         return { ok => 0, error => $error };
     };
     my $existing = $dbh->selectrow_hashref(
-        'SELECT id, player_id FROM characters WHERE vo_character_id = ?', undef, $vo_id);
+        'SELECT id, player_id, retired_at FROM characters WHERE vo_character_id = ?', undef, $vo_id);
     my $id;
     if ($existing) {
         return $fail->('VO character ID belongs to another Skynet account')
             unless $existing->{player_id} == $player_id;
+        return $fail->('Character is retired') if defined $existing->{retired_at};
         $id = $existing->{id};
         $dbh->do('UPDATE characters SET name = ? WHERE id = ?', undef, $name, $id);
     }
     else {
         my ($legacy) = $dbh->selectrow_array(q{
-            SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NULL
+            SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NULL AND retired_at IS NULL
         }, undef, $player_id, $name);
         return $fail->('Legacy character needs administrator linking') if defined $legacy;
         $dbh->do('INSERT INTO characters (player_id, name, vo_character_id) VALUES (?, ?, ?)',
@@ -570,15 +644,15 @@ sub _attach_vo_character ($self, $player_id, $name, $vo_id) {
 sub _attach_character ($self, $player_id, $name) {
     my $dbh = $self->{dbh};
     my ($linked) = $dbh->selectrow_array(q{
-        SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NOT NULL
+        SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NOT NULL AND retired_at IS NULL
     }, undef, $player_id, $name);
     return { ok => 0, error => 'VO character ID required' } if defined $linked;
     $dbh->do(q{
         INSERT INTO characters (player_id, name) VALUES (?, ?)
-        ON CONFLICT(player_id, name) WHERE vo_character_id IS NULL DO NOTHING
+        ON CONFLICT(player_id, name) WHERE vo_character_id IS NULL AND retired_at IS NULL DO NOTHING
     }, undef, $player_id, $name);
     my $character = $dbh->selectrow_hashref(
-        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.player_id = ? AND c.name = ? AND c.vo_character_id IS NULL',
+        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.player_id = ? AND c.name = ? AND c.vo_character_id IS NULL AND c.retired_at IS NULL',
         undef, $player_id, $name,
     ) or die "Could not attach game character\n";
     return { ok => 1, result => $character };
@@ -594,7 +668,7 @@ sub web_characters ($self, $params) {
                     ELSE 'member' END AS alliance_role
         FROM characters c
         LEFT JOIN alliances a ON a.id = c.alliance_id
-        WHERE c.player_id = ?
+        WHERE c.player_id = ? AND c.retired_at IS NULL
         ORDER BY c.name, c.id
     }, { Slice => {} }, $params->{player_id});
     for my $character (@$characters) {
@@ -606,7 +680,7 @@ sub web_characters ($self, $params) {
 # List only the characters owned by the authenticated player.
 sub character_list ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(
-        'SELECT id, player_id, name, vo_character_id FROM characters WHERE player_id = ? ORDER BY name, id',
+        'SELECT id, player_id, name, vo_character_id FROM characters WHERE player_id = ? AND retired_at IS NULL ORDER BY name, id',
         { Slice => {} }, $params->{player_id},
     );
     for my $character (@$characters) {
@@ -618,7 +692,7 @@ sub character_list ($self, $params) {
 # Load a character only when it belongs to the authenticated player.
 sub character_select ($self, $params) {
     my $character = $self->{dbh}->selectrow_hashref(
-        'SELECT c.id, c.player_id, c.name, c.vo_character_id, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ?',
+        'SELECT c.id, c.player_id, c.name, c.vo_character_id, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ? AND c.retired_at IS NULL',
         undef, $params->{character_id}, $params->{player_id},
     );
     return { ok => 0, error => 'Character not found on this account' } unless $character;

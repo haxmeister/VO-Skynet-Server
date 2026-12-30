@@ -33,7 +33,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 18) {
+    elsif ($version < 1 || $version > 19) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -173,6 +173,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA foreign_keys = ON');
         die $error unless $ok;
     }
+    if ($version < 19) {
+        $dbh->begin_work;
+        Skynet::Database::Account->create_retirement_schema($dbh);
+        $dbh->do('PRAGMA user_version = 19');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -186,7 +192,7 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT id, username, password_hash FROM players LIMIT 0');
     $dbh->selectrow_array('SELECT player_id, username, password_hash, is_admin FROM player_web_credentials LIMIT 0');
     $dbh->selectrow_array('SELECT player_id, verified_email, pending_email, token_hash, expires_at, reset_token_hash, reset_expires_at FROM player_web_email LIMIT 0');
-    $dbh->selectrow_array('SELECT id, player_id, name, alliance_id, vo_character_id FROM characters LIMIT 0');
+    $dbh->selectrow_array('SELECT id, player_id, name, alliance_id, vo_character_id, retired_at FROM characters LIMIT 0');
     $dbh->selectrow_array('SELECT id, name, admin_character_id FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT id, alliance_id, character_id, invited_by FROM alliance_invitations LIMIT 0');
     $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
@@ -272,6 +278,9 @@ sub execute ($self, $request) {
         'private.account.web_details' => ['accounts', 'web_details'],
         'private.admin.accounts' => ['accounts', 'admin_accounts'],
         'private.admin.link_character' => ['accounts', 'admin_link_character'],
+        'private.admin.character_access' => ['accounts', 'admin_character_access'],
+        'private.admin.retire_character' => ['accounts', 'admin_retire_character'],
+        'private.admin.restore_character' => ['accounts', 'admin_restore_character'],
         'private.account.web_characters' => ['accounts', 'web_characters'],
         'private.account.request_email' => ['accounts', 'request_email'],
         'private.account.verify_email' => ['accounts', 'verify_email'],

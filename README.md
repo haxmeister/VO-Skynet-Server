@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 17 Skynet databases are migrated to version 18
+database. Version 1 through 18 Skynet databases are migrated to version 19
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -99,7 +99,7 @@ receives it automatically. Version 17 adds optional, unique VO character
 IDs. Existing character IDs, memberships and preferences stay unchanged;
 no VO IDs are guessed from names. Version 18 allows different VO characters
 to share a name and uses the permanent VO ID for game login. It preserves
-all Skynet IDs and existing relationships.
+all Skynet IDs and existing relationships. Version 19 adds character retirement. Existing characters start active.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -133,8 +133,25 @@ unlinked matching name on the same account must be linked by an administrator
 before login. Ask the player to run `/skynet account character` in VO to
 get the ID, and confirm it belongs to the original character before linking.
 A different VO ID never inherits a linked character's alliance or settings.
-Old records are retained until a future retirement workflow is added.
 The plugin supplies its own ID; Skynet cannot prove ownership with VO.
+
+### Retire or restore a character
+
+In the website's **Administration** page, select **Retire** next to a
+deleted VO character and confirm the correct Skynet and VO IDs. Retirement
+ends that character's active game sessions, removes alliance membership,
+clears its alliance grants and pending invitations (both received and
+sent), and prevents login or new invitations. Other characters on the
+same account stay active. An alliance administrator must transfer
+leadership before retirement.
+
+Retirement keeps the permanent VO ID reserved, the Skynet record ID,
+and saved character settings. It does not erase historical data or
+delete the player's account. The retired character is hidden from ordinary
+character lists and alliance searches. Choose **Restore** to undo an
+incorrect retirement; the character returns without an alliance or its
+old permissions and invitations. Name-based standings and warranties
+are not changed by retirement.
 
 To exercise the worker by itself:
 

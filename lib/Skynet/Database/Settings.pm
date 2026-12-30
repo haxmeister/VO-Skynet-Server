@@ -37,7 +37,7 @@ sub _identity_error ($self, $p) {
         return 'Invalid character ID'
             unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
         my ($character) = $dbh->selectrow_array(
-            'SELECT id FROM characters WHERE id = ? AND player_id = ?', undef, $id, $player);
+            'SELECT id FROM characters WHERE id = ? AND player_id = ? AND retired_at IS NULL', undef, $id, $player);
         return 'Character not found on this account' unless defined $character;
     }
     return;

@@ -59,10 +59,12 @@ let malformedRead = false;
 let accountRole = 0, adminFailure, malformedAdmin = false, delayAdminRead, logoutFailure;
 let adminRequests = 0, confirmLink = true, linkFailure;
 const adminCharacters = [
-  { id: 11, player_id: 7, name: 'Miner', vo_character_id: null },
-  { id: 12, player_id: 8, name: 'Miner', vo_character_id: 54321 }
+  { id: 11, player_id: 7, name: 'Miner', vo_character_id: null, retired_at: null },
+  { id: 12, player_id: 8, name: 'Miner', vo_character_id: 54321, retired_at: null }
 ];
 const linkWrites = [];
+const retirementWrites = [];
+let retirementFailure;
 const adminRows = [
   { player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot', is_admin: 1 },
   { player_id: 8, web_username: '<Test & User>', game_username: 'OtherPilot', is_admin: 0 },
@@ -110,6 +112,16 @@ async function fetch(path, options) {
     const character = adminCharacters.find(row => String(row.id) === fields.character_id);
     assert.ok(character && character.vo_character_id === null);
     character.vo_character_id = Number(fields.vo_character_id);
+    return reply(200);
+  }
+  if (path === '/api/admin/character-retire' || path === '/api/admin/character-restore') {
+    retirementWrites.push([path, fields]);
+    assert.deepEqual(Object.keys(fields), ['character_id']);
+    if (retirementFailure) return reply(409, {}, retirementFailure);
+    if (accountRole !== 1) return reply(403);
+    const character = adminCharacters.find(row => String(row.id) === fields.character_id);
+    assert.ok(character);
+    character.retired_at = path.endsWith('retire') ? 1798500000 : null;
     return reply(200);
   }
   if (path === '/api/settings/get') {
@@ -323,6 +335,33 @@ const notice = () => get('notice').textContent;
   assert.equal(charRows()[0].children[2].children.length, 0, 'linked ID no longer editable');
   assert.match(get('admin-character-status').textContent, /0 awaiting a VO ID/);
   assert.match(notice(), /link saved/);
+  assert.equal(charRows()[0].children[3].textContent, 'Active');
+  const retireButton = () => charRows()[0].children[4].children[0];
+  assert.equal(retireButton().textContent, 'Retire');
+  confirmLink = false;
+  retireButton().fire('click');
+  await idle();
+  assert.equal(retirementWrites.length, 0, 'cancelled retirement not sent');
+  confirmLink = true;
+  retirementFailure = 'Transfer alliance administration before retirement';
+  retireButton().fire('click');
+  await idle();
+  assert.match(notice(), /Transfer alliance administration/);
+  assert.equal(charRows()[0].children[3].textContent, 'Active');
+  retirementFailure = undefined;
+  retireButton().fire('click');
+  await idle();
+  assert.deepEqual(retirementWrites.at(-1), ['/api/admin/character-retire', { character_id: '11' }]);
+  assert.equal(charRows()[0].children[3].textContent, 'Retired');
+  assert.equal(retireButton().textContent, 'Restore');
+  assert.match(get('admin-character-status').textContent, /1 active, 1 retired/);
+  assert.match(notice(), /Character retired/);
+  retireButton().fire('click');
+  await idle();
+  assert.deepEqual(retirementWrites.at(-1), ['/api/admin/character-restore', { character_id: '11' }]);
+  assert.equal(charRows()[0].children[3].textContent, 'Active');
+  assert.equal(retireButton().textContent, 'Retire');
+  assert.match(notice(), /Character restored/);
 
   await fire('nav-account');
   assert.ok(hidden('administration') && !hidden('character-context'));
