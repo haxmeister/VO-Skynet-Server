@@ -128,80 +128,89 @@ is_deeply([@$empty{qw(ok alliance_id revision records next_after)}], [1, 1, 0, [
 ok(call($desktop, 'standing.list')->{ok}, 'desktop can read');
 is_deeply(call($member, 'alliance.status')->{alliance}{permissions},
     [qw(asteroid_read asteroid_write standing_read)], 'migration grants read only and preserves prior grants');
-ok(!call($member, 'standing.set', name => 'No Account Pilot', standing => 'ally')->{ok},
+ok(!call($member, 'standing.set', vo_character_id => 9001, name => 'No Account Pilot', standing => 'ally')->{ok},
     'member cannot write by default');
 for my $fields (
-    { name => '', standing => 'kos' }, { name => [], standing => 'ally' },
-    { name => "Bad\nName", standing => 'neutral' }, { name => 'X' x 257, standing => 'ally' },
-    { name => 'Pilot', standing => 'hostile' }, { name => 'Pilot', standing => 'kos', note => [] },
-    { name => 'Pilot', standing => 'kos', note => 'x' x 513 },
+    { name => 'Pilot', standing => 'kos' },
+    (map { +{ vo_character_id => $_, name => 'Pilot', standing => 'kos' } }
+        (undef, 0, -1, '1.5', '001', '1000000000000000', [], {})),
+    { vo_character_id => 9001, name => '', standing => 'kos' }, { vo_character_id => 9001, name => [], standing => 'ally' },
+    { vo_character_id => 9001, name => "Bad\nName", standing => 'neutral' }, { vo_character_id => 9001, name => 'X' x 257, standing => 'ally' },
+    { vo_character_id => 9001, name => 'Pilot', standing => 'hostile' }, { vo_character_id => 9001, name => 'Pilot', standing => 'kos', note => [] },
+    { vo_character_id => 9001, name => 'Pilot', standing => 'kos', note => 'x' x 513 },
 ) {
     ok(!call($founder, 'standing.set', %$fields)->{ok}, 'invalid standing rejected');
 }
-ok(!call($founder, 'standing.list', after => 'X')->{ok}, 'continuation requires revision');
-my $set = call($founder, 'standing.set', name => 'No Account Pilot', standing => 'kos',
+ok(!call($founder, 'standing.list', after => 1)->{ok}, 'continuation requires revision');
+ok(!call($founder, 'standing.list', after => 'Pilot', revision => 0)->{ok}, 'name-based continuation rejected');
+my $set = call($founder, 'standing.set', vo_character_id => 9001, name => 'No Account Pilot', standing => 'kos',
     note => 'Test <&> {{note}}', alliance_id => 2, character_id => 3);
 is_deeply([@$set{qw(ok alliance_id revision)}], [1, 1, 1], 'first revision committed in own alliance');
-my $expected = { action => 'standing.changed', alliance_id => 1, revision => 1, name => 'No Account Pilot',
-    record => { name => 'No Account Pilot', standing => 'kos', note => 'Test <&> {{note}}' } };
+my $expected = { action => 'standing.changed', alliance_id => 1, revision => 1, vo_character_id => 9001,
+    record => { vo_character_id => 9001, name => 'No Account Pilot', standing => 'kos', note => 'Test <&> {{note}}' } };
 is_deeply(event($founder, 'standing.changed'), $expected, 'writer gets update');
 is_deeply(event($member, 'standing.changed'), $expected, 'game member gets update');
 is_deeply(event($desktop, 'standing.changed'), $expected, 'desktop member gets same update');
 no_event($other, 'other alliance receives no update');
 no_event($alt, 'same account unallied alternate gets no update');
 no_event($guest, 'guest receives no update');
-is_deeply(call($member, 'standing.get', name => 'NO ACCOUNT PILOT')->{record}, $expected->{record},
-    'case-insensitive lookup for an unregistered character');
-is(call($member, 'standing.get', name => 'Unknown')->{record}, undef, 'unlisted name is unknown');
-is(call($other, 'standing.get', name => 'No Account Pilot')->{record}, undef, 'other alliance has no record');
-ok(call($other, 'standing.set', name => 'No Account Pilot', standing => 'ally')->{ok},
+is_deeply(call($member, 'standing.get', vo_character_id => 9001)->{record}, $expected->{record},
+    'ID lookup for an unregistered character');
+is(call($member, 'standing.get', vo_character_id => 9002)->{record}, undef, 'unlisted VO ID is unknown');
+is(call($other, 'standing.get', vo_character_id => 9001)->{record}, undef, 'other alliance has no record');
+ok(call($other, 'standing.set', vo_character_id => 9001, name => 'No Account Pilot', standing => 'ally')->{ok},
     'other alliance links independent standing');
 is(event($other, 'standing.changed')->{record}{standing}, 'ally', 'other alliance receives its own change');
 no_event($member, 'first alliance not notified about other alliance');
-is(call($member, 'standing.get', name => 'No Account Pilot')->{record}{standing}, 'kos', 'first alliance unaffected');
+is(call($member, 'standing.get', vo_character_id => 9001)->{record}{standing}, 'kos', 'first alliance unaffected');
 
 ok(call($founder, 'alliance.permission_grant', target_character_id => 2, permission => 'standing_write')->{ok},
     'administrator delegates editing');
 event($member, 'standing.invalidated');
 event($desktop, 'standing.invalidated');
-ok(call($member, 'standing.set', name => 'no account pilot', standing => 'neutral')->{ok}, 'delegated update');
+ok(call($member, 'standing.set', vo_character_id => 9001, name => 'Renamed Pilot', standing => 'neutral')->{ok}, 'delegated update');
 for my $p ($founder, $member, $desktop) {
     my $e = event($p, 'standing.changed');
     is($e->{record}{standing}, 'neutral', 'neutral is explicit');
+    is($e->{record}{name}, 'Renamed Pilot', 'display name updated');
     is($e->{revision}, 2, 'update increments revision');
 }
-is(scalar @{ call($member, 'standing.list')->{records} }, 1, 'case variants do not duplicate record');
+is(scalar @{ call($member, 'standing.list')->{records} }, 1, 'display name changes do not duplicate record');
 
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'standing_read')->{ok},
     'revoke read while write remains');
 event($member, 'standing.invalidated');
 event($desktop, 'standing.invalidated');
-ok(!call($member, 'standing.get', name => 'No Account Pilot')->{ok}, 'revoked lookup denied immediately');
+ok(!call($member, 'standing.get', vo_character_id => 9001)->{ok}, 'revoked lookup denied immediately');
 ok(!call($desktop, 'standing.list')->{ok}, 'revoked list denied on second connection');
-ok(call($member, 'standing.remove', name => 'NO ACCOUNT PILOT')->{ok}, 'write-only can remove');
+ok(call($member, 'standing.remove', vo_character_id => 9001)->{ok}, 'write-only can remove');
 my $removed = event($founder, 'standing.changed');
-is_deeply([@$removed{qw(name record revision)}], ['NO ACCOUNT PILOT', undef, 3], 'remove is a revisioned tombstone');
+is_deeply([@$removed{qw(vo_character_id record revision)}], [9001, undef, 3], 'remove is a revisioned tombstone');
 no_event($member, 'write-only receives no private event');
 no_event($desktop, 'revocation applies to all sessions');
-is(call($founder, 'standing.get', name => 'No Account Pilot')->{record}, undef, 'removed is unknown');
+is(call($founder, 'standing.get', vo_character_id => 9001)->{record}, undef, 'removed is unknown');
+is(call($other, 'standing.get', vo_character_id => 9002)->{record}, undef,
+    'different VO ID never inherits standing');
+ok(!call($founder, 'standing.get', name => 'No Account Pilot')->{ok}, 'name-only lookup rejected');
+
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'standing_write')->{ok},
     'revoke editing');
 event($member, 'standing.invalidated');
 event($desktop, 'standing.invalidated');
-ok(!call($member, 'standing.remove', name => 'No Account Pilot')->{ok}, 'write revocation enforced');
+ok(!call($member, 'standing.remove', vo_character_id => 9001)->{ok}, 'write revocation enforced');
 # Fill more than one page, with notes close to the frame limit.
 for my $i (1..18) {
     my $name = sprintf('Pilot %02d', $i);
-    ok(call($founder, 'standing.set', name => $name, standing => 'ally', note => 'x' x 512)->{ok}, "set $name");
+    ok(call($founder, 'standing.set', vo_character_id => $i, name => $name, standing => 'ally', note => 'x' x 512)->{ok}, "set $name");
     event($founder, 'standing.changed');
 }
 my $page = call($founder, 'standing.list');
 is(scalar @{$page->{records}}, 16, 'page is bounded');
-is($page->{next_after}, 'Pilot 16', 'next cursor is last name');
+is($page->{next_after}, 16, 'next cursor is last VO ID');
 my $next = call($founder, 'standing.list', after => $page->{next_after}, revision => $page->{revision});
 is_deeply([map { $_->{name} } @{$next->{records}}], ['Pilot 17', 'Pilot 18'], 'second page has remaining rows');
 is($next->{next_after}, undef, 'last page has no continuation');
-ok(call($founder, 'standing.set', name => 'Pilot 17', standing => 'kos')->{ok}, 'change while paging');
+ok(call($founder, 'standing.set', vo_character_id => 17, name => 'Pilot 17', standing => 'kos')->{ok}, 'change while paging');
 event($founder, 'standing.changed');
 ok(!call($founder, 'standing.list', after => $page->{next_after}, revision => $page->{revision})->{ok},
     'old snapshot continuation rejected');
@@ -216,7 +225,7 @@ ok(call($founder, 'alliance.remove', target_character_id => 2)->{ok}, 'remove me
 event($member, 'standing.invalidated');
 event($desktop, 'standing.invalidated');
 ok(!call($member, 'standing.list')->{ok}, 'removed member cannot list');
-ok(call($founder, 'standing.set', name => 'Pilot 18', standing => 'neutral')->{ok}, 'write after member removal');
+ok(call($founder, 'standing.set', vo_character_id => 18, name => 'Pilot 18', standing => 'neutral')->{ok}, 'write after member removal');
 event($founder, 'standing.changed');
 no_event($desktop, 'removed member receives no change');
 
@@ -227,12 +236,12 @@ $server = Skynet::Server->new(port => 0, database_path => $path);
 $server->start;
 $founder = login('Founder', 'Founder');
 $other = login('Other', 'Other');
-is(call($founder, 'standing.get', name => 'Pilot 17')->{record}{standing}, 'kos', 'standing persisted');
+is(call($founder, 'standing.get', vo_character_id => 17)->{record}{standing}, 'kos', 'standing persisted');
 is(call($founder, 'standing.list')->{revision}, $revision, 'revision persisted');
-is(call($other, 'standing.get', name => 'No Account Pilot')->{record}{standing}, 'ally', 'independent standing persisted');
+is(call($other, 'standing.get', vo_character_id => 9001)->{record}{standing}, 'ally', 'independent standing persisted');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 20, 'v9 migrated to v20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'v9 migrated to v21');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

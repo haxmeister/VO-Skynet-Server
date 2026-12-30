@@ -127,32 +127,39 @@ my $guest = peer();
 
 # Obtain each client's current cache so permission changes notify all interested sessions.
 my $before = call($founder, 'standing.list');
-is($before->{revision}, 7, 'migration preserves existing standing revision');
-is_deeply($before->{records}, [{ name => 'Visiting Pilot', standing => 'kos', note => 'Existing note' }],
-    'v10 data migrated unchanged');
+is($before->{revision}, 8, 'migration invalidates the old name-only collection');
+is_deeply($before->{records}, [], 'pre-release name-only records discarded, never assigned to a VO ID');
 ok($before->{server_time} > 0, 'list includes server timestamp');
 ok(call($member, 'standing.list')->{ok}, 'member reads existing cache');
 ok(call($desktop, 'standing.list')->{ok}, 'second session reads cache');
 ok(call($other, 'standing.list')->{ok}, 'other alliance cache');
-ok(!call($guest, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'guest denied');
-ok(!call($alt, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'unallied alternate denied');
-ok(!call($member, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'standing editing does not allow warranty editing');
-ok(!call($member, 'warranty.revoke', name => 'Visiting Pilot')->{ok}, 'standing editor cannot cancel protection');
+ok(!call($guest, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'guest denied');
+ok(!call($alt, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'unallied alternate denied');
+ok(!call($member, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'standing editing does not allow warranty editing');
+ok(!call($member, 'warranty.revoke', vo_character_id => 9101)->{ok}, 'standing editor cannot cancel protection');
 for my $duration (undef, 0, -1, '1.5', '24d', '01', 315360001, [], {}) {
-    ok(!call($founder, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => $duration)->{ok},
+    ok(!call($founder, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => $duration)->{ok},
         'invalid duration rejected');
 }
-ok(!call($founder, 'warranty.grant', name => '', duration_seconds => 60)->{ok}, 'blank target denied');
+ok(!call($founder, 'warranty.grant', vo_character_id => 9101, name => '', duration_seconds => 60)->{ok}, 'blank target denied');
+ok(!call($founder, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'name-only warranty grant denied');
 
+# Recreate test protection targets using confirmed permanent VO IDs.
+ok(call($founder, 'standing.set', vo_character_id => 9101, name => 'Visiting Pilot',
+    standing => 'kos', note => 'Existing note')->{ok}, 'new ID-based standing');
+event($_, 'standing.changed') for ($founder, $member, $desktop);
+ok(call($other, 'standing.set', vo_character_id => 9101, name => 'Visiting Pilot', standing => 'ally')->{ok},
+    'other alliance has independent ID-based standing');
+event($other, 'standing.changed');
 my $time_before = time;
-my $granted = call($founder, 'warranty.grant', name => 'VISITING PILOT', duration_seconds => 86400,
+my $granted = call($founder, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 86400,
     alliance_id => 2, player_id => 3, character_id => 3, warranty_expires_at => 1);
 ok($granted->{ok}, 'administrator grants warranty');
-is_deeply([@$granted{qw(alliance_id revision)}], [1, 8], 'trusted alliance with incremented revision');
+is_deeply([@$granted{qw(alliance_id revision)}], [1, 10], 'trusted alliance with incremented revision');
 my $event = event($founder, 'standing.changed');
 my $expiry = $event->{record}{warranty_expires_at};
 ok($expiry >= $time_before + 86400 && $expiry <= time + 86400, 'expiry based on server time');
-is_deeply($event->{record}, { name => 'Visiting Pilot', standing => 'kos', note => 'Existing note',
+is_deeply($event->{record}, { vo_character_id => 9101, name => 'Visiting Pilot', standing => 'kos', note => 'Existing note',
     warranty_expires_at => $expiry }, 'warranty preserves existing standing and note');
 for my $p ($member, $desktop) {
     is_deeply(event($p, 'standing.changed'), $event, 'reader receives full protection update');
@@ -160,39 +167,39 @@ for my $p ($member, $desktop) {
 no_event($other, 'other alliance sees no warranty');
 no_event($alt, 'unallied same-account alternate sees no warranty');
 no_event($guest, 'guest sees no warranty');
-is_deeply(call($member, 'standing.get', name => 'visiting pilot')->{record}, $event->{record},
+is_deeply(call($member, 'standing.get', vo_character_id => 9101)->{record}, $event->{record},
     'same combined record available through target lookup');
-is(call($other, 'standing.get', name => 'Visiting Pilot')->{record}{warranty_expires_at}, undef,
+is(call($other, 'standing.get', vo_character_id => 9101)->{record}{warranty_expires_at}, undef,
     'other alliance has own standing and no warranty');
 
-ok(call($founder, 'warranty.grant', name => 'visiting pilot', duration_seconds => 3600)->{ok}, 'renew active warranty');
+ok(call($founder, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 3600)->{ok}, 'renew active warranty');
 $expiry += 3600;
 for my $p ($founder, $member, $desktop) {
     my $e = event($p, 'standing.changed');
     is($e->{record}{warranty_expires_at}, $expiry, 'renewal adds to previous expiration');
 }
-ok(call($member, 'standing.set', name => 'Visiting Pilot', standing => 'ally', note => 'New base')->{ok},
+ok(call($member, 'standing.set', vo_character_id => 9101, name => 'Visiting Pilot', standing => 'ally', note => 'New base')->{ok},
     'standing editor can edit base while protected');
 for my $p ($founder, $member, $desktop) {
     my $e = event($p, 'standing.changed');
     is_deeply([@{$e->{record}}{qw(standing warranty_expires_at)}], ['ally', $expiry], 'base edit preserves warranty');
 }
-ok(call($member, 'standing.remove', name => 'Visiting Pilot')->{ok}, 'remove base standing');
+ok(call($member, 'standing.remove', vo_character_id => 9101)->{ok}, 'remove base standing');
 for my $p ($founder, $member, $desktop) {
     my $e = event($p, 'standing.changed');
-    is_deeply($e->{record}, { name => 'Visiting Pilot', standing => undef, note => '', warranty_expires_at => $expiry },
+    is_deeply($e->{record}, { vo_character_id => 9101, name => 'Visiting Pilot', standing => undef, note => '', warranty_expires_at => $expiry },
         'removing base preserves warranty-only record');
 }
-ok(call($founder, 'standing.set', name => 'Visiting Pilot', standing => 'kos')->{ok}, 'restore base');
+ok(call($founder, 'standing.set', vo_character_id => 9101, name => 'Visiting Pilot', standing => 'kos')->{ok}, 'restore base');
 event($_, 'standing.changed') for ($founder, $member, $desktop);
-ok(call($founder, 'warranty.revoke', name => 'Visiting Pilot')->{ok}, 'administrator revokes warranty');
+ok(call($founder, 'warranty.revoke', vo_character_id => 9101)->{ok}, 'administrator revokes warranty');
 for my $p ($founder, $member, $desktop) {
-    is_deeply(event($p, 'standing.changed')->{record}, { name => 'Visiting Pilot', standing => 'kos', note => '' },
+    is_deeply(event($p, 'standing.changed')->{record}, { vo_character_id => 9101, name => 'Visiting Pilot', standing => 'kos', note => '' },
         'revocation preserves current base');
 }
 
 # A warranty-only character can expire without a scheduled write or a new event.
-ok(call($founder, 'warranty.grant', name => 'No Account Pilot', duration_seconds => 1)->{ok}, 'new warranty-only target');
+ok(call($founder, 'warranty.grant', vo_character_id => 9102, name => 'No Account Pilot', duration_seconds => 1)->{ok}, 'new warranty-only target');
 my $short = event($founder, 'standing.changed');
 my $short_expiry = $short->{record}{warranty_expires_at};
 event($_, 'standing.changed') for ($member, $desktop);
@@ -202,17 +209,18 @@ while (time < $short_expiry && clock_gettime(CLOCK_MONOTONIC) < $elapsed_limit) 
     $server->loop->run_for(0.05);
 }
 ok(time >= $short_expiry, 'short warranty has expired');
-my $expired = call($member, 'standing.get', name => 'No Account Pilot');
+my $expired = call($member, 'standing.get', vo_character_id => 9102);
+is($expired->{record}{vo_character_id}, 9102, 'record is keyed by permanent VO ID');
 is($expired->{record}{warranty_expires_at}, $short_expiry, 'expired warranty remains known');
 is($expired->{revision}, $short->{revision}, 'expiration does not write or advance revision');
 no_event($member, 'no expiration push required');
 $time_before = time;
-ok(call($founder, 'warranty.grant', name => 'No Account Pilot', duration_seconds => 90)->{ok}, 'renew expired protection');
+ok(call($founder, 'warranty.grant', vo_character_id => 9102, name => 'No Account Pilot', duration_seconds => 90)->{ok}, 'renew expired protection');
 my $renewed = event($founder, 'standing.changed');
 my $renewed_expiry = $renewed->{record}{warranty_expires_at};
 ok($renewed_expiry >= $time_before + 90 && $renewed_expiry <= time + 90, 'expired renewal starts now');
 event($_, 'standing.changed') for ($member, $desktop);
-ok(call($founder, 'warranty.revoke', name => 'No Account Pilot')->{ok}, 'revoke only warranty');
+ok(call($founder, 'warranty.revoke', vo_character_id => 9102)->{ok}, 'revoke only warranty');
 for my $p ($founder, $member, $desktop) {
     is(event($p, 'standing.changed')->{record}, undef, 'no remaining status becomes a tombstone');
 }
@@ -223,7 +231,7 @@ event($_, 'standing.invalidated') for ($member, $desktop);
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'standing_read')->{ok}, 'revoke reading');
 event($_, 'standing.invalidated') for ($member, $desktop);
 ok(!call($member, 'standing.list')->{ok}, 'writer without read cannot view');
-my $write_only = call($member, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 3600);
+my $write_only = call($member, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 3600);
 ok($write_only->{ok}, 'write-only member may issue warranty');
 ok(!exists($write_only->{record}) && !exists($write_only->{warranty_expires_at}), 'write result contains no private status');
 my $final = event($founder, 'standing.changed');
@@ -231,8 +239,8 @@ no_event($member, 'write-only sender receives no private event');
 no_event($desktop, 'read revocation enforced across sessions');
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'warranty_write')->{ok}, 'revoke warranty editing');
 event($_, 'standing.invalidated') for ($member, $desktop);
-ok(!call($member, 'warranty.revoke', name => 'Visiting Pilot')->{ok}, 'revocation enforced immediately');
-ok(call($other, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'other alliance grants separate protection');
+ok(!call($member, 'warranty.revoke', vo_character_id => 9101)->{ok}, 'revocation enforced immediately');
+ok(call($other, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'other alliance grants separate protection');
 my $other_event = event($other, 'standing.changed');
 is($other_event->{record}{standing}, 'ally', 'other alliance preserves own standing');
 no_event($founder, 'other alliance event remains private');
@@ -245,16 +253,16 @@ $server->start;
 $founder = login('Founder', 'Founder');
 $member = login('Member', 'Member');
 $other = login('Other', 'Other');
-my $stored = call($founder, 'standing.get', name => 'Visiting Pilot');
+my $stored = call($founder, 'standing.get', vo_character_id => 9101);
 is_deeply($stored->{record}, $final->{record}, 'combined record persisted');
 is($stored->{revision}, $final->{revision}, 'combined revision persisted');
-is_deeply(call($other, 'standing.get', name => 'Visiting Pilot')->{record}, $other_event->{record},
+is_deeply(call($other, 'standing.get', vo_character_id => 9101)->{record}, $other_event->{record},
     'other alliance persisted independently');
 ok(!call($member, 'standing.list')->{ok}, 'revoked reading stays revoked');
-ok(!call($member, 'warranty.grant', name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'revoked editing stays revoked');
+ok(!call($member, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'revoked editing stays revoked');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 20, 'v10 migrated to v20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'v10 migrated to v21');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

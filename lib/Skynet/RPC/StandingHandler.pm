@@ -5,10 +5,14 @@ use parent 'Skynet::RPC::Handler';
 use Scalar::Util qw(weaken);
 use Skynet::Protocol;
 
-# Validate a game character name without requiring a linked Skynet account.
+# The supplied display name is never an identity or a lookup key.
 sub _valid_name ($name) {
     return defined($name) && !ref($name) && $name =~ /\S/ && length($name) <= 256
         && $name !~ /[\p{Cc}\p{Zl}\p{Zp}]/;
+}
+
+sub _valid_vo_id ($id) {
+    return defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
 }
 
 # Use the selected identity for worker checks; never trust caller-supplied alliance or editor IDs.
@@ -24,15 +28,20 @@ sub _perform ($self, $client, $action, $message) {
     if ($action eq 'standing.list') {
         if (exists $message->{after} || exists $message->{revision}) {
             return $self->_reply($client, $action, ok => 0, error => 'Invalid standing continuation')
-                unless _valid_name($message->{after}) && defined($message->{revision})
+                unless _valid_vo_id($message->{after}) && defined($message->{revision})
                     && !ref($message->{revision}) && $message->{revision} =~ /\A[0-9]{1,15}\z/;
-            @params{qw(after revision)} = @$message{qw(after revision)};
+            @params{qw(after revision)} = (0 + $message->{after}, 0 + $message->{revision});
         }
     }
     else {
-        return $self->_reply($client, $action, ok => 0, error => 'Character name required (up to 256 characters)')
-            unless _valid_name($message->{name});
-        $params{name} = $message->{name};
+        return $self->_reply($client, $action, ok => 0, error => 'Invalid VO character ID')
+            unless _valid_vo_id($message->{vo_character_id});
+        $params{vo_character_id} = 0 + $message->{vo_character_id};
+        if ($action eq 'standing.set' || $action eq 'warranty.grant') {
+            return $self->_reply($client, $action, ok => 0, error => 'Character name required (up to 256 characters)')
+                unless _valid_name($message->{name});
+            $params{name} = $message->{name};
+        }
     }
     if ($action eq 'standing.set') {
         my $standing = $message->{standing};

@@ -33,7 +33,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 20) {
+    elsif ($version < 1 || $version > 21) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -197,6 +197,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA foreign_keys = ON');
         die $error unless $ok;
     }
+    if ($version < 21) {
+        $dbh->begin_work;
+        Skynet::Database::Standing->migrate_v20($dbh);
+        $dbh->do('PRAGMA user_version = 21');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -216,7 +222,7 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT alliance_id, character_id, permission FROM alliance_permissions LIMIT 0');
     $dbh->selectrow_array('SELECT id, sector, object_id, alliance_id FROM asteroids LIMIT 0');
     $dbh->selectrow_array('SELECT asteroid_id, ore, percentage FROM asteroid_ores LIMIT 0');
-    $dbh->selectrow_array('SELECT alliance_id, name, standing, note, warranty_expires_at FROM alliance_standings LIMIT 0');
+    $dbh->selectrow_array('SELECT alliance_id, vo_character_id, name, standing, note, warranty_expires_at FROM alliance_standings LIMIT 0');
     $dbh->selectrow_array('SELECT standing_revision FROM alliances LIMIT 0');
     $dbh->selectrow_array('SELECT player_id, name, value FROM player_settings LIMIT 0');
     $dbh->selectrow_array('SELECT character_id, name, value FROM character_settings LIMIT 0');

@@ -45,7 +45,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 20, 'migrated version 16 to 20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'migrated version 16 to 21');
 is_deeply($db->selectall_arrayref('SELECT vo_character_id FROM characters ORDER BY id'), [[undef], [undef]],
     'no identity guessed from names');
 
@@ -83,7 +83,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 20, 'v17 upgrades to v20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'v17 upgrades to v21');
 is($db->selectrow_array('SELECT vo_character_id FROM characters WHERE id = ?', undef, $id), 12345,
     'v17 link remains after schema rebuild');
 is($db->selectrow_array('SELECT admin_character_id FROM alliances WHERE id = ?', undef, $alliance_id), $id,

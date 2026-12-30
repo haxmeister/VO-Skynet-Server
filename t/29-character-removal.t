@@ -87,7 +87,7 @@ $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
 $alliances = $worker->{alliances};
-is($db->selectrow_array('PRAGMA user_version'), 20, 'v19 migrated to 20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'v19 migrated to 21');
 is($db->selectrow_array('SELECT retired_at FROM characters WHERE id = ?', undef, $member), undef, 'existing character remains active');
 ok($db->selectrow_array('SELECT retired_at FROM characters WHERE id = ?', undef, $legacy_retired) > 0, 'previously retired record retained for explicit removal');
 is($db->selectrow_array('SELECT alliance_id FROM characters WHERE id = ?', undef, $member), $alliance, 'migration preserves membership');
@@ -98,6 +98,13 @@ is($accounts->admin_remove_character({ player_id => $admin, character_id => $lea
     'Transfer alliance administration before removal', 'leader cannot be removed before transfer');
 is($accounts->admin_remove_character({ player_id => $admin, character_id => 99999 })->{error},
     'Character not found', 'nonexistent record denied');
+# Target standings belong to the permanent VO ID, not to the Skynet row.
+my %reader = (player_id => $admin, character_id => $leader, alliance_id => $alliance);
+ok($worker->{standings}->set({ %reader, vo_character_id => 102, name => 'Miner',
+    standing => 'kos', note => 'Permanent target' })->{ok}, 'set standing for registered VO target');
+ok($worker->{standings}->warranty_grant({ %reader, vo_character_id => 102, name => 'Miner',
+    duration_seconds => 86400 })->{ok}, 'grant warranty for same target');
+my $target_record = $worker->{standings}->get({ %reader, vo_character_id => 102 })->{result}{record};
 $worker->close;
 
 # Real public game sessions and the private website backend share the worker.
@@ -198,6 +205,14 @@ ok($new_login->{ok}, 'same VO character can log in after removal');
 my $fresh_id = $new_login->{character}{id};
 ok($fresh_id > $legacy_retired && $fresh_id != $member, 'new character gets a fresh Skynet ID');
 is($new_login->{character}{vo_character_id}, 102, 'original VO ID attached to new record');
+my $leader_peer = peer();
+ok(call($leader_peer, 'account.login', username => 'AdminGame', password => 'game password',
+    character_name => 'Leader', vo_character_id => 101)->{ok}, 'alliance leader logs in');
+is_deeply(call($leader_peer, 'standing.get', vo_character_id => 102)->{record}, $target_record,
+    'same VO ID retains both standing and warranty after Skynet removal and re-registration');
+is(call($leader_peer, 'standing.get', vo_character_id => 105)->{record}, undef,
+    'different VO ID has no standing or warranty');
+
 is(web_call('admin_remove_character', $token, { character_id => $member })->{error}, 'Character not found',
     'stale deletion cannot affect replacement record');
 is(web_call('alliance_status', $owner_token, { character_id => $fresh_id })->{result}{alliance}, undef,
@@ -239,6 +254,16 @@ $server->stop;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
+is_deeply($worker->{standings}->get({ %reader, vo_character_id => 102 })->{result}{record}, $target_record,
+    'standing and warranty also survive final removal and restart');
+my $same_name = attach('OwnerGame', 'Miner', 105);
+ok($same_name->{ok}, 'new character can reuse old display name with a distinct VO ID');
+is($worker->{standings}->get({ %reader, vo_character_id => 105 })->{result}{record}, undef,
+    'new character with recycled name does not inherit old protection');
+ok($worker->{standings}->set({ %reader, vo_character_id => 105, name => 'Miner',
+    standing => 'ally', note => 'New target' })->{ok}, 'same display name supports independent record');
+is_deeply($worker->{standings}->get({ %reader, vo_character_id => 102 })->{result}{record}, $target_record,
+    'old target record remains independent');
 is($db->selectrow_array('SELECT count(*) FROM characters WHERE id IN (?, ?, ?)', undef, $member, $legacy_retired, $fresh_id), 0,
     'removed records no longer exist after restart');
 is($db->selectrow_array('SELECT count(*) FROM alliance_permissions WHERE character_id = ?', undef, $member), 0,

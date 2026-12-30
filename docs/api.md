@@ -1068,17 +1068,26 @@ check the actual behavior.
 
 ## Character standings
 
-These actions work with either a selected desktop character or a game
-session, on the local development listener. The server uses the selected
-character's current alliance; a supplied alliance ID or character ID cannot
-change the scope. A name does not have to belong to a linked Skynet character.
-Names are nonblank, at most 256 characters and compared case-insensitively
-for ASCII letters (like the current account database). Control characters
-and line separators are not allowed. Notes are optional, at most 512
-characters, and must also be plain single-line text.
+These actions use the authenticated character's current alliance; a supplied
+alliance ID or Skynet character ID cannot change the scope. Targets are
+identified by their permanent VO character ID (`vo_character_id`, a positive
+integer of at most 15 digits), whether or not they have a Skynet account.
+A name is only a display label. Two characters with the same name and
+different VO IDs have separate records. The same VO ID retains its record
+even when its Skynet character is removed and later re-created.
+
+Set and grant requests also require a nonblank display `name` of at most
+256 characters. These writes update the stored display name. Get, remove
+and revoke use only the ID. Control characters and line separators are not
+allowed in names or notes. Notes are optional, at most 512 characters,
+and must be plain single-line text. Skynet trusts authorized clients to
+supply the correct target ID; the server cannot verify it with VO.
+
+Schema 21 clears the old pre-release name-only standings and warranties.
+They cannot safely be assigned to permanent VO IDs by matching names.
 
 The base standing values are `ally`, `neutral` and `kos`. Each record
-contains `name`, `standing` and `note`, plus an optional
+contains `vo_character_id`, `name`, `standing` and `note`, plus an optional
 `warranty_expires_at` server Unix timestamp in whole seconds. A
 warranty-only record has `standing: null` and an empty note. A missing
 base standing is **unknown**, not neutral. The record itself is null only
@@ -1098,36 +1107,36 @@ is needed.
 
 ### standing.get
 
-Look up a single character by name. Requires `standing_read`. A character
+Look up a single character by permanent VO ID. Requires `standing_read`. A character
 with neither a standing nor a warranty returns success with `record: null`.
 
 ```json
-{"action":"standing.get","name":"Visiting Pilot"}
+{"action":"standing.get","vo_character_id":123456}
 ```
 
 ```json
-{"action":"standing.get_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"record":{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}}
+{"action":"standing.get_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"record":{"vo_character_id":123456,"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}}
 ```
 
 ### standing.list
 
 Load the list for a local cache. Requires `standing_read`. Start without
-arguments. Each page contains at most 16 records sorted by name, a revision
-and a continuation name (`next_after`, or null on the final page).
+arguments. Each page contains at most 16 records sorted by numeric VO ID, a revision
+and a continuation ID (`next_after`, or null on the final page).
 
 ```json
 {"action":"standing.list"}
 ```
 
 ```json
-{"action":"standing.list_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"records":[{"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}],"next_after":null}
+{"action":"standing.list_result","ok":1,"alliance_id":5,"revision":2,"server_time":1760000000,"records":[{"vo_character_id":123456,"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}],"next_after":null}
 ```
 
 If `next_after` is not null, pass it as `after` with the returned revision
 to request the next page.
 
 ```json
-{"action":"standing.list","after":"Visiting Pilot","revision":2}
+{"action":"standing.list","after":123456,"revision":2}
 ```
 
 A change between pages causes an error ("Standings changed; restart list").
@@ -1139,12 +1148,12 @@ identity-scoped requests and wait for a reply before requesting another page.
 
 Assign or replace a base standing without changing its warranty. Requires
 `standing_write`. Omit the note for
-an empty note. Names with different ASCII letter case update the same record.
+an empty note. Edits to the same VO ID update one record regardless of name.
 Editors do not need reading permission, but they receive no private data
 unless they can read.
 
 ```json
-{"action":"standing.set","name":"Visiting Pilot","standing":"ally","note":"Mining partner"}
+{"action":"standing.set","vo_character_id":123456,"name":"Visiting Pilot","standing":"ally","note":"Mining partner"}
 ```
 
 ```json
@@ -1162,7 +1171,7 @@ and the pilot is unknown. Removing an absent standing succeeds, also
 advancing the revision.
 
 ```json
-{"action":"standing.remove","name":"Visiting Pilot"}
+{"action":"standing.remove","vo_character_id":123456}
 ```
 
 ```json
@@ -1175,10 +1184,10 @@ The server sends this event after a committed edit to connected,
 authenticated characters in the same confirmed alliance that currently
 have `standing_read`. Standing and warranty modifications use this same
 event. The `record` is null only when the record has neither a base standing
-nor a warranty. Use `name` as the case-insensitive cache key.
+nor a warranty. Use `vo_character_id` as the cache key, including for a null record.
 
 ```json
-{"action":"standing.changed","alliance_id":5,"revision":3,"server_time":1760000010,"name":"Visiting Pilot","record":null}
+{"action":"standing.changed","alliance_id":5,"revision":3,"server_time":1760000010,"vo_character_id":123456,"record":null}
 ```
 
 Otherwise, `record` contains the complete new record with any remaining base
@@ -1204,23 +1213,23 @@ selection and disconnection as well.
 ```
 
 The future game plugin should load the cache after login, and use a local
-case-insensitive lookup on target selection. If the list is not ready,
+VO character ID lookup on target selection. If the list is not ready,
 do not present a cached standing as current. No per-target server call
 is needed once the complete cache is loaded.
 
 ### warranty.grant
 
-Grant or extend protection for a named character in the selected character's
+Grant or extend protection for a VO character ID in the selected character's
 alliance. Requires `warranty_write`; reading is not required. Use
 `duration_seconds`, a positive integer number of seconds up to 315360000
 (ten 365-day years) per grant. The server determines the timestamp, not the
 client. An active warranty is extended from its existing expiration; a
 new or expired warranty starts from the current server time. The base
-standing and note are unchanged. Skynet does not verify or collect in-game
+standing and note are unchanged, and the display name is refreshed. Skynet does not verify or collect in-game
 payments; an authorized editor grants protection after arranging payment.
 
 ```json
-{"action":"warranty.grant","name":"Visiting Pilot","duration_seconds":86400}
+{"action":"warranty.grant","vo_character_id":123456,"name":"Visiting Pilot","duration_seconds":86400}
 ```
 
 ```json
@@ -1231,7 +1240,7 @@ Authorized readers receive the complete record as a `standing.changed`
 event, which may arrive before the result:
 
 ```json
-{"action":"standing.changed","alliance_id":5,"revision":4,"server_time":1760000020,"name":"Visiting Pilot","record":{"name":"Visiting Pilot","standing":null,"note":"","warranty_expires_at":1760086420}}
+{"action":"standing.changed","alliance_id":5,"revision":4,"server_time":1760000020,"vo_character_id":123456,"record":{"vo_character_id":123456,"name":"Visiting Pilot","standing":null,"note":"","warranty_expires_at":1760086420}}
 ```
 
 The example grants 24 hours of protection to a character whose base standing
@@ -1252,7 +1261,7 @@ succeeds and advances the revision. Readers receive the same
 `standing.changed` event as for other edits.
 
 ```json
-{"action":"warranty.revoke","name":"Visiting Pilot"}
+{"action":"warranty.revoke","vo_character_id":123456}
 ```
 
 ```json

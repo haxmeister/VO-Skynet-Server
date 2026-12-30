@@ -40,7 +40,7 @@ $dbh->disconnect;
 my $worker = Skynet::Database::Worker->new($path);
 $dbh = $worker->{dbh};
 $accounts = Skynet::Database::Account->new($dbh);
-is($dbh->selectrow_array('PRAGMA user_version'), 20, 'version 11 migrated to 20');
+is($dbh->selectrow_array('PRAGMA user_version'), 21, 'version 11 migrated to 21');
 is($dbh->selectrow_array('SELECT count(*) FROM player_web_credentials'), 0,
     'migration grants no website ownership to existing game accounts');
 is($dbh->selectrow_array('SELECT password_hash FROM players WHERE id = ?', undef, $id),

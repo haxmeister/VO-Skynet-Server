@@ -181,7 +181,7 @@ close $peer;
 $server->stop;
 
 my $inspect = DBI->connect("dbi:SQLite:dbname=$database", '', '', { RaiseError => 1, PrintError => 0 });
-is($inspect->selectrow_array('PRAGMA user_version'), 20, 'version 4 migrated to version 20');
+is($inspect->selectrow_array('PRAGMA user_version'), 21, 'version 4 migrated to version 21');
 is($inspect->selectrow_array('SELECT username FROM players WHERE id = 1'), 'pilot', 'existing account preserved');
 is($inspect->selectrow_array('SELECT count(*) FROM asteroids'), 60, 'all rows persisted without duplicates');
 is($inspect->selectrow_array('SELECT count(*) FROM asteroid_ores'), 61, 'only recorded ore values persisted');

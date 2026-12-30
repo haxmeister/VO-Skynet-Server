@@ -178,7 +178,7 @@ is_deeply(web_call('settings_get', $owner, { character_id => $miner_id })->{resu
     character_id => $miner_id, account => $account_defaults, character => $character_defaults,
 }, 'v14 migration preserves account and character and supplies defaults');
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($db->selectrow_array('PRAGMA user_version'), 20, 'v14 marked as migrated');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'v14 marked as migrated');
 $db->disconnect;
 $server->stop;
 done_testing;

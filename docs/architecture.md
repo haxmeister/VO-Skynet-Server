@@ -379,7 +379,8 @@ before removal. The main process pauses character-scoped work and delivery
 during the authorized change and closes affected sessions on successful or
 uncertain settlement. Other characters remain active. A later login from
 the same VO ID creates a new Skynet ID with default character settings.
-Name-based standings, warranties and shared asteroid data are unchanged.
+Standings and warranties are keyed by permanent VO ID, so they survive
+character removal. Shared asteroid data is also unchanged.
 
 Actions use a category and method name, such as:
 
@@ -511,14 +512,18 @@ Do not let these open questions delay the minimal network foundation. Resolve ea
 
 ## Character standings
 
-Store character standings in SQLite by alliance and character name, even if
-the named pilot has not joined Skynet. Names use the same ASCII case-insensitive
-comparison as linked character names. Ally, neutral and KOS are explicit
+Store character standings in SQLite by alliance and permanent VO character
+ID, even if the pilot has not joined Skynet. Names are display labels.
+There is no foreign key to the Skynet character table: deleting and
+re-creating a Skynet character does not clear its standing or warranty.
+Different VO IDs with the same name never share a record. Schema 21
+intentionally discards the old pre-release name-only records instead of
+guessing their identities. Ally, neutral and KOS are explicit
 values; a missing record means unknown. Include an optional note. A regular
 member can read by default; only administrators and delegated editors can
 write. The worker checks both the selected character and current grant.
 
-The worker returns a small bounded page of records and an alliance revision.
+The worker returns a small bounded page ordered by VO ID and an alliance revision.
 Every committed edit increments that revision and selects the authorized
 readers in the same transaction. The main server sends the resulting event
 to those readers in the confirmed alliance, even if the editing session

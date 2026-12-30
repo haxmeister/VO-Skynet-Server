@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 19 Skynet databases are migrated to version 20
+database. Version 1 through 20 Skynet databases are migrated to version 21
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -100,6 +100,9 @@ IDs. Existing character IDs, memberships and preferences stay unchanged;
 no VO IDs are guessed from names. Version 18 allows different VO characters
 to share a name and uses the permanent VO ID for game login. It preserves
 all Skynet IDs and existing relationships. Version 19 added character retirement. Version 20 replaces retirement and restoration with permanent character removal and prevents Skynet character IDs from being reused.
+Version 21 keys standings and warranties by permanent VO character ID.
+It intentionally clears the old test name-only standings and warranties.
+All other data and permission grants are retained.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -149,8 +152,8 @@ When the same VO character logs in again, Skynet creates a new record
 with a fresh Skynet ID, default character settings and no alliance.
 Skynet never recycles removed character IDs. Previously retired records
 are retained during upgrades and can be removed explicitly from the
-Administration page; they are not silently deleted. Name-based standings,
-warranties and shared asteroid data are not changed by character removal.
+Administration page; they are not silently deleted. Standings and warranties are keyed by permanent VO ID and are not
+changed by Skynet character removal. Shared asteroid data is also unchanged.
 
 To exercise the worker by itself:
 
@@ -238,7 +241,7 @@ Administrators can manage presence reading, sighting reporting and
 sighting receiving separately. See the [intelligence API](docs/api.md#presence-and-sightings)
 and [desktop testing guide](tools/desktop-client/README.md#test-intelligence).
 In the **Standings** subtab, permitted members can read, search, assign and remove
-character standings. Each alliance has its own list; the target need not have
+character standings keyed by permanent VO ID. Each alliance has its own list; the target need not have
 a Skynet account. Authorized warranty editors can grant, extend or revoke
 protection without changing the base standing. The cache calculates the
 remaining time locally. See the [standing and warranty API](docs/api.md#character-standings).

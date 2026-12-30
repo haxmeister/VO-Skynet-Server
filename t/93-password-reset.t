@@ -56,7 +56,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 20, 'version 13 migrated to 20');
+is($db->selectrow_array('PRAGMA user_version'), 21, 'version 13 migrated to 21');
 my $details = $accounts->web_details({ player_id => $id })->{result};
 is($details->{email}, $verified, 'verified email preserved');
 is($details->{pending_email}, $pending, 'pending email preserved');
