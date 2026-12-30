@@ -31,7 +31,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 21, 'version 12 upgraded');
+is($db->selectrow_array('PRAGMA user_version'), 22, 'version 12 upgraded');
 is($accounts->login_web({ username => 'OldWeb', password => $credentials{web_password} })->{result}{player_id}, $id, 'website account preserved');
 is($accounts->login({ username => 'OldGame', password => $credentials{game_password} })->{result}{player}{id}, $id, 'game account preserved');
 

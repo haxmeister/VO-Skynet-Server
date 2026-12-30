@@ -234,6 +234,15 @@ browser. Its result contains a `characters` array, for example:
 {"ok":1,"result":{"characters":[{"id":11,"name":"Pilot","vo_character_id":12345,"alliance_id":5,"alliance_name":"ITO","alliance_role":"administrator"}]}}
 ```
 
+When known, character records also include optional `faction_id`
+and `guild_tag`. The same fields appear in alliance rosters, name
+search results and administrator character lists. Invitation records
+include `invited_by_faction_id` and `invited_by_guild_tag` when known.
+The website colors the name and optional guild tag using fixed VO
+colors. Existing characters gain these fields when they next log in
+through the updated game plugin; no website action is needed.
+
+
 The role is `administrator` or `member`. All three alliance fields are
 null for a character without an alliance. A new account has an empty
 array. The browser's selected character is not proof of ownership or

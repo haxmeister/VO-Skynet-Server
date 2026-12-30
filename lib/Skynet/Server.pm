@@ -317,7 +317,7 @@ sub alliance_presence ($self, $alliance) {
         my $sector = $location->{sector};
         my $system = defined($sector) ? int(($sector - 1) / Skynet::Sector::SECTORS_PER_SYSTEM()) + 1 : undef;
         $seen{$character->id} = {
-            id => $character->id, name => $character->name,
+            %{ $character->display_identity },
             sector => $sector, updated_at => $location->{updated_at}, sequence => $sequence,
             (defined($sector) ? (sector_name => Skynet::Sector::label($sector),
                 system_id => $system, system_name => Skynet::Sector::system_name($system) // "System $system") : ()),

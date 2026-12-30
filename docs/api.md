@@ -206,6 +206,19 @@ You must not already be logged in.
 Passwords are stored as salted Argon2id hashes and are never included
 in responses. Registration does not create a game character.
 
+### Character appearance fields
+
+When known, `faction_id` and `guild_tag` are included with character
+records in login, status, character list, alliance roster and name
+search results. Invitations use `invited_by_faction_id` and
+`invited_by_guild_tag` for the inviter. Live chat sender, presence and
+sighting observer identities also include these optional fields.
+The sighted target's appearance is not supplied by this API yet.
+Unknown fields are omitted. An empty guild tag means no guild.
+VO's player faction colors are Itani `6080FF`, Serco `FF2020`
+and UIT `C0C000` (native values checked in game).
+No arbitrary display color is accepted or stored by the server.
+
 ### account.login
 
 Log in on this connection. You must not already be logged in. Supply
@@ -218,14 +231,24 @@ name from VO) and `vo_character_id` (a positive integer at most
 999999999999999). Skynet does not impose its own character naming rules.
 The plugin obtains the ID with `GetCharacterID()`.
 
+The game client may also send optional `faction_id` (1 Itani, 2 Serco,
+3 UIT) and `guild_tag` (up to 32 UTF-8 bytes, no controls or square
+brackets). These fields are supplied by VO and are cosmetic, not proof
+of VO identity or alliance membership. Only a successful authenticated
+VO-ID login can update the character's stored appearance. Missing or
+invalid fields are ignored; an empty guild tag explicitly clears the
+stored tag. An older client can still log in without these fields.
+Faction colors are chosen by the display layer from the numeric ID,
+not accepted as arbitrary colors from clients.
+
 A game login:
 
 ```json
-{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot","vo_character_id":12345}
+{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot","vo_character_id":12345,"faction_id":3,"guild_tag":"ITO"}
 ```
 
 ```json
-{"action":"account.login_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":{"id":10,"player_id":1,"name":"My Pilot","vo_character_id":12345}}
+{"action":"account.login_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":{"id":10,"player_id":1,"name":"My Pilot","vo_character_id":12345,"faction_id":3,"guild_tag":"ITO"}}
 ```
 
 After checking the password, Skynet finds the character by its VO ID or

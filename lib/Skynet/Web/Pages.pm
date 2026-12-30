@@ -326,8 +326,12 @@ button.danger:hover:not(:disabled) { background: #472c30; }
 #alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
-.alliance-row span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
+.alliance-row > span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
 .alliance-row button { padding: .5rem .85rem; }
+/* Use VO's live player-nation palette; never accept a color from a client. */
+.faction-itani { color: #6080FF; }
+.faction-serco { color: #FF2020; }
+.faction-uit { color: #C0C000; }
 #alliance-find-status, #alliance-extra-status { margin-top: 1rem; }
 #email-form { margin-bottom: 2rem; }
 #email-status, #pending-email { overflow-wrap: anywhere; }
@@ -519,13 +523,52 @@ function clearAllianceControls() {
   byId('alliance-find-form').reset();
 }
 
+// The faction ID is cosmetic. Map only the three known VO nations to
+// fixed classes; all names and guild tags are text, never HTML.
+function factionClass(character) {
+  const id = character && character.faction_id;
+  if (id === 1 || id === '1') return 'faction-itani';
+  if (id === 2 || id === '2') return 'faction-serco';
+  if (id === 3 || id === '3') return 'faction-uit';
+  return '';
+}
+
+function characterText(character) {
+  if (!character) return '';
+  const tag = character.guild_tag;
+  const validTag = typeof tag === 'string' && tag.length <= 32
+    && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\[\]]/.test(tag);
+  return (validTag && tag ? '[' + tag + '] ' : '') + character.name;
+}
+
+function renderCharacterName(element, character, before = '', after = '') {
+  const label = characterText(character);
+  const faction = factionClass(character);
+  if (!faction) {
+    element.replaceChildren();
+    element.textContent = before + label + after;
+    return;
+  }
+  const name = document.createElement('span');
+  name.className = faction;
+  name.textContent = label;
+  name.setAttribute('title', { 'faction-itani': 'Itani', 'faction-serco': 'Serco', 'faction-uit': 'UIT' }[faction]);
+  element.replaceChildren(document.createTextNode(before), name, document.createTextNode(after));
+}
+
+function characterLabel(character, before = '', after = '') {
+  const label = document.createElement('span');
+  renderCharacterName(label, character, before, after);
+  return label;
+}
+
 function renderAlliance(character) {
   clearAllianceControls();
   const status = byId('alliance-status');
   const form = byId('alliance-create-form');
   byId('alliance-info').hidden = !character;
   form.hidden = !character || character.alliance_id != null;
-  byId('alliance-character').textContent = character ? character.name : '';
+  renderCharacterName(byId('alliance-character'), character);
   byId('alliance-name').textContent = character ? (character.alliance_name || 'No alliance') : '';
   byId('alliance-role').textContent = character
     ? (character.alliance_role === 'administrator' ? 'Administrator'
@@ -544,7 +587,8 @@ function renderCharacter() {
   byId('character-status').textContent = characterListUnavailable
     ? 'Characters could not be loaded. Refresh to try again.'
     : 'No characters are linked yet. Sign in through the Skynet game plugin to add one.';
-  byId('character-name').textContent = character ? character.name : '';
+  renderCharacterName(byId('character-name'), character);
+  byId('character-select').className = factionClass(character);
   byId('character-alliance').textContent = character ? (character.alliance_name || 'No alliance') : '';
   byId('character-role').textContent = character
     ? (character.alliance_role === 'administrator' ? 'Administrator'
@@ -560,7 +604,8 @@ function setCharacters(list, unavailable = false) {
   for (const character of list) {
     const option = document.createElement('option');
     option.value = String(character.id);
-    option.textContent = character.name + (character.vo_character_id != null
+    option.className = factionClass(character);
+    option.textContent = characterText(character) + (character.vo_character_id != null
       ? ' (VO ID ' + character.vo_character_id + ')' : ' (Skynet ID ' + character.id + ')');
     select.append(option);
   }
@@ -592,7 +637,8 @@ function allianceRow(text, ...buttons) {
   const row = document.createElement('div');
   row.className = 'alliance-row';
   const label = document.createElement('span');
-  label.textContent = text;
+  if (typeof text === 'string') label.textContent = text;
+  else label.append(text);
   row.append(label, ...buttons);
   return row;
 }
@@ -661,7 +707,7 @@ async function changeMembership(action, member = undefined) {
 
 function showPermissionEditor(result, member) {
   permissionEditor = { characterId: selectedCharacter, allianceId: String(result.alliance.id), memberId: String(member.id) };
-  byId('alliance-permission-title').textContent = 'Permissions: ' + member.name + ' (ID ' + member.id + ')';
+  renderCharacterName(byId('alliance-permission-title'), member, 'Permissions: ', ' (ID ' + member.id + ')');
   const list = byId('alliance-permission-list');
   list.replaceChildren();
   const legend = document.createElement('legend');
@@ -706,7 +752,7 @@ function renderRoster(result) {
   const admin = result.alliance.role === 'administrator';
   const list = byId('alliance-member-list');
   for (const member of result.members) {
-    const title = member.name + ' (ID ' + member.id + ') — '
+    const description = ' (ID ' + member.id + ') — '
       + (member.role === 'administrator' ? 'Administrator' : 'Member')
       + (String(member.id) === selectedCharacter ? ' (you)' : '');
     const buttons = [];
@@ -716,7 +762,7 @@ function renderRoster(result) {
       remove.className = 'danger';
       buttons.push(allianceButton('Transfer administration', () => changeMembership('transfer', member), true), remove);
     }
-    list.append(allianceRow(title, ...buttons));
+    list.append(allianceRow(characterLabel(member, '', description), ...buttons));
   }
   byId('alliance-leave-controls').hidden = admin;
   byId('alliance-admin-notice').hidden = !admin;
@@ -762,7 +808,8 @@ async function loadAlliance() {
         buttons.push(allianceButton('Accept', () => changeInvitation('accept', invitation.id)));
       }
       buttons.push(allianceButton('Decline', () => changeInvitation('decline', invitation.id), true));
-      list.append(allianceRow(invitation.alliance_name + ' — invited by ' + invitation.invited_by, ...buttons));
+      list.append(allianceRow(characterLabel({ name: invitation.invited_by, faction_id: invitation.invited_by_faction_id,
+        guild_tag: invitation.invited_by_guild_tag }, invitation.alliance_name + ' — invited by '), ...buttons));
     }
     byId('invitation-status').textContent = !result.invitations.length ? 'No pending invitations.'
       : character.alliance_id == null ? '' : 'Leave your current alliance before accepting an invitation.';
@@ -845,7 +892,7 @@ function renderSettings(result, character) {
   byId('settings-account').hidden = false;
   byId('settings-account').disabled = false;
   if (character) {
-    byId('settings-character-title').textContent = 'Character settings: ' + character.name + ' (ID ' + character.id + ')';
+    renderCharacterName(byId('settings-character-title'), character, 'Character settings: ', ' (ID ' + character.id + ')');
     byId('settings-character').hidden = false;
     byId('settings-character').disabled = false;
   }
@@ -958,7 +1005,7 @@ function validAdminId(value) {
 function adminCharacterRow(character, account) {
   const row = document.createElement('tr');
   const name = document.createElement('td');
-  name.textContent = character.name + ' (ID ' + character.id + ')';
+  renderCharacterName(name, character, '', ' (ID ' + character.id + ')');
   const owner = document.createElement('td');
   owner.textContent = (account.web_username ?? account.game_username) + ' (ID ' + account.player_id + ')';
   const identity = document.createElement('td');
@@ -1396,7 +1443,7 @@ submit(byId('alliance-find-form'), fields => run(async () => {
     const found = await api('/api/alliance/find-character', { character_id: selectedCharacter, name: fields.name });
     const characters = found.characters.filter(character => String(character.id) !== selectedCharacter);
     for (const character of characters) {
-      results.append(allianceRow(character.name + ' (ID ' + character.id + ')',
+      results.append(allianceRow(characterLabel(character, '', ' (ID ' + character.id + ')'),
         allianceButton('Invite', () => sendInvitation(character.id))));
     }
     byId('alliance-find-status').textContent = characters.length ? '' : 'No matching characters found.';

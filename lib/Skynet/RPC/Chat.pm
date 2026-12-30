@@ -22,7 +22,7 @@ sub rpc_send ($self, $client, $message) {
     my %filter = (require_character => 1);
     my $event = {
         action => 'chat.message', channel => $channel, text => $text,
-        sender => { id => $character->id, name => $character->name },
+        sender => $character->display_identity,
     };
     if ($channel eq 'alliance') {
         my $alliance_id = $server->alliance_id($client);

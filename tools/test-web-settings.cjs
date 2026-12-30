@@ -280,6 +280,33 @@ const notice = () => get('notice').textContent;
   assert.ok(!hidden('login') && hidden('settings-account') && hidden('settings-character'));
   assert.equal(checked('show_public_chat'), false);
   assert.match(notice(), /session has ended/);
+  // Use the actual page renderer with the live VO colors. No inline styles
+  // or HTML interpolation are needed, and the guild tag is optional.
+  const colored = vm.runInContext("characterLabel({ name: '<Pilot>', faction_id: 1, guild_tag: 'ITO' }, 'Target: ', ': ALLY')", context);
+  assert.equal(colored.children[0].textContent, 'Target: ');
+  assert.equal(colored.children[1].className, 'faction-itani');
+  assert.equal(colored.children[1].textContent, '[ITO] <Pilot>');
+  assert.equal(colored.children[2].textContent, ': ALLY');
+  const serco = vm.runInContext("characterLabel({ name: 'Enemy', faction_id: 2, guild_tag: '' })", context);
+  assert.equal(serco.children[1].className, 'faction-serco');
+  assert.equal(serco.children[1].textContent, 'Enemy');
+  const uit = vm.runInContext("characterLabel({ name: 'Trader', faction_id: 3, guild_tag: 'ITO' })", context);
+  assert.equal(uit.children[1].className, 'faction-uit');
+  assert.equal(uit.children[1].textContent, '[ITO] Trader');
+  const unknown = vm.runInContext("characterLabel({ name: '<Unknown>', faction_id: 'style injection', guild_tag: 'BAD[ ]' })", context);
+  assert.equal(unknown.textContent, '<Unknown>');
+  assert.match(asset('/assets/account.css'), /\.faction-itani \{ color: #6080FF; \}/);
+  assert.match(asset('/assets/account.css'), /\.faction-serco \{ color: #FF2020; \}/);
+  assert.match(asset('/assets/account.css'), /\.faction-uit \{ color: #C0C000; \}/);
+  // A colored account selector uses only a fixed class and text content.
+  vm.runInContext("setCharacters([{id: 42, name: 'Colored Pilot', faction_id: 3, guild_tag: 'ITO'}])", context);
+  assert.equal(get('character-name').children[1].textContent, '[ITO] Colored Pilot');
+  assert.equal(get('character-select').className, 'faction-uit');
+  assert.equal(get('character-select').children[0].className, 'faction-uit');
+  assert.match(get('character-select').children[0].textContent, /^\[ITO\] Colored Pilot/);
+  vm.runInContext("setCharacters([])", context);
+  assert.equal(get('character-select').className, '');
+  console.log('VO faction and guild appearance: native palette, safe text and missing-data fallback passed');
   console.log('Settings page: scoped saves, character switching, refresh, failures and session cleanup passed');
 
   // Start another account read, as at sign-in. All prior session data is gone.

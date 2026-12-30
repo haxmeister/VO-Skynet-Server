@@ -20,7 +20,7 @@ sub rpc_report ($self, $client, $message) {
     my $event = {
         action => 'sighting.reported', name => $name, sector => 0 + $current,
         sector_name => Skynet::Sector::label($current),
-        observer => { id => $observer->id, name => $observer->name },
+        observer => $observer->display_identity,
         reported_at => time,
     };
     $self->_alliance_request($client, $action, 'sighting_report', 'sighting_receive',

@@ -1,6 +1,7 @@
 package Skynet::Database::Alliance;
 
 use v5.36;
+use Skynet::Appearance;
 
 # Only named permissions implemented by the server may be granted.
 my @DEFAULT_PERMISSIONS = qw(asteroid_read asteroid_write presence_read sighting_receive sighting_report standing_read);
@@ -148,7 +149,7 @@ sub status ($self, $p) {
     my $member = $self->_member($p) or return $self->_error('Character not found');
     return $self->_ok(alliance => undef, members => []) unless defined $member->{alliance_id};
     my $members = $self->{dbh}->selectall_arrayref(q{
-        SELECT id, name, CASE WHEN id = ? THEN 'administrator' ELSE 'member' END AS role
+        SELECT id, name, faction_id, guild_tag, CASE WHEN id = ? THEN 'administrator' ELSE 'member' END AS role
         FROM characters WHERE alliance_id = ? ORDER BY name, id
     }, { Slice => {} }, $member->{admin_character_id}, $member->{alliance_id});
     my $grants = $self->{dbh}->selectall_arrayref(q{
@@ -162,6 +163,7 @@ sub status ($self, $p) {
     }
     my $effective = [];
     for my $row (@$members) {
+        Skynet::Appearance::clean($row);
         $row->{permissions} = $row->{role} eq 'administrator'
             ? [@PERMISSIONS] : ($permissions{$row->{id}} // []);
         $effective = $row->{permissions} if $row->{id} == $member->{id};
@@ -196,9 +198,10 @@ sub create ($self, $p) {
 sub find_character ($self, $p) {
     return $self->_error('Character not found') unless $self->_member($p);
     my $characters = $self->{dbh}->selectall_arrayref(
-        'SELECT id, name FROM characters WHERE name = ? AND retired_at IS NULL ORDER BY id LIMIT 100',
+        'SELECT id, name, faction_id, guild_tag FROM characters WHERE name = ? AND retired_at IS NULL ORDER BY id LIMIT 100',
         { Slice => {} }, $p->{name},
     );
+    Skynet::Appearance::clean($_) for @$characters;
     return $self->_ok(characters => $characters);
 }
 
@@ -228,11 +231,14 @@ sub invite ($self, $p) {
 # List invitations addressed only to the selected character.
 sub invitations ($self, $p) {
     my $member = $self->_member($p) or return $self->_error('Character not found');
-    return $self->_ok(invitations => $self->{dbh}->selectall_arrayref(q{
-        SELECT i.id, i.alliance_id, a.name AS alliance_name, c.name AS invited_by
+    my $invitations = $self->{dbh}->selectall_arrayref(q{
+        SELECT i.id, i.alliance_id, a.name AS alliance_name, c.name AS invited_by,
+               c.faction_id AS invited_by_faction_id, c.guild_tag AS invited_by_guild_tag
         FROM alliance_invitations i JOIN alliances a ON a.id = i.alliance_id
         JOIN characters c ON i.invited_by = c.id WHERE i.character_id = ? ORDER BY i.id
-    }, { Slice => {} }, $member->{id}));
+    }, { Slice => {} }, $member->{id});
+    Skynet::Appearance::clean($_, "invited_by_") for @$invitations;
+    return $self->_ok(invitations => $invitations);
 }
 
 # Accept one's own invitation and clear other pending invitations on joining.

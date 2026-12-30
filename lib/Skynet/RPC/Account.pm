@@ -4,6 +4,7 @@ use v5.36;
 use parent 'Skynet::RPC::Handler';
 use Skynet::Player;
 use Skynet::Character;
+use Skynet::Appearance;
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 use constant REMOTE_LOGIN_WINDOW => 60;
@@ -75,6 +76,8 @@ sub rpc_login ($self, $client, $message) {
         return $self->_reply($client, $action, ok => 0, error => 'Missing game character name')
             unless exists $params->{character_name};
         $params->{vo_character_id} = 0 + $id;
+        my %appearance = Skynet::Appearance::fields($message);
+        @$params{keys %appearance} = values %appearance;
     }
     unless ($self->{server}->development_accounts) {
         return $self->_reply($client, $action, ok => 0, error => 'VO character ID required')

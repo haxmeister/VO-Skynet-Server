@@ -262,7 +262,7 @@ ok(!call($member, 'standing.list')->{ok}, 'revoked reading stays revoked');
 ok(!call($member, 'warranty.grant', vo_character_id => 9101, name => 'Visiting Pilot', duration_seconds => 60)->{ok}, 'revoked editing stays revoked');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 21, 'v10 migrated to v21');
+is($db->selectrow_array('PRAGMA user_version'), 22, 'v10 migrated to v22');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

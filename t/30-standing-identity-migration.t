@@ -26,12 +26,14 @@ Skynet::Database::Standing->migrate_v10($db);
 $db->do(q{INSERT INTO alliance_standings (alliance_id, name, standing, note, warranty_expires_at)
     VALUES (1, 'Visiting Pilot', 'kos', 'Old test record', ?)}, undef, time + 3600);
 $db->do('UPDATE alliances SET standing_revision = 17 WHERE id = 1');
+$db->do('ALTER TABLE characters DROP COLUMN faction_id');
+$db->do('ALTER TABLE characters DROP COLUMN guild_tag');
 $db->do('PRAGMA user_version = 20');
 $worker->close;
 
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 21, 'direct v20 upgrade');
+is($db->selectrow_array('PRAGMA user_version'), 22, 'direct v20 upgrade');
 is($db->selectrow_array('SELECT count(*) FROM alliance_standings'), 0, 'old test records cleared');
 is($db->selectrow_array('SELECT standing_revision FROM alliances WHERE id = 1'), 18, 'old cache invalidated');
 is($db->selectrow_array('SELECT standing_revision FROM alliances WHERE id = 2'), 0, 'empty alliance unchanged');

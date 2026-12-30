@@ -4,6 +4,7 @@ use v5.36;
 use Crypt::Argon2 0.010 qw(argon2id_pass argon2id_verify);
 use Encode qw(encode_utf8);
 use Skynet::Mail::Template;
+use Skynet::Appearance;
 
 # Keep account and character queries together in the database worker.
 sub new ($class, $dbh) {
@@ -26,6 +27,20 @@ sub create_schema ($class, $dbh) {
             name TEXT NOT NULL COLLATE NOCASE,
             UNIQUE (player_id, name)
         )
+    });
+}
+
+# Add optional display data without changing character IDs or memberships.
+# NULL means unknown; an empty guild tag means the character has no guild.
+sub create_appearance_schema ($class, $dbh) {
+    $dbh->do(q{
+        ALTER TABLE characters ADD COLUMN faction_id INTEGER
+        CHECK (faction_id IS NULL OR
+            (typeof(faction_id) = 'integer' AND faction_id IN (1, 2, 3)))
+    });
+    $dbh->do(q{
+        ALTER TABLE characters ADD COLUMN guild_tag TEXT
+        CHECK (guild_tag IS NULL OR length(CAST(guild_tag AS BLOB)) <= 32)
     });
 }
 
@@ -317,7 +332,8 @@ sub admin_accounts ($self, $params) {
     my $rows = $self->{dbh}->selectall_arrayref(q{
         SELECT p.id AS player_id, p.username AS game_username,
                w.username AS web_username, COALESCE(w.is_admin, 0) AS is_admin,
-               c.id AS character_id, c.name AS character_name, c.vo_character_id, c.retired_at
+               c.id AS character_id, c.name AS character_name, c.vo_character_id, c.retired_at,
+               c.faction_id, c.guild_tag
         FROM players p
         LEFT JOIN player_web_credentials w ON w.player_id = p.id
         LEFT JOIN characters c ON c.player_id = p.id
@@ -340,6 +356,7 @@ sub admin_accounts ($self, $params) {
                 id => $row->{character_id}, player_id => $row->{player_id},
                 name => $row->{character_name}, vo_character_id => $row->{vo_character_id},
                 retired_at => $row->{retired_at},
+                Skynet::Appearance::fields($row),
             };
         }
     }
@@ -603,7 +620,8 @@ sub login ($self, $params) {
             unless defined($name) && !ref($name) && length($name);
         return { ok => 0, error => 'Invalid VO character ID' }
             unless defined($vo_id) && !ref($vo_id) && $vo_id =~ /\A[1-9][0-9]{0,14}\z/;
-        my $attached = $self->_attach_vo_character($player->{id}, $name, 0 + $vo_id);
+        my $attached = $self->_attach_vo_character($player->{id}, $name, 0 + $vo_id,
+            { Skynet::Appearance::fields($params) });
         return $attached unless $attached->{ok};
         $character = $attached->{result};
     }
@@ -617,7 +635,7 @@ sub login ($self, $params) {
 
 # A VO ID already assigned to a different account must never be reassigned.
 # A legacy record needs an explicit administrator link, not a name match.
-sub _attach_vo_character ($self, $player_id, $name, $vo_id) {
+sub _attach_vo_character ($self, $player_id, $name, $vo_id, $appearance) {
     my $dbh = $self->{dbh};
     $dbh->begin_work;
     my $fail = sub ($error) {
@@ -642,6 +660,12 @@ sub _attach_vo_character ($self, $player_id, $name, $vo_id) {
         $dbh->do('INSERT INTO characters (player_id, name, vo_character_id) VALUES (?, ?, ?)',
             undef, $player_id, $name, $vo_id);
         $id = $dbh->sqlite_last_insert_rowid;
+    }
+    # Only a successful authenticated attachment can update these fields.
+    # Unknown or invalid data is omitted rather than erasing known values.
+    for my $field (qw(faction_id guild_tag)) {
+        next unless exists $appearance->{$field};
+        $dbh->do("UPDATE characters SET $field = ? WHERE id = ?", undef, $appearance->{$field}, $id);
     }
     my $character = $self->character_select({ player_id => $player_id, character_id => $id });
     die "Could not attach VO character\n" unless $character->{ok};
@@ -671,7 +695,7 @@ sub _attach_character ($self, $player_id, $name) {
 # The trusted caller supplies the website session's player ID.
 sub web_characters ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(q{
-        SELECT c.id, c.name, c.vo_character_id, c.alliance_id, a.name AS alliance_name,
+        SELECT c.id, c.name, c.vo_character_id, c.alliance_id, c.faction_id, c.guild_tag, a.name AS alliance_name,
                CASE WHEN a.id IS NULL THEN NULL
                     WHEN a.admin_character_id = c.id THEN 'administrator'
                     ELSE 'member' END AS alliance_role
@@ -682,6 +706,7 @@ sub web_characters ($self, $params) {
     }, { Slice => {} }, $params->{player_id});
     for my $character (@$characters) {
         delete $character->{vo_character_id} unless defined $character->{vo_character_id};
+        Skynet::Appearance::clean($character);
     }
     return { ok => 1, result => { characters => $characters } };
 }
@@ -689,11 +714,12 @@ sub web_characters ($self, $params) {
 # List only the characters owned by the authenticated player.
 sub character_list ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(
-        'SELECT id, player_id, name, vo_character_id FROM characters WHERE player_id = ? AND retired_at IS NULL ORDER BY name, id',
+        'SELECT id, player_id, name, vo_character_id, faction_id, guild_tag FROM characters WHERE player_id = ? AND retired_at IS NULL ORDER BY name, id',
         { Slice => {} }, $params->{player_id},
     );
     for my $character (@$characters) {
         delete $character->{vo_character_id} unless defined $character->{vo_character_id};
+        Skynet::Appearance::clean($character);
     }
     return { ok => 1, result => { characters => $characters } };
 }
@@ -701,10 +727,11 @@ sub character_list ($self, $params) {
 # Load a character only when it belongs to the authenticated player.
 sub character_select ($self, $params) {
     my $character = $self->{dbh}->selectrow_hashref(
-        'SELECT c.id, c.player_id, c.name, c.vo_character_id, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ? AND c.retired_at IS NULL',
+        'SELECT c.id, c.player_id, c.name, c.vo_character_id, c.alliance_id, c.faction_id, c.guild_tag, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ? AND c.retired_at IS NULL',
         undef, $params->{character_id}, $params->{player_id},
     );
     return { ok => 0, error => 'Character not found on this account' } unless $character;
+    Skynet::Appearance::clean($character);
     return { ok => 1, result => $character };
 }
 

@@ -191,7 +191,7 @@ $server->stop;
 
 # Inspect the migrated database only from the test; the server never opens it.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 21, 'v1 database migrated to 21');
+is($dbh->selectrow_array('PRAGMA user_version'), 22, 'v1 database migrated to 22');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 17, 'migration preserves counter');
 my $hashes = $dbh->selectcol_arrayref('SELECT password_hash FROM players ORDER BY id');
 is(scalar @$hashes, 2, 'two hashed credentials stored');
@@ -237,11 +237,12 @@ ok(!status($remote)->{player}, 'failed public logins leave connection unauthenti
 ok(!call($remote, 'character_list')->{ok}, 'public character list still requires authentication');
 is(login($remote, 'Alice')->{error}, 'VO character ID required', 'old name-only protocol cannot log in publicly');
 my $public_login = call($remote, 'login', username => 'Alice', password => $password,
-    character_name => $first_name, vo_character_id => 12345);
+    character_name => $first_name, vo_character_id => 12345, faction_id => 1, guild_tag => 'ITO');
 is_deeply($public_login->{player}, $player, 'website-linked account logs in publicly');
-is_deeply($public_login->{character}, { %$first, vo_character_id => 12345 }, 'public identity uses original Skynet record');
-is_deeply(call($remote, 'character_list')->{characters}, [{ %$first, vo_character_id => 12345 }, $second],
+is_deeply($public_login->{character}, { %$first, vo_character_id => 12345, faction_id => 1, guild_tag => 'ITO' }, 'public identity uses original Skynet record');
+is_deeply(call($remote, 'character_list')->{characters}, [{ %$first, vo_character_id => 12345, faction_id => 1, guild_tag => 'ITO' }, $second],
     'public login retains authenticated character access');
+is_deeply(status($remote)->{character}, $public_login->{character}, 'live status preserves appearance');
 ok(call($remote, 'logout')->{ok}, 'public logout works');
 ok(!status($remote)->{player}, 'public logout clears identity');
 for my $action (qw(system.database_ping system.counter_read system.counter_increment)) {

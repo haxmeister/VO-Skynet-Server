@@ -1,12 +1,14 @@
 package Skynet::Character;
 
 use v5.36;
+use Skynet::Appearance;
 
 # Represent a selected character owned by a Skynet player.
 sub new ($class, %data) {
     return bless {
         id => $data{id}, player_id => $data{player_id}, name => $data{name},
         vo_character_id => $data{vo_character_id},
+        Skynet::Appearance::fields(\%data),
         alliance_id => $data{alliance_id}, admin_character_id => $data{admin_character_id},
         membership_known => exists $data{alliance_id},
     }, $class;
@@ -43,9 +45,15 @@ sub set_membership ($self, $alliance, $known = 1) {
     $self->{admin_character_id} = $alliance ? $alliance->{admin_character_id} : undef;
 }
 
+# Display information for chat, presence and sightings. No account or VO ID.
+sub display_identity ($self) {
+    return { id => $self->id, name => $self->name, Skynet::Appearance::fields($self) };
+}
+
 # Return the public character identity, not a verified VO identity.
 sub as_hash ($self) {
-    my $identity = { id => $self->id, player_id => $self->player_id, name => $self->name };
+    my $identity = $self->display_identity;
+    $identity->{player_id} = $self->player_id;
     $identity->{vo_character_id} = 0 + $self->vo_character_id if defined $self->vo_character_id;
     return $identity;
 }

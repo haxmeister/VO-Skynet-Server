@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 20 Skynet databases are migrated to version 21
+database. Version 1 through 21 Skynet databases are migrated to version 22
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -103,6 +103,12 @@ all Skynet IDs and existing relationships. Version 19 added character retirement
 Version 21 keys standings and warranties by permanent VO character ID.
 It intentionally clears the old test name-only standings and warranties.
 All other data and permission grants are retained.
+Version 22 adds optional player faction IDs and guild tags to character
+records. Old characters keep all their existing data. The updated game
+client sends its current faction and guild at login; the website uses
+the actual VO faction colors and displays the guild tag before the
+name. Unknown data is left blank, and older clients do not erase known
+appearance data.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.

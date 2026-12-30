@@ -72,7 +72,7 @@ $db->do(q{
             (typeof(retired_at) = 'integer' AND retired_at > 0 AND alliance_id IS NULL))
     )
 });
-$db->do('INSERT INTO characters_v19 SELECT * FROM characters');
+$db->do('INSERT INTO characters_v19 SELECT id, player_id, name, alliance_id, vo_character_id, retired_at FROM characters');
 $db->do('DROP TABLE characters');
 $db->do('ALTER TABLE characters_v19 RENAME TO characters');
 $db->do('CREATE INDEX characters_alliance_id ON characters(alliance_id)');
@@ -87,7 +87,7 @@ $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
 $alliances = $worker->{alliances};
-is($db->selectrow_array('PRAGMA user_version'), 21, 'v19 migrated to 21');
+is($db->selectrow_array('PRAGMA user_version'), 22, 'v19 migrated to 22');
 is($db->selectrow_array('SELECT retired_at FROM characters WHERE id = ?', undef, $member), undef, 'existing character remains active');
 ok($db->selectrow_array('SELECT retired_at FROM characters WHERE id = ?', undef, $legacy_retired) > 0, 'previously retired record retained for explicit removal');
 is($db->selectrow_array('SELECT alliance_id FROM characters WHERE id = ?', undef, $member), $alliance, 'migration preserves membership');
