@@ -192,6 +192,12 @@ permissions or store local connection details.
 Version 16 adds `player_web_credentials.is_admin`, defaulting to 0 for
 all accounts. The global role is never given to a game connection; the
 worker reads the current flag for each privileged website operation.
+Version 17 adds nullable `characters.vo_character_id` with a unique
+index and a positive integer check. Existing records remain unlinked.
+Only a website administrator may explicitly link a legacy record.
+Skynet's internal character IDs and foreign keys are unchanged. The
+name-based login and its existing name constraint remain for this
+migration stage until the upgraded game plugin and login API are ready.
 Password hashing and
 verification run in the database worker, using Argon2id with a random salt.
 Restrict the production database and its sidecar files to the server user.
@@ -360,7 +366,7 @@ The server must use the authenticated player and selected character instead of t
 
 ## Protocol and RPC
 
-Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; Public listeners accept only game credentials for accounts linked to a website account. The worker checks that link before authenticating. Game registration and test diagnostics are limited to explicitly loopback listeners. For local tests, any nonempty password is accepted. The website requires new passwords of 10 to 256 characters. Character association is unverified and does not claim a real VO character; character names are matched within each account until stable game identifiers and ownership verification are designed.
+Both clients use the same network protocol: persistent TCP with JSON messages. Use Linux::Event's native framing instead of writing another framer. The wire format is U32BE: a four-byte unsigned big-endian payload byte count followed by UTF-8 JSON, with a 65,536-byte payload limit. The server and desktop client use the native framer; the VO client uses raw TCP and a matching Lua framer. Confirm framing behavior in tests. The private database-worker pipe protocol is unchanged. The VO plugin does not currently support TLS. Use the separate HTTPS account website for account ownership and credential management. Plain TCP does not protect game credentials or private messages from interception; Public listeners accept only game credentials for accounts linked to a website account. The worker checks that link before authenticating. Game registration and test diagnostics are limited to explicitly loopback listeners. For local tests, any nonempty password is accepted. The website requires new passwords of 10 to 256 characters. Character association is unverified and does not claim a real VO character; character names are matched within each account during the transition to permanent VO IDs. The administrator link in schema 17 is not yet used for authentication.
 
 Actions use a category and method name, such as:
 

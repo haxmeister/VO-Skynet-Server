@@ -30,6 +30,7 @@ const characterSettings = new Map();
 const settingWrites = [];
 let failSettingsRead = false, failSettingsWrite = false;
 let globalAdmin = 0, failAdminList = 0;
+const adminCharacters = [{ id: 11, player_id: 7, name: "Test Pilot", vo_character_id: null }];
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 let traderInvitations = [];
 const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
@@ -68,7 +69,7 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
           { player_id: 7, web_username: valid.web_username, game_username: gameUsername, is_admin: 1 },
           { player_id: 8, web_username: 'OtherWeb', game_username: 'OtherGame', is_admin: 0 },
           { player_id: 9, web_username: null, game_username: 'DevPilot', is_admin: 0 }
-        ] });
+        ], characters: adminCharacters });
       }
       if (path === '/api/account/characters' && req.method() === 'GET') {
         return loggedIn ? answer(200, { characters }) : answer(401);
@@ -88,6 +89,15 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
       if (path === '/api/account/login') {
         if (!registered || fields.username !== valid.web_username || fields.password !== websitePassword) return answer(401);
         loggedIn = true;
+        return answer(200);
+      }
+      if (path === '/api/admin/character-link') {
+        if (!loggedIn) return answer(401);
+        if (!globalAdmin) return answer(403);
+        assert.deepEqual(Object.keys(fields).sort(), ['character_id', 'vo_character_id']);
+        const character = adminCharacters.find(row => String(row.id) === fields.character_id);
+        assert.ok(character && character.vo_character_id === null);
+        character.vo_character_id = Number(fields.vo_character_id);
         return answer(200);
       }
       if (path === '/api/settings/get') {
@@ -294,6 +304,15 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     await text('#admin-accounts', 'Not linked');
     await text('#admin-accounts', 'Administrator');
     assert.equal(await page.locator('#character-context').isVisible(), false);
+    await visible(page.locator('#admin-character-list'));
+    await text('#admin-character-status', '1 awaiting a VO ID');
+    await page.locator('#admin-characters input').fill('12345');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#admin-characters button').click();
+    await text('#admin-characters', '12345');
+    await text('#admin-character-status', '0 awaiting a VO ID');
+    assert.equal(await page.locator('#admin-characters input').count(), 0);
+
     await page.setViewportSize({ width: 360, height: 800 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await page.setViewportSize({ width: 1100, height: 860 });

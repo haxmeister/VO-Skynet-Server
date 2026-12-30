@@ -195,6 +195,17 @@ my $html = <<'HTML';
           <tbody id="admin-accounts"></tbody>
         </table>
       </div>
+      <section class="section-heading" id="admin-character-section" hidden>
+        <h2>Characters</h2>
+        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login still uses names until the client update.</p>
+        <p id="admin-character-status" role="status"></p>
+        <div class="admin-table-wrap" id="admin-character-list" role="region" aria-label="Registered characters" tabindex="0" hidden>
+          <table class="admin-table">
+            <thead><tr><th scope="col">Character (Skynet ID)</th><th scope="col">Account (Player ID)</th><th scope="col">VO character ID</th></tr></thead>
+            <tbody id="admin-characters"></tbody>
+          </table>
+        </div>
+      </section>
       <button type="button" class="link refresh" id="refresh-administration">Refresh accounts</button>
     </section>
     <section id="verify" class="panel" aria-labelledby="verify-title" hidden>
@@ -307,6 +318,10 @@ button.danger:hover:not(:disabled) { background: #472c30; }
 .admin-table tbody tr:last-child td { border-bottom: 0; }
 .admin-table .admin-role { color: var(--accent); font-weight: 650; }
 #admin-status { margin: 1rem 0; }
+#admin-character-section { margin-top: 1.5rem; }
+.admin-link-form { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 10rem; }
+.admin-link-form input { flex: 1 1 9rem; width: auto; padding: .5rem; }
+.admin-link-form button { padding: .5rem .8rem; }
 #alliance-own-permission-list { padding-left: 1.3rem; line-height: 1.65; color: #e5edf2; }
 .alliance-list { display: grid; gap: .55rem; margin-top: .75rem; }
 .alliance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; padding: .85rem; border: 1px solid var(--line); border-radius: .3rem; background: #101820; }
@@ -926,7 +941,91 @@ function administrationStatus(text) {
 function clearAdministration() {
   byId('admin-accounts').replaceChildren();
   byId('admin-account-list').hidden = true;
+  byId('admin-characters').replaceChildren();
+  byId('admin-character-section').hidden = true;
+  byId('admin-character-list').hidden = true;
+  byId('admin-character-status').textContent = '';
   administrationStatus('');
+}
+
+function validAdminId(value) {
+  return (Number.isSafeInteger(value) && value > 0 && value <= 999999999999999)
+    || (typeof value === 'string' && /^[1-9][0-9]{0,14}$/.test(value));
+}
+
+function adminCharacterRow(character, account) {
+  const row = document.createElement('tr');
+  const name = document.createElement('td');
+  name.textContent = character.name + ' (ID ' + character.id + ')';
+  const owner = document.createElement('td');
+  owner.textContent = (account.web_username ?? account.game_username) + ' (ID ' + account.player_id + ')';
+  const identity = document.createElement('td');
+  if (character.vo_character_id !== null) identity.textContent = String(character.vo_character_id);
+  else {
+    const form = document.createElement('form');
+    form.className = 'admin-link-form';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.autocomplete = 'off';
+    input.pattern = '[1-9][0-9]{0,14}';
+    input.maxLength = 15;
+    input.required = true;
+    input.placeholder = 'VO character ID';
+    input.setAttribute('aria-label', 'VO character ID for ' + character.name + ' (ID ' + character.id + ')');
+    const button = document.createElement('button');
+    button.type = 'submit';
+    button.textContent = 'Link';
+    form.append(input, button);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (busy || !hasAdminAccess || byId('administration').hidden) return;
+      const value = input.value.trim();
+      if (!validAdminId(value)) {
+        message('Enter a positive VO character ID of up to 15 digits.', 'error');
+        return;
+      }
+      if (!window.confirm('Link ' + character.name + ' (Skynet ID ' + character.id
+          + ') to VO ID ' + value + '? Only confirm if this is the original character.')) return;
+      run(() => linkAdminCharacter(character.id, value));
+    });
+    identity.append(form);
+  }
+  row.append(name, owner, identity);
+  return row;
+}
+
+async function linkAdminCharacter(id, voId) {
+  message();
+  clearAdministration();
+  administrationStatus('Linking character…');
+  let failure;
+  try {
+    await api('/api/admin/character-link', { character_id: String(id), vo_character_id: voId });
+  } catch (error) {
+    if (error.status === 401) { settingsSessionEnded(); return; }
+    if (error.status === 403) {
+      setAdminAccess(false);
+      show('account');
+      message('Skynet administrator access is required.', 'error');
+      return;
+    }
+    if (error.status === 429) {
+      administrationStatus('Too many requests. Wait a little, then refresh accounts.');
+      return;
+    }
+    failure = error;
+  }
+  await readAccount({ expired: true, panel: 'administration' });
+  if (byId('administration').hidden) return;
+  if (failure) {
+    const expected = ['Character not found', 'Character already linked to a different VO ID', 'VO character ID already linked',
+      'Invalid character ID', 'Invalid VO character ID'];
+    message(expected.includes(failure.detail) ? failure.detail
+      : 'The link could not be confirmed. Check the current character list before retrying.', 'error');
+  } else {
+    message('Character link saved.' + (byId('admin-character-list').hidden ? ' Refresh accounts to check the saved ID.' : ''));
+  }
 }
 
 function renderAdministration(result) {
@@ -944,6 +1043,15 @@ function renderAdministration(result) {
       && (account.is_admin === 1 || account.is_admin === true))) {
     throw new Error('Invalid administrator context');
   }
+  const owners = new Map(accounts.map(account => [String(account.player_id), account]));
+  const characters = result?.characters;
+  if (!Array.isArray(characters) || !characters.every(character => character
+      && validAdminId(character.id) && owners.has(String(character.player_id))
+      && typeof character.name === 'string'
+      && (character.vo_character_id === null || validAdminId(character.vo_character_id)))) {
+    throw new Error('Invalid administrator characters response');
+  }
+  const characterRows = characters.map(character => adminCharacterRow(character, owners.get(String(character.player_id))));
   const rows = accounts.map(account => {
     const admin = account.is_admin === 1 || account.is_admin === true;
     const row = document.createElement('tr');
@@ -959,6 +1067,13 @@ function renderAdministration(result) {
   });
   byId('admin-accounts').replaceChildren(...rows);
   byId('admin-account-list').hidden = false;
+  byId('admin-characters').replaceChildren(...characterRows);
+  byId('admin-character-section').hidden = false;
+  byId('admin-character-list').hidden = characters.length === 0;
+  const unlinked = characters.filter(character => character.vo_character_id === null).length;
+  byId('admin-character-status').textContent = characters.length
+    ? characters.length + (characters.length === 1 ? ' character' : ' characters') + ', ' + unlinked + ' awaiting a VO ID'
+    : 'No registered characters.';
   administrationStatus(accounts.length + (accounts.length === 1 ? ' registered account' : ' registered accounts'));
 }
 

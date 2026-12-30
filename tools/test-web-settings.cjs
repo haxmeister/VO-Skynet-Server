@@ -28,7 +28,7 @@ class Element {
     });
   }
   addEventListener(name, cb) { this.handlers[name] = cb; }
-  fire(name) { assert.ok(this.handlers[name], 'missing ' + name + ' handler'); this.handlers[name](); }
+  fire(name) { assert.ok(this.handlers[name], 'missing ' + name + ' handler'); this.handlers[name]({ preventDefault() {} }); }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -57,7 +57,12 @@ const document = {
 let loggedIn = true, characters = [], readFailure, writeFailure, delayWrite;
 let malformedRead = false;
 let accountRole = 0, adminFailure, malformedAdmin = false, delayAdminRead, logoutFailure;
-let adminRequests = 0;
+let adminRequests = 0, confirmLink = true, linkFailure;
+const adminCharacters = [
+  { id: 11, player_id: 7, name: 'Miner', vo_character_id: null },
+  { id: 12, player_id: 8, name: 'Miner', vo_character_id: 54321 }
+];
+const linkWrites = [];
 const adminRows = [
   { player_id: 7, web_username: 'WebPilot', game_username: 'GamePilot', is_admin: 1 },
   { player_id: 8, web_username: '<Test & User>', game_username: 'OtherPilot', is_admin: 0 },
@@ -85,7 +90,7 @@ async function fetch(path, options) {
     if (delayAdminRead) await delayAdminRead;
     if (adminFailure) return reply(adminFailure);
     if (accountRole !== 1) return reply(403);
-    return reply(200, { accounts: malformedAdmin ? [{ player_id: 7, is_admin: 1 }] : adminRows });
+    return reply(200, { accounts: malformedAdmin ? [{ player_id: 7, is_admin: 1 }] : adminRows, characters: adminCharacters });
   }
   if (path === '/api/account/logout') {
     if (logoutFailure) return reply(logoutFailure);
@@ -97,6 +102,16 @@ async function fetch(path, options) {
   assert.equal(options.headers['Content-Type'], 'application/json');
   const fields = JSON.parse(options.body);
   assert.ok(!('player_id' in fields), 'browser never supplies the owner ID');
+  if (path === '/api/admin/character-link') {
+    linkWrites.push(fields);
+    assert.deepEqual(Object.keys(fields).sort(), ['character_id', 'vo_character_id']);
+    if (linkFailure) return reply(linkFailure, {}, linkFailure === 409 ? 'VO character ID already linked' : undefined);
+    if (accountRole !== 1) return reply(403);
+    const character = adminCharacters.find(row => String(row.id) === fields.character_id);
+    assert.ok(character && character.vo_character_id === null);
+    character.vo_character_id = Number(fields.vo_character_id);
+    return reply(200);
+  }
   if (path === '/api/settings/get') {
     reads.push(fields);
     if (readFailure) return reply(readFailure);
@@ -129,7 +144,7 @@ async function fetch(path, options) {
 
 const context = vm.createContext({
   document, fetch, AbortController, setTimeout, clearTimeout,
-  window: { location: { hash: '' }, addEventListener() {} }
+  window: { location: { hash: '' }, addEventListener() {}, confirm() { return confirmLink; } }
 });
 vm.runInContext(asset('/assets/account.js'), context);
 async function idle() {
@@ -280,9 +295,39 @@ const notice = () => get('notice').textContent;
     ['9', 'Not linked', 'DevPilot', 'Player']
   ]);
   assert.equal(get('admin-accounts').children[0].children[3].className, 'admin-role');
+  assert.ok(!hidden('admin-character-section') && !hidden('admin-character-list'));
+  const charRows = () => get('admin-characters').children;
+  assert.equal(charRows().length, 2);
+  assert.equal(charRows()[1].children[2].textContent, '54321');
+  assert.match(get('admin-character-status').textContent, /1 awaiting a VO ID/);
+  async function submitLink(value) {
+    const form = charRows()[0].children[2].children[0];
+    form.children[0].value = value;
+    form.fire('submit');
+    await idle();
+  }
+  await submitLink('0');
+  assert.equal(linkWrites.length, 0, 'invalid VO ID not sent');
+  confirmLink = false;
+  await submitLink('12345');
+  assert.equal(linkWrites.length, 0, 'cancelled link not sent');
+  confirmLink = true;
+  linkFailure = 409;
+  await submitLink('54321');
+  assert.match(notice(), /already linked/);
+  assert.equal(adminCharacters[0].vo_character_id, null);
+  linkFailure = undefined;
+  await submitLink('12345');
+  assert.deepEqual(linkWrites.at(-1), { character_id: '11', vo_character_id: '12345' });
+  assert.equal(charRows()[0].children[2].textContent, '12345');
+  assert.equal(charRows()[0].children[2].children.length, 0, 'linked ID no longer editable');
+  assert.match(get('admin-character-status').textContent, /0 awaiting a VO ID/);
+  assert.match(notice(), /link saved/);
+
   await fire('nav-account');
   assert.ok(hidden('administration') && !hidden('character-context'));
   assert.deepEqual(rows(), []);
+  assert.deepEqual(charRows(), []);
   await fire('nav-administration');
   adminFailure = 503;
   await fire('refresh-administration');

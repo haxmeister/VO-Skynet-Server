@@ -72,6 +72,17 @@ sub create_admin_schema ($class, $dbh) {
     });
 }
 
+# Version 17 stores permanent VO IDs without guessing the identity of old
+# characters. NULL means this record has not been linked to a VO ID yet.
+sub create_vo_identity_schema ($class, $dbh) {
+    $dbh->do(q{
+        ALTER TABLE characters ADD COLUMN vo_character_id INTEGER
+        CHECK (vo_character_id IS NULL OR
+            (typeof(vo_character_id) = 'integer' AND vo_character_id BETWEEN 1 AND 999999999999999))
+    });
+    $dbh->do('CREATE UNIQUE INDEX characters_vo_id ON characters(vo_character_id)');
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -240,20 +251,71 @@ sub web_details ($self, $params) {
 sub admin_accounts ($self, $params) {
     my $rows = $self->{dbh}->selectall_arrayref(q{
         SELECT p.id AS player_id, p.username AS game_username,
-               w.username AS web_username, COALESCE(w.is_admin, 0) AS is_admin
+               w.username AS web_username, COALESCE(w.is_admin, 0) AS is_admin,
+               c.id AS character_id, c.name AS character_name, c.vo_character_id
         FROM players p
         LEFT JOIN player_web_credentials w ON w.player_id = p.id
+        LEFT JOIN characters c ON c.player_id = p.id
         WHERE EXISTS (
             SELECT 1 FROM player_web_credentials actor
             WHERE actor.player_id = ? AND actor.is_admin = 1
         )
-        ORDER BY p.id
+        ORDER BY p.id, c.id
     }, { Slice => {} }, $params->{player_id});
 
     # An authorized administrator is themselves in the result, so an empty
     # list always means the caller has no administrator privilege.
     return { ok => 0, error => 'Skynet administrator required' } unless @$rows;
-    return { ok => 1, result => { accounts => $rows } };
+    my (@accounts, @characters, %seen);
+    for my $row (@$rows) {
+        push @accounts, { map { $_ => $row->{$_} } qw(player_id game_username web_username is_admin) }
+            unless $seen{$row->{player_id}}++;
+        if (defined $row->{character_id}) {
+            push @characters, {
+                id => $row->{character_id}, player_id => $row->{player_id},
+                name => $row->{character_name}, vo_character_id => $row->{vo_character_id},
+            };
+        }
+    }
+    return { ok => 1, result => { accounts => \@accounts, characters => \@characters } };
+}
+
+# Explicitly link a legacy record. The administrator must know the original
+# character's VO ID; a name match is not proof. Never replace a linked ID.
+sub admin_link_character ($self, $params) {
+    my ($id, $vo_id) = @$params{qw(character_id vo_character_id)};
+    return { ok => 0, error => 'Invalid character ID' }
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+    return { ok => 0, error => 'Invalid VO character ID' }
+        unless defined($vo_id) && !ref($vo_id) && $vo_id =~ /\A[1-9][0-9]{0,14}\z/;
+    my $dbh = $self->{dbh};
+    $dbh->begin_work;
+    my $fail = sub ($error) {
+        $dbh->rollback;
+        return { ok => 0, error => $error };
+    };
+    my ($allowed) = $dbh->selectrow_array(q{
+        SELECT 1 FROM player_web_credentials WHERE player_id = ? AND is_admin = 1
+    }, undef, $params->{player_id});
+    return $fail->('Skynet administrator required') unless $allowed;
+    my $character = $dbh->selectrow_hashref(
+        'SELECT id, vo_character_id FROM characters WHERE id = ?', undef, $id);
+    return $fail->('Character not found') unless $character;
+    if (defined $character->{vo_character_id}) {
+        return $fail->('Character already linked to a different VO ID')
+            unless $character->{vo_character_id} == $vo_id;
+    }
+    else {
+        my ($other) = $dbh->selectrow_array(
+            'SELECT id FROM characters WHERE vo_character_id = ?', undef, $vo_id);
+        return $fail->('VO character ID already linked') if defined $other;
+        my $changed = $dbh->do(q{
+            UPDATE characters SET vo_character_id = ? WHERE id = ? AND vo_character_id IS NULL
+        }, undef, $vo_id, $id);
+        return $fail->('Character link could not be confirmed') unless $changed > 0;
+    }
+    $dbh->commit;
+    return { ok => 1, result => {} };
 }
 
 # Request a replacement or resend. Only website ownership can authorize it.

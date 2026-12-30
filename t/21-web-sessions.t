@@ -130,6 +130,22 @@ $service->logout($token);
 $admin_cb->({ ok => 1, result => { accounts => [{ player_id => 7 }] } });
 is($admin_reply->{error}, 'Website login required', 'late admin listing after logout is suppressed');
 
+# The link is a privileged worker operation and only the session chooses the actor.
+$token = login()->{session_token};
+$admin_reply = undef;
+$service->admin_link_character($token, { character_id => 11, vo_character_id => '12345', player_id => 999 },
+    sub ($reply) { $admin_reply = $reply });
+($admin_op, $admin_params, $admin_cb) = @{ $server->database->take };
+is($admin_op, 'private.admin.link_character', 'link uses private worker operation');
+is_deeply($admin_params, { player_id => 7, character_id => 11, vo_character_id => 12345 }, 'actor comes from session');
+$admin_cb->({ ok => 1, result => {} });
+ok($admin_reply->{ok}, 'link acknowledgement returned');
+$admin_reply = undef;
+$service->admin_link_character($token, { character_id => 11, vo_character_id => '0' }, sub ($reply) { $admin_reply = $reply });
+is($admin_reply->{error}, 'Invalid VO character ID', 'invalid VO ID rejected');
+ok(!defined($server->database->take), 'invalid link never reaches worker');
+$service->logout($token);
+
 # A response arriving after logout cannot return private details.
 $token = login()->{session_token};
 my $late;

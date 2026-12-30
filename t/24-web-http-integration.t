@@ -259,6 +259,28 @@ my $invitee = $invitation_fixture->sqlite_last_insert_rowid;
 $invitation_fixture->do('INSERT INTO characters (player_id, name) VALUES (?, ?)', undef, $id, 'Other Leader');
 my $other_leader = $invitation_fixture->sqlite_last_insert_rowid;
 $invitation_fixture->disconnect;
+# Administrator linking does not change the current alliance or game session.
+my %link_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.92');
+my $link_fields = { character_id => $logged_in->{character}{id}, vo_character_id => 12345 };
+is(request('POST', '/api/admin/character-link', $link_fields, %link_http)->{status}, 403,
+    'alliance administrator cannot link a VO ID');
+my $link_operator = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+$link_operator->sqlite_busy_timeout(1000);
+$link_operator->do('UPDATE player_web_credentials SET is_admin = 1 WHERE player_id = ?', undef, $id);
+is(request('POST', '/api/admin/character-link', $link_fields, %link_http)->{status}, 200,
+    'global administrator links an existing character');
+my $link_list = request('GET', '/api/admin/accounts', undef, %link_http)->{body}{result}{characters};
+my ($link_record) = grep { $_->{id} == $link_fields->{character_id} } @$link_list;
+is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345 },
+    'confirmed VO ID in administrator list');
+is(request('POST', '/api/admin/character-link', { character_id => $invitee, vo_character_id => 12345 }, %link_http)->{status},
+    409, 'duplicate VO ID denied');
+is(request('POST', '/api/admin/character-link', { %$link_fields, vo_character_id => 12346 }, %link_http)->{status},
+    409, 'linked ID cannot be replaced');
+$link_operator->do('UPDATE player_web_credentials SET is_admin = 0 WHERE player_id = ?', undef, $id);
+$link_operator->disconnect;
+is(request('POST', '/api/admin/character-link', { character_id => $invitee, vo_character_id => 12346 }, %link_http)->{status},
+    403, 'revocation denies link immediately');
 my %invite_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.33');
 my $creator_id = $logged_in->{character}{id};
 my $found = request('POST', '/api/alliance/find-character', { character_id => $creator_id, name => 'Invitee' }, %invite_http);

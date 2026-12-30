@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 15 Skynet databases are migrated to version 16
+database. Version 1 through 16 Skynet databases are migrated to version 17
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -95,7 +95,9 @@ addresses. It does not change existing logins.
 Version 15 adds account and character plugin preferences. Existing players
 use the defaults until preferences are saved.
 Version 16 adds a website-only Skynet administrator privilege. Nobody
-receives it automatically.
+receives it automatically. Version 17 adds optional, unique VO character
+IDs. Existing character IDs, memberships and preferences stay unchanged;
+no VO IDs are guessed from names.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -120,7 +122,11 @@ change credentials. Grants and revocations take effect on the next web
 request, even in existing sessions. Sign in to the account website and
 open **Administration** to see all registered accounts and their Skynet
 roles. Refresh account details if you have just been granted access.
-The list is read-only; other management actions are planned separately.
+The Characters list lets a Skynet administrator link a legacy record to
+its original permanent VO character ID. Link only when you know the ID
+belongs to that same character. A link cannot be overwritten or shared
+with another record. Game login still uses names during this transition;
+changing the login protocol and handling retired characters come next.
 
 To exercise the worker by itself:
 

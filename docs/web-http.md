@@ -86,7 +86,11 @@ This is independent of the character selector and alliance membership.
 Use **Refresh accounts** to reload the list. If access is revoked, the
 next refresh or navigation removes the administration view and its data.
 An expired session returns to sign-in. Administrator grants and revocations
-still use the local operator tool; the page is read-only.
+still use the local operator tool. Under **Characters**, an administrator
+can link an unlinked legacy record to its original VO character ID.
+Check the character name, owner and Skynet ID before confirming. The
+link cannot be overwritten or assigned to multiple records. The game
+login still uses names during the transition.
 
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
@@ -149,6 +153,7 @@ allow CORS. Requests use exact paths without query strings.
 | GET | /api/account | None |
 | GET | /api/account/characters | None |
 | GET | /api/admin/accounts | None (Skynet administrator only) |
+| POST | /api/admin/character-link | character_id, vo_character_id (Skynet administrator only) |
 | POST | /api/settings/get | Optional character_id |
 | POST | /api/settings/set | name, value, optional character_id |
 | POST | /api/alliance/create | character_id, name |
@@ -182,11 +187,24 @@ service-wide administrator privilege.
 the administrator privilege on each request, including sessions issued
 before a grant or revocation. Missing sessions receive HTTP 401; ordinary
 players (including alliance administrators) receive HTTP 403. No game
-connection can use this operation. Its result contains an `accounts` array:
+connection can use this operation. Its result contains `accounts` and
+`characters` arrays. Each character has its Skynet ID, owner player ID,
+name and optional VO ID. Unlinked records have a null VO ID.
 
 ```json
-{"ok":1,"result":{"accounts":[{"player_id":1,"web_username":"Owner","game_username":"Pilot","is_admin":1}]}}
+{"ok":1,"result":{"accounts":[{"player_id":1,"web_username":"Owner","game_username":"Pilot","is_admin":1}],"characters":[{"id":10,"player_id":1,"name":"Pilot","vo_character_id":null}]}}
 ```
+
+`POST /api/admin/character-link` accepts the existing Skynet
+`character_id` and the original `vo_character_id` (positive decimal
+integers of up to 15 digits). The worker checks the live global role,
+target record and uniqueness in a transaction. A success returns
+`{"ok":1,"result":{}}`. The same link may be repeated; a different
+existing link or a VO ID already used by another record returns HTTP 409.
+A missing character returns 404; ordinary logged-in players receive 403.
+No request can specify the administrator's account ID. This records an
+explicit administrator link, not VO-provided proof of identity. The
+game login protocol is unchanged in this release.
 
 Game-only development accounts have a null `web_username` and
 `is_admin: 0`. No email addresses, password hashes, tokens or other private

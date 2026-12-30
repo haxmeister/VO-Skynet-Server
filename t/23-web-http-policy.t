@@ -55,7 +55,15 @@ use Skynet::Web::HTTP;
         $cb->({ ok => 1, result => { accounts => [
             { player_id => 7, web_username => 'Owner', game_username => 'Pilot',
                 is_admin => 1, password_hash => 'never return this', email => 'private@example.test' }
+        ], characters => [
+            { id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef, private => 'secret' }
         ] } });
+    }
+    sub admin_link_character ($self, $token, $params, $cb) {
+        push @{ $self->{calls} }, ['admin_link_character', $token, $params];
+        return $cb->({ ok => 0, error => 'Skynet administrator required' }) unless $self->{global_admin};
+        return $cb->({ ok => 0, error => 'VO character ID already linked' }) if $params->{vo_character_id} == 9;
+        $cb->({ ok => 1, result => { private => 'secret' } });
     }
     sub characters ($self, $token, $cb) {
         push @{ $self->{calls} }, ['characters', $token];
@@ -274,7 +282,7 @@ my $admin_list = request(method => 'GET', path => $admin_path, body => '', heade
 is(status($admin_list), 200, 'authorized admin account list');
 is_deeply(Skynet::Protocol::decode($admin_list->{reply}{body})->{result}, { accounts => [
     { player_id => 7, web_username => 'Owner', game_username => 'Pilot', is_admin => 1 },
-] }, 'admin list allowlists safe fields');
+], characters => [{ id => 11, player_id => 7, name => 'Pilot', vo_character_id => undef }] }, 'admin list allowlists safe fields');
 is(status(request(method => 'GET', path => "$admin_path?player_id=7", body => '', headers => \%admin_headers)),
     404, 'admin list has no caller query parameter');
 is(status(request(method => 'GET', path => $admin_path, body => '{}', headers => \%admin_headers)),
@@ -286,6 +294,27 @@ is(status(request(method => 'GET', path => $admin_path, body => '', headers => {
 $accounts->{global_admin} = 0;
 is(status(request(method => 'GET', path => $admin_path, body => '', headers => \%admin_headers)),
     403, 'same session denied following privilege revocation');
+
+my $link_path = '/api/admin/character-link';
+my %link_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.90');
+my $link_body = Skynet::Protocol::encode({ character_id => 11, vo_character_id => 12345 });
+is(status(request(path => $link_path, body => $link_body, headers => { 'X-Real-IP' => '192.0.2.90' })), 401,
+    'link requires website session');
+is(status(request(path => $link_path, body => $link_body, headers => \%link_headers)), 403,
+    'ordinary player cannot link character');
+$accounts->{global_admin} = 1;
+is(status(request(path => $link_path, body => $link_body, headers => { %link_headers, Origin => 'https://foreign.test' })),
+    403, 'link denies foreign origin');
+is(status(request(path => $link_path, body => $link_body, headers => { %link_headers, 'X-Skynet-CSRF' => undef })),
+    403, 'link requires CSRF header');
+is(status(request(path => $link_path, body => '{"character_id":11,"vo_character_id":12345,"player_id":7}',
+    headers => \%link_headers)), 400, 'link denies caller supplied owner');
+my $linked = request(path => $link_path, body => $link_body, headers => \%link_headers);
+is(status($linked), 200, 'link succeeds');
+is_deeply(Skynet::Protocol::decode($linked->{reply}{body})->{result}, {}, 'link acknowledgement only');
+is(status(request(path => $link_path, body => '{"character_id":11,"vo_character_id":9}',
+    headers => \%link_headers)), 409, 'duplicate VO ID reports conflict');
+$accounts->{global_admin} = 0;
 
 my $character_path = '/api/account/characters';
 is(status(request(method => 'GET', path => $character_path, body => '')), 401, 'character list requires cookie');

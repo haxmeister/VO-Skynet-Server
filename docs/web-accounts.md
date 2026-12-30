@@ -209,7 +209,13 @@ its navigation item, but a fresh account-list request is required
 before showing any records. The page clears old records on refresh,
 navigation, sign-out or failure. A rejected administrator request
 returns the player to the Account view; an expired session returns
-to sign-in. The page is read-only for now.
+to sign-in. The character list includes the separate permanent VO ID
+where one has been linked. The administrator alone can link an unlinked
+record using `admin_link_character`. The worker verifies the current
+administrator role in the same transaction as the write. Duplicate
+links to the same record are harmless, but a linked ID cannot be moved
+or replaced by this operation. Existing game login behavior is unchanged
+until the next protocol update.
 
 ## Plugin preferences
 

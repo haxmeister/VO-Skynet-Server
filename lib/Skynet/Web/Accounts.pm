@@ -209,6 +209,28 @@ sub admin_accounts ($self, $token, $callback) {
     return $self->_account_read($token, 'private.admin.accounts', $callback);
 }
 
+# A local database transaction checks the live administrator privilege and
+# performs the link. No browser field can choose the acting account.
+sub admin_link_character ($self, $token, $params, $callback) {
+    croak 'params must be a hash reference' unless ref($params) eq 'HASH';
+    croak 'callback must be a code reference' unless ref($callback) eq 'CODE';
+    my $session = $self->_session($token)
+        or return $callback->(_error('Website login required'));
+    my ($id, $vo_id) = @$params{qw(character_id vo_character_id)};
+    return $callback->(_error('Invalid character ID'))
+        unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+    return $callback->(_error('Invalid VO character ID'))
+        unless defined($vo_id) && !ref($vo_id) && $vo_id =~ /\A[1-9][0-9]{0,14}\z/;
+    return $self->_request('private.admin.link_character', {
+        player_id => $session->{player_id}, character_id => 0 + $id, vo_character_id => 0 + $vo_id,
+    }, sub ($reply) {
+        my $current = $self->_session($token, 0);
+        return $callback->(_error('Website login required'))
+            unless $current && $current == $session;
+        return $callback->($reply);
+    });
+}
+
 sub characters ($self, $token, $callback) {
     return $self->_account_read($token, 'private.account.web_characters', $callback);
 }

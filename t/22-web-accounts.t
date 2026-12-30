@@ -98,6 +98,8 @@ send_messages(
     { action => 'private.account.login_web', username => 'WebOwner', password => $web_pass },
     { action => 'private.account.web_details', player_id => $id },
     { action => 'private.admin.accounts', player_id => $id },
+    { action => 'private.admin.link_character', character_id => 1, vo_character_id => 12345 },
+    { action => 'admin.link_character', character_id => 1, vo_character_id => 12345 },
     { action => 'admin.accounts' },
     { action => 'private.account.web_characters', player_id => $id },
     { action => 'private.account.register_managed', web_username => 'Fake' },

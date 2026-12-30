@@ -61,13 +61,15 @@ my $other_id = $second->{result}{player_id};
 # Recreate version 15 and confirm the upgrade preserves the account and
 # never promotes any existing user.
 $db->do('ALTER TABLE player_web_credentials DROP COLUMN is_admin');
+$db->do('DROP INDEX characters_vo_id');
+$db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 15');
 $worker->close;
 rejected($path, 'grant', 'WebOwner');
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 16, 'v15 migrated to v16');
+is($db->selectrow_array('PRAGMA user_version'), 17, 'v15 migrated to v17');
 is($accounts->web_details({ player_id => $id })->{result}{is_admin}, 0,
     'existing website account remains an ordinary player');
 is($accounts->login_web({ username => 'WebOwner', password => $signup{web_password} })->{result}{player_id},
