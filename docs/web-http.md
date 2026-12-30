@@ -34,8 +34,12 @@ ID and both usernames, then use **Change game credentials** to replace
 the game login. The website password and player ID do not change.
 Sign out when finished. Never enter the website password in the game.
 The signed-in console has **Account**, **Characters**, **Alliance**, and
-**Settings** views. Select
-a character to see its current alliance and role. If the list is empty,
+**Settings** views. The **Characters** page lists all characters
+linked to the signed-in account, including offline characters. Their
+names and guild tags use native faction colors when known. If appearance
+data has not been reported yet, the faction is marked as unknown.
+Select any character in the list or the shared selector to see its
+current alliance and role. If the list is empty,
 log in through the game plugin using that account and refresh the list.
 Selection lasts while the page is open. The console does not sign in to
 the game or change the selected character in the game plugin.

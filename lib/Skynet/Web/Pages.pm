@@ -110,6 +110,7 @@ my $html = <<'HTML';
     <section id="characters" class="panel wide" aria-labelledby="characters-title" hidden>
       <h1 id="characters-title" tabindex="-1">Your characters</h1>
       <p id="character-status" role="status"></p>
+      <ul id="character-list" class="character-list" aria-label="All linked characters" hidden></ul>
       <dl class="details" id="character-info" hidden>
         <div><dt>Character</dt><dd id="character-name"></dd></div>
         <div><dt>Alliance</dt><dd id="character-alliance"></dd></div>
@@ -291,6 +292,14 @@ fieldset p { margin: 0; font-size: .87rem; }
 #console-nav select:disabled { opacity: .65; }
 #character-status { margin: 1rem 0; }
 #character-info { margin-bottom: 1rem; }
+.character-list { display: grid; gap: .55rem; list-style: none; padding: 0; margin: .75rem 0 1rem; }
+.character-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding: .85rem 1rem; background: #101820; border: 1px solid var(--line); border-radius: .3rem; }
+.character-row[data-selected="true"] { border-color: var(--accent); }
+.character-row .character-label { min-width: 0; overflow-wrap: anywhere; }
+.character-row .character-name { font-weight: 650; }
+.character-row .character-faction { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
+.character-row .character-selected { color: var(--accent); font-size: .85rem; }
+.character-row button { padding: .45rem .75rem; }
 .details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: .3rem; background: var(--line); overflow: hidden; margin: 1.25rem 0 2rem; }
 .details div { background: #101820; padding: 1rem; overflow-wrap: anywhere; }
 dt { font-size: .78rem; color: var(--muted); margin-bottom: .35rem; }
@@ -533,6 +542,8 @@ function factionClass(character) {
   return '';
 }
 
+const factionNames = { 'faction-itani': 'Itani', 'faction-serco': 'Serco', 'faction-uit': 'UIT' };
+
 function characterText(character) {
   if (!character) return '';
   const tag = character.guild_tag;
@@ -552,7 +563,7 @@ function renderCharacterName(element, character, before = '', after = '') {
   const name = document.createElement('span');
   name.className = faction;
   name.textContent = label;
-  name.setAttribute('title', { 'faction-itani': 'Itani', 'faction-serco': 'Serco', 'faction-uit': 'UIT' }[faction]);
+  name.setAttribute('title', factionNames[faction]);
   element.replaceChildren(document.createTextNode(before), name, document.createTextNode(after));
 }
 
@@ -579,16 +590,59 @@ function renderAlliance(character) {
     : 'Sign in through the Skynet game plugin to link a character first.';
 }
 
+function renderCharacterList() {
+  const list = byId('character-list');
+  list.replaceChildren();
+  list.hidden = !characterContexts.length;
+  for (const character of characterContexts) {
+    const row = document.createElement('li');
+    row.className = 'character-row';
+    const selected = String(character.id) === selectedCharacter;
+    row.dataset.selected = String(selected);
+    const label = document.createElement('div');
+    label.className = 'character-label';
+    const name = document.createElement('div');
+    name.className = 'character-name';
+    renderCharacterName(name, character);
+    const faction = document.createElement('div');
+    faction.className = 'character-faction';
+    faction.textContent = factionNames[factionClass(character)] || 'Faction not yet reported';
+    label.append(name, faction);
+    row.append(label);
+    if (selected) {
+      const current = document.createElement('span');
+      current.className = 'character-selected';
+      current.textContent = 'Selected';
+      row.append(current);
+    } else {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = 'Select';
+      button.setAttribute('aria-label', 'Select ' + characterText(character) + ' (ID ' + character.id + ')');
+      button.disabled = busy;
+      button.addEventListener('click', () => {
+        if (busy) return;
+        selectCharacterContext(String(character.id));
+      });
+      row.append(button);
+    }
+    list.append(row);
+  }
+}
+
 function renderCharacter() {
   clearSettings();
   const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
   byId('character-info').hidden = !character;
-  byId('character-status').hidden = !!character;
+  byId('character-status').hidden = false;
   byId('character-status').textContent = characterListUnavailable
     ? 'Characters could not be loaded. Refresh to try again.'
-    : 'No characters are linked yet. Sign in through the Skynet game plugin to add one.';
+    : character ? 'All characters linked to your account, including offline characters.'
+      : 'No characters are linked yet. Sign in through the Skynet game plugin to add one.';
   renderCharacterName(byId('character-name'), character);
   byId('character-select').className = factionClass(character);
+  renderCharacterList();
   byId('character-alliance').textContent = character ? (character.alliance_name || 'No alliance') : '';
   byId('character-role').textContent = character
     ? (character.alliance_role === 'administrator' ? 'Administrator'
@@ -1386,10 +1440,12 @@ byId('logout').addEventListener('click', () => run(async () => {
     message(errorText(error, 'logout'), 'error');
   }
 }));
-byId('character-select').addEventListener('change', () => {
-  if (busy) return;
+function selectCharacterContext(id) {
+  // Browser context only: never changes a game connection.
+  if (busy || !characterContexts.some(character => String(character.id) === id)) return;
   permissionEditor = undefined;
-  selectedCharacter = byId('character-select').value;
+  selectedCharacter = id;
+  byId('character-select').value = id;
   byId('alliance-create-form').reset();
   message();
   renderCharacter();
@@ -1401,7 +1457,8 @@ byId('character-select').addEventListener('change', () => {
     try { await loadSettings(); }
     catch (error) { if (error.status === 401) settingsSessionEnded(); }
   });
-});
+}
+byId('character-select').addEventListener('change', () => selectCharacterContext(byId('character-select').value));
 for (const view of consoleViews) {
   byId('nav-' + view).addEventListener('click', () => run(async () => {
     message();
