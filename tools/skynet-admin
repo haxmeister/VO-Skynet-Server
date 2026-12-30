@@ -41,7 +41,7 @@ my ($application) = $dbh->selectrow_array('PRAGMA application_id');
 my ($version) = $dbh->selectrow_array('PRAGMA user_version');
 die "This is not a Skynet database\n" unless $application == 0x534B594E;
 die "Unsupported database version; start the matching Skynet server first\n"
-    unless $version == 17;
+    unless $version == 18;
 
 sub display ($account) {
     my $role = $account->{is_admin} ? 'administrator' : 'player';

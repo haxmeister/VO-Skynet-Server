@@ -20,8 +20,8 @@ sub signup ($web, $game) {
 my $admin = signup('AdminWeb', 'AdminGame');
 my $player = signup('OtherWeb', 'OtherGame');
 $db->do('UPDATE player_web_credentials SET is_admin = 1 WHERE player_id = ?', undef, $admin);
-sub login ($username, $name) {
-    return $accounts->login({ username => $username, password => 'game password', character_name => $name });
+sub login ($username, $name, %extra) {
+    return $accounts->login({ username => $username, password => 'game password', character_name => $name, %extra });
 }
 my $legacy = login('AdminGame', 'Original');
 my $id = $legacy->{result}{character}{id};
@@ -36,6 +36,7 @@ ok($worker->{settings}->set({ player_id => $admin, character_id => $id, name => 
     'legacy character has saved preference');
 
 # Recreate the v16 schema, retaining the real records and relationships.
+$db->do('DROP INDEX characters_legacy_name');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 16');
@@ -43,7 +44,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 17, 'migrated version 16 to 17');
+is($db->selectrow_array('PRAGMA user_version'), 18, 'migrated version 16 to 18');
 is_deeply($db->selectall_arrayref('SELECT vo_character_id FROM characters ORDER BY id'), [[undef], [undef]],
     'no identity guessed from names');
 
@@ -72,9 +73,43 @@ is($db->selectrow_array('SELECT alliance_id FROM characters WHERE id = ?', undef
     'alliance membership preserved');
 is($worker->{settings}->get({ player_id => $admin, character_id => $id })->{result}{character}{show_target_standing}, 0,
     'character preference preserved');
-is(login('AdminGame', 'Original')->{result}{character}{id}, $id,
-    'legacy plugin login continues using same Skynet record during transition');
-is(login('OtherGame', 'Original')->{result}{character}{id}, $other_id, 'other legacy login unchanged');
+# Reopen a representative v17 database with its old uniqueness constraint.
+$db->do('DROP INDEX characters_legacy_name');
+$db->do('CREATE UNIQUE INDEX characters_v17_name ON characters(player_id, name)');
+$db->do('PRAGMA user_version = 17');
+$worker->close;
+$worker = Skynet::Database::Worker->new($path);
+$db = $worker->{dbh};
+$accounts = $worker->{accounts};
+is($db->selectrow_array('PRAGMA user_version'), 18, 'v17 upgrades to v18');
+is($db->selectrow_array('SELECT vo_character_id FROM characters WHERE id = ?', undef, $id), 12345,
+    'v17 link remains after schema rebuild');
+is($db->selectrow_array('SELECT admin_character_id FROM alliances WHERE id = ?', undef, $alliance_id), $id,
+    'v17 alliance administrator relationship preserved');
+is($worker->{settings}->get({ player_id => $admin, character_id => $id })->{result}{character}{show_target_standing}, 0,
+    'v17 character preference preserved');
+is(login('AdminGame', 'Original')->{error}, 'VO character ID required', 'name-only login cannot select a linked character');
+is(login('AdminGame', 'Original', vo_character_id => 12345)->{result}{character}{id}, $id,
+    'permanent ID reuses linked Skynet record');
+is(login('OtherGame', 'Original', vo_character_id => 54321)->{result}{character}{id}, $other_id, 'other permanent ID selects independent record');
+is(login('OtherGame', 'Original', vo_character_id => 12345)->{error},
+    'VO character ID belongs to another Skynet account', 'ownership conflict denied');
+is(login('AdminGame', 'Renamed', vo_character_id => 12345)->{result}{character}{id}, $id, 'rename preserves ID');
+is($db->selectrow_array('SELECT name FROM characters WHERE id = ?', undef, $id), 'Renamed', 'current name saved');
+my $reused = login('AdminGame', 'Renamed', vo_character_id => 67890);
+ok($reused->{ok}, 'reused name with a new ID can log in');
+isnt($reused->{result}{character}{id}, $id, 'reused name receives a new Skynet ID');
+is($reused->{result}{character}{alliance_id}, undef, 'new character has no old alliance');
+is($worker->{settings}->get({ player_id => $admin, character_id => $reused->{result}{character}{id} })->{result}{character}{show_target_standing}, 1,
+    'new character does not inherit saved preference');
+my $unlinked = login('OtherGame', 'Legacy');
+ok($unlinked->{ok}, 'loopback legacy fixture created');
+is(login('OtherGame', 'Legacy', vo_character_id => 67891)->{error},
+    'Legacy character needs administrator linking', 'legacy name match does not guess ownership');
+ok(link_id($admin, $unlinked->{result}{character}{id}, 67891)->{ok}, 'admin confirms legacy link');
+is(login('OtherGame', 'Legacy', vo_character_id => 67891)->{result}{character}{id},
+    $unlinked->{result}{character}{id}, 'linked legacy record accessible');
+
 
 ok(!eval { $db->do('UPDATE characters SET vo_character_id = 12345 WHERE id = ?', undef, $other_id); 1 },
     'database unique index enforces identity');

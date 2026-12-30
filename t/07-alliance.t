@@ -251,7 +251,7 @@ $server->stop;
 
 # Verify migration and persistence without changing the application database.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 17, 'version 2 migrated to version 17');
+is($dbh->selectrow_array('PRAGMA user_version'), 18, 'version 2 migrated to version 18');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 42, 'old counter unchanged');
 is($dbh->selectrow_array('SELECT COUNT(*) FROM alliance_permissions'), 0, 'departed and removed grants deleted from database');
 $dbh->disconnect;

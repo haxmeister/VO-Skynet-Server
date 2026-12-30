@@ -32,6 +32,7 @@ $db->do('DROP TABLE player_web_email');
 $db->do('DROP TABLE player_web_credentials');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
+$db->do('DROP INDEX characters_legacy_name');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 6');

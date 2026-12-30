@@ -6,6 +6,7 @@ use v5.36;
 sub new ($class, %data) {
     return bless {
         id => $data{id}, player_id => $data{player_id}, name => $data{name},
+        vo_character_id => $data{vo_character_id},
         alliance_id => $data{alliance_id}, admin_character_id => $data{admin_character_id},
         membership_known => exists $data{alliance_id},
     }, $class;
@@ -19,6 +20,9 @@ sub player_id ($self) { $self->{player_id} }
 
 # Return the character's name.
 sub name ($self) { $self->{name} }
+
+# Return the permanent VO ID supplied during login, when linked.
+sub vo_character_id ($self) { $self->{vo_character_id} }
 
 # Return the last confirmed alliance ID, or undef for no known membership.
 sub alliance_id ($self) { $self->{membership_known} ? $self->{alliance_id} : undef }
@@ -41,7 +45,9 @@ sub set_membership ($self, $alliance, $known = 1) {
 
 # Return the public character identity, not a verified VO identity.
 sub as_hash ($self) {
-    return { id => $self->id, player_id => $self->player_id, name => $self->name };
+    my $identity = { id => $self->id, player_id => $self->player_id, name => $self->name };
+    $identity->{vo_character_id} = 0 + $self->vo_character_id if defined $self->vo_character_id;
+    return $identity;
 }
 
 1;

@@ -68,7 +68,18 @@ sub rpc_login ($self, $client, $message) {
         }
         $params->{character_name} = $name;
     }
+    if (exists $message->{vo_character_id}) {
+        my $id = $message->{vo_character_id};
+        return $self->_reply($client, $action, ok => 0, error => 'Invalid VO character ID')
+            unless defined($id) && !ref($id) && $id =~ /\A[1-9][0-9]{0,14}\z/;
+        return $self->_reply($client, $action, ok => 0, error => 'Missing game character name')
+            unless exists $params->{character_name};
+        $params->{vo_character_id} = 0 + $id;
+    }
     unless ($self->{server}->development_accounts) {
+        return $self->_reply($client, $action, ok => 0, error => 'VO character ID required')
+            unless exists $params->{vo_character_id};
+        $params->{require_vo_id} = 1;
         return $self->_reply($client, $action, ok => 0, error => 'Invalid username or password')
             if length($params->{password}) > 256;
         return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')

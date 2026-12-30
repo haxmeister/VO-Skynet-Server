@@ -214,8 +214,10 @@ where one has been linked. The administrator alone can link an unlinked
 record using `admin_link_character`. The worker verifies the current
 administrator role in the same transaction as the write. Duplicate
 links to the same record are harmless, but a linked ID cannot be moved
-or replaced by this operation. Existing game login behavior is unchanged
-until the next protocol update.
+or replaced by this operation. Public game login requires a permanent
+VO ID. A matching legacy record must be linked by the administrator
+before the player can use that record in the game. New characters have
+their own Skynet records, even when a linked character has the same name.
 
 ## Plugin preferences
 

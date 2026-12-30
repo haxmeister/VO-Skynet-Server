@@ -46,6 +46,7 @@ $db->do(q{
 $db->do('ALTER TABLE player_web_credentials DROP COLUMN is_admin');
 $db->do('DROP TABLE player_settings');
 $db->do('DROP TABLE character_settings');
+$db->do('DROP INDEX characters_legacy_name');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
 $db->do('PRAGMA user_version = 13');
@@ -54,7 +55,7 @@ $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 17, 'version 13 migrated to 17');
+is($db->selectrow_array('PRAGMA user_version'), 18, 'version 13 migrated to 18');
 my $details = $accounts->web_details({ player_id => $id })->{result};
 is($details->{email}, $verified, 'verified email preserved');
 is($details->{pending_email}, $pending, 'pending email preserved');

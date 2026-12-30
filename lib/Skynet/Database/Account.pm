@@ -83,6 +83,31 @@ sub create_vo_identity_schema ($class, $dbh) {
     $dbh->do('CREATE UNIQUE INDEX characters_vo_id ON characters(vo_character_id)');
 }
 
+# Version 18 removes name-based uniqueness without changing any Skynet IDs.
+# The worker disables foreign keys only around this transactional rebuild.
+sub migrate_vo_identity ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE characters_new (
+            id INTEGER PRIMARY KEY,
+            player_id INTEGER NOT NULL REFERENCES players(id),
+            name TEXT NOT NULL COLLATE NOCASE,
+            alliance_id INTEGER REFERENCES alliances(id),
+            vo_character_id INTEGER CHECK (vo_character_id IS NULL OR
+                (typeof(vo_character_id) = 'integer' AND vo_character_id BETWEEN 1 AND 999999999999999))
+        )
+    });
+    $dbh->do(q{
+        INSERT INTO characters_new (id, player_id, name, alliance_id, vo_character_id)
+        SELECT id, player_id, name, alliance_id, vo_character_id FROM characters
+    });
+    $dbh->do('DROP TABLE characters');
+    $dbh->do('ALTER TABLE characters_new RENAME TO characters');
+    $dbh->do('CREATE INDEX characters_alliance_id ON characters(alliance_id)');
+    $dbh->do('CREATE INDEX characters_name ON characters(name)');
+    $dbh->do('CREATE UNIQUE INDEX characters_vo_id ON characters(vo_character_id)');
+    $dbh->do('CREATE UNIQUE INDEX characters_legacy_name ON characters(player_id, name) WHERE vo_character_id IS NULL');
+}
+
 sub _valid_email_request ($email, $hash) {
     return Skynet::Mail::Template::valid_address($email)
         && defined($hash) && !ref($hash) && $hash =~ /\A[0-9a-f]{64}\z/;
@@ -490,31 +515,80 @@ sub login ($self, $params) {
     delete $player->{password_hash};
 
     my $character;
-    if (exists $params->{character_name}) {
-        $character = $self->_attach_character($player->{id}, $params->{character_name});
+    if ($params->{require_vo_id} || exists $params->{vo_character_id}) {
+        my ($name, $vo_id) = @$params{qw(character_name vo_character_id)};
+        return { ok => 0, error => 'Missing game character name' }
+            unless defined($name) && !ref($name) && length($name);
+        return { ok => 0, error => 'Invalid VO character ID' }
+            unless defined($vo_id) && !ref($vo_id) && $vo_id =~ /\A[1-9][0-9]{0,14}\z/;
+        my $attached = $self->_attach_vo_character($player->{id}, $name, 0 + $vo_id);
+        return $attached unless $attached->{ok};
+        $character = $attached->{result};
+    }
+    elsif (exists $params->{character_name}) {
+        my $attached = $self->_attach_character($player->{id}, $params->{character_name});
+        return $attached unless $attached->{ok};
+        $character = $attached->{result};
     }
     return { ok => 1, result => { player => $player, character => $character } };
 }
 
-# Find or add the current game character after successful account authentication.
+# A VO ID already assigned to a different account must never be reassigned.
+# A legacy record needs an explicit administrator link, not a name match.
+sub _attach_vo_character ($self, $player_id, $name, $vo_id) {
+    my $dbh = $self->{dbh};
+    $dbh->begin_work;
+    my $fail = sub ($error) {
+        $dbh->rollback;
+        return { ok => 0, error => $error };
+    };
+    my $existing = $dbh->selectrow_hashref(
+        'SELECT id, player_id FROM characters WHERE vo_character_id = ?', undef, $vo_id);
+    my $id;
+    if ($existing) {
+        return $fail->('VO character ID belongs to another Skynet account')
+            unless $existing->{player_id} == $player_id;
+        $id = $existing->{id};
+        $dbh->do('UPDATE characters SET name = ? WHERE id = ?', undef, $name, $id);
+    }
+    else {
+        my ($legacy) = $dbh->selectrow_array(q{
+            SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NULL
+        }, undef, $player_id, $name);
+        return $fail->('Legacy character needs administrator linking') if defined $legacy;
+        $dbh->do('INSERT INTO characters (player_id, name, vo_character_id) VALUES (?, ?, ?)',
+            undef, $player_id, $name, $vo_id);
+        $id = $dbh->sqlite_last_insert_rowid;
+    }
+    my $character = $self->character_select({ player_id => $player_id, character_id => $id });
+    die "Could not attach VO character\n" unless $character->{ok};
+    $dbh->commit;
+    return $character;
+}
+
+# Name-only login is a loopback development feature. Never select a linked ID.
 sub _attach_character ($self, $player_id, $name) {
     my $dbh = $self->{dbh};
+    my ($linked) = $dbh->selectrow_array(q{
+        SELECT id FROM characters WHERE player_id = ? AND name = ? AND vo_character_id IS NOT NULL
+    }, undef, $player_id, $name);
+    return { ok => 0, error => 'VO character ID required' } if defined $linked;
     $dbh->do(q{
         INSERT INTO characters (player_id, name) VALUES (?, ?)
-        ON CONFLICT(player_id, name) DO NOTHING
+        ON CONFLICT(player_id, name) WHERE vo_character_id IS NULL DO NOTHING
     }, undef, $player_id, $name);
     my $character = $dbh->selectrow_hashref(
-        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.player_id = ? AND c.name = ?',
+        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.player_id = ? AND c.name = ? AND c.vo_character_id IS NULL',
         undef, $player_id, $name,
     ) or die "Could not attach game character\n";
-    return $character;
+    return { ok => 1, result => $character };
 }
 
 # List character contexts for the website account without changing any game session.
 # The trusted caller supplies the website session's player ID.
 sub web_characters ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(q{
-        SELECT c.id, c.name, c.alliance_id, a.name AS alliance_name,
+        SELECT c.id, c.name, c.vo_character_id, c.alliance_id, a.name AS alliance_name,
                CASE WHEN a.id IS NULL THEN NULL
                     WHEN a.admin_character_id = c.id THEN 'administrator'
                     ELSE 'member' END AS alliance_role
@@ -523,22 +597,28 @@ sub web_characters ($self, $params) {
         WHERE c.player_id = ?
         ORDER BY c.name, c.id
     }, { Slice => {} }, $params->{player_id});
+    for my $character (@$characters) {
+        delete $character->{vo_character_id} unless defined $character->{vo_character_id};
+    }
     return { ok => 1, result => { characters => $characters } };
 }
 
 # List only the characters owned by the authenticated player.
 sub character_list ($self, $params) {
     my $characters = $self->{dbh}->selectall_arrayref(
-        'SELECT id, player_id, name FROM characters WHERE player_id = ? ORDER BY name, id',
+        'SELECT id, player_id, name, vo_character_id FROM characters WHERE player_id = ? ORDER BY name, id',
         { Slice => {} }, $params->{player_id},
     );
+    for my $character (@$characters) {
+        delete $character->{vo_character_id} unless defined $character->{vo_character_id};
+    }
     return { ok => 1, result => { characters => $characters } };
 }
 
 # Load a character only when it belongs to the authenticated player.
 sub character_select ($self, $params) {
     my $character = $self->{dbh}->selectrow_hashref(
-        'SELECT c.id, c.player_id, c.name, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ?',
+        'SELECT c.id, c.player_id, c.name, c.vo_character_id, c.alliance_id, a.admin_character_id FROM characters c LEFT JOIN alliances a ON a.id = c.alliance_id WHERE c.id = ? AND c.player_id = ?',
         undef, $params->{character_id}, $params->{player_id},
     );
     return { ok => 0, error => 'Character not found on this account' } unless $character;

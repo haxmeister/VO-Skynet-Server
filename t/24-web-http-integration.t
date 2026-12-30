@@ -218,7 +218,7 @@ $inspect->disconnect;
 # by the private web API. Rotation must revoke that connection.
 my $game = peer($server->port);
 my $frame = frame_message({ action => 'account.login',
-    username => 'GamePilot', password => $signup->{game_password}, character_name => 'Pilot' });
+    username => 'GamePilot', password => $signup->{game_password}, character_name => 'Pilot', vo_character_id => 12345 });
 is(syswrite($game, $frame), length($frame), 'game login sent');
 my $select = IO::Select->new($game);
 my $input = '';
@@ -233,7 +233,7 @@ ok(wait_until(sub {
 my $logged_in = take_message(\$input);
 is($logged_in->{player}{id}, $id, 'website signup authenticates on the public game listener');
 is_deeply(request('GET', '/api/account/characters', undef, Cookie => $cookie)->{body}{result},
-    { characters => [{ id => $logged_in->{character}{id}, name => 'Pilot',
+    { characters => [{ id => $logged_in->{character}{id}, name => 'Pilot', vo_character_id => 12345,
         alliance_id => undef, alliance_name => undef, alliance_role => undef }] },
     'game login links a character visible on website');
 my $alliance_fields = { character_id => $logged_in->{character}{id}, name => 'HTTP Alliance' };
@@ -268,7 +268,7 @@ my $link_operator = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError
 $link_operator->sqlite_busy_timeout(1000);
 $link_operator->do('UPDATE player_web_credentials SET is_admin = 1 WHERE player_id = ?', undef, $id);
 is(request('POST', '/api/admin/character-link', $link_fields, %link_http)->{status}, 200,
-    'global administrator links an existing character');
+    'global administrator can confirm an existing character link idempotently');
 my $link_list = request('GET', '/api/admin/accounts', undef, %link_http)->{body}{result}{characters};
 my ($link_record) = grep { $_->{id} == $link_fields->{character_id} } @$link_list;
 is_deeply($link_record, { id => $link_fields->{character_id}, player_id => $id, name => 'Pilot', vo_character_id => 12345 },

@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 16 Skynet databases are migrated to version 17
+database. Version 1 through 17 Skynet databases are migrated to version 18
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -97,7 +97,9 @@ use the defaults until preferences are saved.
 Version 16 adds a website-only Skynet administrator privilege. Nobody
 receives it automatically. Version 17 adds optional, unique VO character
 IDs. Existing character IDs, memberships and preferences stay unchanged;
-no VO IDs are guessed from names.
+no VO IDs are guessed from names. Version 18 allows different VO characters
+to share a name and uses the permanent VO ID for game login. It preserves
+all Skynet IDs and existing relationships.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -125,8 +127,14 @@ roles. Refresh account details if you have just been granted access.
 The Characters list lets a Skynet administrator link a legacy record to
 its original permanent VO character ID. Link only when you know the ID
 belongs to that same character. A link cannot be overwritten or shared
-with another record. Game login still uses names during this transition;
-changing the login protocol and handling retired characters come next.
+with another record. Update the game plugin when upgrading to version 18.
+New characters are linked on first login; a legacy character with an
+unlinked matching name on the same account must be linked by an administrator
+before login. Ask the player to run `/skynet account character` in VO to
+get the ID, and confirm it belongs to the original character before linking.
+A different VO ID never inherits a linked character's alliance or settings.
+Old records are retained until a future retirement workflow is added.
+The plugin supplies its own ID; Skynet cannot prove ownership with VO.
 
 To exercise the worker by itself:
 

@@ -271,7 +271,8 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
     elsif ($action eq 'characters') {
         $safe{characters} = [map {
             my $character = $_;
-            +{ map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role) }
+            +{ (map { $_ => $character->{$_} } qw(id name alliance_id alliance_name alliance_role)),
+                (defined($character->{vo_character_id}) ? (vo_character_id => 0 + $character->{vo_character_id}) : ()) }
         } @{ $result->{characters} }];
     }
     elsif ($action eq 'settings_get') {

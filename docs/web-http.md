@@ -89,8 +89,10 @@ An expired session returns to sign-in. Administrator grants and revocations
 still use the local operator tool. Under **Characters**, an administrator
 can link an unlinked legacy record to its original VO character ID.
 Check the character name, owner and Skynet ID before confirming. The
-link cannot be overwritten or assigned to multiple records. The game
-login still uses names during the transition.
+link cannot be overwritten or assigned to multiple records. Public game
+login uses the permanent VO ID. The plugin command `/skynet account character`
+shows the current ID; confirm it belongs to the original character before
+linking. The character selector includes the VO ID when linked.
 
 Use **Forgot password?** to recover the website password with a verified
 email address. The game password and game sessions do not change.
@@ -215,7 +217,7 @@ linked to that player. It takes no player ID or character ID from the
 browser. Its result contains a `characters` array, for example:
 
 ```json
-{"ok":1,"result":{"characters":[{"id":11,"name":"Pilot","alliance_id":5,"alliance_name":"ITO","alliance_role":"administrator"}]}}
+{"ok":1,"result":{"characters":[{"id":11,"name":"Pilot","vo_character_id":12345,"alliance_id":5,"alliance_name":"ITO","alliance_role":"administrator"}]}}
 ```
 
 The role is `administrator` or `member`. All three alliance fields are

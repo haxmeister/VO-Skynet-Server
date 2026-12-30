@@ -68,7 +68,7 @@ use Skynet::Web::HTTP;
     sub characters ($self, $token, $cb) {
         push @{ $self->{calls} }, ['characters', $token];
         $cb->({ ok => 1, result => { characters => [
-            { id => 11, name => 'Pilot', alliance_id => 5, alliance_name => 'ITO',
+            { id => 11, name => 'Pilot', vo_character_id => 12345, alliance_id => 5, alliance_name => 'ITO',
               alliance_role => 'administrator', player_id => 7, password_hash => 'secret' },
             { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef,
               alliance_role => undef },
@@ -322,7 +322,7 @@ my $character_list = request(method => 'GET', path => $character_path, body => '
     headers => { Cookie => $old, Origin => undef });
 is(status($character_list), 200, 'authenticated character list');
 is_deeply(Skynet::Protocol::decode($character_list->{reply}{body})->{result}, { characters => [
-    { id => 11, name => 'Pilot', alliance_id => 5, alliance_name => 'ITO', alliance_role => 'administrator' },
+    { id => 11, name => 'Pilot', vo_character_id => 12345, alliance_id => 5, alliance_name => 'ITO', alliance_role => 'administrator' },
     { id => 12, name => 'Trader', alliance_id => undef, alliance_name => undef, alliance_role => undef },
 ] }, 'only safe character context fields returned');
 is_deeply(headers($character_list, 'set-cookie'), [], 'read does not rotate session');

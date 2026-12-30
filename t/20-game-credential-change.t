@@ -35,7 +35,7 @@ my $legacy = $accounts->register({
     username => 'Legacy', password => $old_password,
 })->{result}{player}{id} or BAIL_OUT('Cannot create legacy player');
 my $char = $accounts->login({
-    username => 'Alice', password => $old_password, character_name => 'Pilot',
+    username => 'Alice', password => $old_password, character_name => 'Pilot', vo_character_id => 12345,
 })->{result}{character}{id};
 my $seed = $worker->{dbh};
 $seed->do("INSERT INTO alliances (id, name, admin_character_id) VALUES (5, 'ITO', ?)", undef, $char);
@@ -97,7 +97,9 @@ sub call ($peer, $action, %params) {
 }
 
 sub login ($peer, $username, $password, %extra) {
-    return call($peer, 'account.login', username => $username, password => $password, %extra);
+    return call($peer, 'account.login', username => $username, password => $password,
+        character_name => ($username eq 'Bob' ? 'Bob Pilot' : 'Pilot'),
+        vo_character_id => ($username eq 'Bob' ? 23456 : 12345), %extra);
 }
 
 sub change_params (%overrides) {
@@ -119,7 +121,7 @@ my $desktop = peer();
 my $other = peer();
 my $original = login($game, 'Alice', $old_password, character_name => 'Pilot');
 is($original->{character}{id}, $char, 'game character connected');
-ok(login($desktop, 'Alice', $old_password)->{ok}, 'desktop connected to same player');
+ok(login($desktop, 'Alice', $old_password)->{ok}, 'second game session connected to same player');
 ok(login($other, 'Bob', $bob_password)->{ok}, 'unrelated player connected');
 
 # No network action can call the private worker operation or server method.
@@ -136,7 +138,7 @@ ok(!change(game_password => $web_password)->{ok}, 'new game password must differ
 ok(!change(game_username => 'BOB')->{ok}, 'case-insensitive duplicate game username rejected');
 ok(!change(game_password => '')->{ok}, 'empty password rejected');
 is_deeply(call($game, 'account.status')->{player}, $original->{player}, 'failed changes preserve active game identity');
-is_deeply(call($desktop, 'account.status')->{player}, $original->{player}, 'failed changes preserve desktop identity');
+is_deeply(call($desktop, 'account.status')->{player}, $original->{player}, 'failed changes preserve second game identity');
 
 # Hold a write lock so a game login queued before the change cannot finish
 # until both requests are in flight. The worker still handles them in order.
@@ -144,7 +146,7 @@ my $lock = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, Pr
 $lock->do('BEGIN IMMEDIATE');
 my $late_login = peer();
 send_messages($late_login, { action => 'account.login', username => 'Alice',
-    password => $old_password, character_name => 'Pilot' });
+    password => $old_password, character_name => 'Pilot', vo_character_id => 12345 });
 ok(wait_until(sub { $server->database->pending_count > 0 }, 0.6), 'old login is pending')
     or BAIL_OUT('Could not queue old login');
 
@@ -173,7 +175,7 @@ is($connections_at_reply, 1, 'all old sessions removed before success callback')
 ok(wait_until(sub {
     read_peer($_) for ($game, $desktop, $late_login);
     return $game->{eof} && $desktop->{eof} && $late_login->{eof};
-}), 'game, desktop and login queued before rotation all disconnected');
+}), 'both game sessions and login queued before rotation all disconnected');
 is(call($other, 'account.status')->{player}{id}, $bob, 'unrelated player still authenticated');
 
 my $replacement = peer();
@@ -184,7 +186,7 @@ my $new = login($replacement, 'NewAlice', $new_password, character_name => 'Pilo
 is($new->{player}{id}, $alice, 'new credentials reuse player ID');
 is($new->{character}{id}, $char, 'new credentials preserve character ID');
 is_deeply(call($replacement, 'account.character_list')->{characters},
-    [{ id => $char, player_id => $alice, name => 'Pilot' }], 'character ownership preserved');
+    [{ id => $char, player_id => $alice, name => 'Pilot', vo_character_id => 12345 }], 'character ownership preserved');
 is($server->active_character($char)->alliance_id, 5, 'alliance membership preserved');
 ok(call($replacement, 'alliance.status')->{ok}, 'public managed login can use alliance RPCs');
 my $visible = call($replacement, 'asteroid.summary', scope => 'visible');

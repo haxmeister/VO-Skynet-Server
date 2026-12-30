@@ -191,7 +191,7 @@ $server->stop;
 
 # Inspect the migrated database only from the test; the server never opens it.
 my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($dbh->selectrow_array('PRAGMA user_version'), 17, 'v1 database migrated to 17');
+is($dbh->selectrow_array('PRAGMA user_version'), 18, 'v1 database migrated to 18');
 is($dbh->selectrow_array('SELECT value FROM development_counter'), 17, 'migration preserves counter');
 my $hashes = $dbh->selectcol_arrayref('SELECT password_hash FROM players ORDER BY id');
 is(scalar @$hashes, 2, 'two hashed credentials stored');
@@ -219,21 +219,28 @@ ok(!status($again)->{player}, 'website credentials do not establish game identit
 is_deeply(login($again, 'Alice')->{player}, $player, 'account persists across restart');
 is_deeply(call($again, 'character_list')->{characters}, [$first, $second], 'characters persist across restart');
 $server->stop;
+$dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
+$dbh->do('UPDATE characters SET vo_character_id = 12345 WHERE id = ?', undef, $first->{id});
+$dbh->disconnect;
 
-# Public listeners authenticate only accounts with website ownership.
+# Public listeners authenticate only accounts with website ownership and a VO ID.
 start_server('0.0.0.0');
 my $remote = connect_peer();
 ok(!call($remote, 'register', username => 'Another', password => $password)->{ok},
     'game registration disabled on public listener');
-my $unmanaged = call($remote, 'login', username => 'Bob', password => $password, managed_only => 0);
+my $unmanaged = call($remote, 'login', username => 'Bob', password => $password, managed_only => 0, character_name => $first_name, vo_character_id => 12345);
 is($unmanaged->{error}, 'Invalid username or password', 'unmanaged account cannot bypass public login policy');
-ok(!login($remote, 'Alice', 'separate website test password')->{ok},
+ok(!call($remote, 'login', username => 'Alice', password => 'separate website test password', character_name => $first_name, vo_character_id => 12345)->{ok},
     'website password cannot authenticate on public game port');
-ok(!login($remote, 'Alice', 'x' x 257)->{ok}, 'oversized public password rejected');
+ok(!call($remote, 'login', username => 'Alice', password => 'x' x 257, character_name => $first_name, vo_character_id => 12345)->{ok}, 'oversized public password rejected');
 ok(!status($remote)->{player}, 'failed public logins leave connection unauthenticated');
 ok(!call($remote, 'character_list')->{ok}, 'public character list still requires authentication');
-is_deeply(login($remote, 'Alice')->{player}, $player, 'website-linked account logs in publicly');
-is_deeply(call($remote, 'character_list')->{characters}, [$first, $second],
+is(login($remote, 'Alice')->{error}, 'VO character ID required', 'old name-only protocol cannot log in publicly');
+my $public_login = call($remote, 'login', username => 'Alice', password => $password,
+    character_name => $first_name, vo_character_id => 12345);
+is_deeply($public_login->{player}, $player, 'website-linked account logs in publicly');
+is_deeply($public_login->{character}, { %$first, vo_character_id => 12345 }, 'public identity uses original Skynet record');
+is_deeply(call($remote, 'character_list')->{characters}, [{ %$first, vo_character_id => 12345 }, $second],
     'public login retains authenticated character access');
 ok(call($remote, 'logout')->{ok}, 'public logout works');
 ok(!status($remote)->{player}, 'public logout clears identity');

@@ -197,7 +197,7 @@ my $html = <<'HTML';
       </div>
       <section class="section-heading" id="admin-character-section" hidden>
         <h2>Characters</h2>
-        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login still uses names until the client update.</p>
+        <p>Link a legacy character only when you know its original, permanent VO character ID. Linking does not change its Skynet owner or alliance. Game login uses permanent VO IDs. Ask the player to use /skynet account character to see their current ID.</p>
         <p id="admin-character-status" role="status"></p>
         <div class="admin-table-wrap" id="admin-character-list" role="region" aria-label="Registered characters" tabindex="0" hidden>
           <table class="admin-table">
@@ -559,7 +559,8 @@ function setCharacters(list, unavailable = false) {
   for (const character of list) {
     const option = document.createElement('option');
     option.value = String(character.id);
-    option.textContent = character.name;
+    option.textContent = character.name + (character.vo_character_id != null
+      ? ' (VO ID ' + character.vo_character_id + ')' : ' (Skynet ID ' + character.id + ')');
     select.append(option);
   }
   if (!list.some(character => String(character.id) === selectedCharacter)) {

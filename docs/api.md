@@ -179,9 +179,10 @@ multiple characters, each with its own alliance membership. The same
 account can log in on multiple connections at once.
 
 The player identity has `id` and `username`. The character identity
-has `id`, `player_id` (its owner's Skynet ID), and `name`. These IDs
-are assigned by Skynet, not by VO. The current character is `null`
-when none is selected.
+has `id`, `player_id` (its owner's Skynet ID), and `name`. Linked
+characters also include `vo_character_id`, the permanent ID supplied
+by the game. The other IDs are assigned by Skynet. The current character
+is `null` when none is selected.
 
 ### account.register
 
@@ -212,33 +213,40 @@ the game username and game password. On a public listener the account
 must also have website credentials and the game password must be at most
 256 characters. Never send website credentials here.
 
-Optional `character_name`: the nonempty current character name supplied
-by the game. Skynet does not impose its own character naming rules.
+Public game login requires both `character_name` (the nonempty current
+name from VO) and `vo_character_id` (a positive integer at most
+999999999999999). Skynet does not impose its own character naming rules.
+The plugin obtains the ID with `GetCharacterID()`.
 
 A game login:
 
 ```json
-{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot"}
+{"action":"account.login","username":"TestPlayer","password":"test","character_name":"My Pilot","vo_character_id":12345}
 ```
 
 ```json
-{"action":"account.login_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":{"id":10,"player_id":1,"name":"My Pilot"}}
+{"action":"account.login_result","ok":1,"player":{"id":1,"username":"TestPlayer"},"character":{"id":10,"player_id":1,"name":"My Pilot","vo_character_id":12345}}
 ```
 
-After checking the password, Skynet finds or creates the character on
-the account and selects it. Repeated logins with the same name on the
-same account reuse that character's ID (name matching ignores ASCII
-case). The character stays selected for the game session. The game must
-supply its current name; the name is not proof of VO ownership.
+After checking the password, Skynet finds the character by its VO ID or
+creates a new Skynet record. A known ID on the same account keeps the
+same Skynet ID, alliance and settings even if the name changes. An ID
+linked to another account is denied. An unknown ID with the same name
+as an unlinked record on the account is denied until an administrator
+confirms the original ID. An unknown ID sharing a name with an already
+linked character gets a separate record. The game session cannot switch
+characters. A client-supplied ID is not proof of VO ownership.
 
-For a desktop login, omit `character_name`:
+Loopback development listeners also allow name-only logins for unlinked
+test characters and account-only logins that omit both character fields.
+These forms are not allowed on public listeners. An account-only test login:
 
 ```json
 {"action":"account.login","username":"TestPlayer","password":"test"}
 ```
 
-The reply has the same format, with `character: null`. The desktop
-can list and select characters after login.
+The reply has the same format, with `character: null`. A loopback
+account-only test session can list and select characters after login.
 
 ### account.logout
 
@@ -288,7 +296,8 @@ An empty account returns an empty `characters` array.
 ### account.character_select
 
 Select a character owned by the logged-in account. This is for
-desktop sessions (login without `character_name`), not game sessions.
+loopback account-only test sessions (login without both character fields),
+not game sessions.
 
 Required `character_id`: a positive Skynet character ID from
 `account.character_list`.
@@ -395,8 +404,8 @@ Required `name`: the nonempty character name.
 {"action":"alliance.find_character_result","ok":1,"characters":[{"id":11,"name":"Other Pilot"}]}
 ```
 
-Returns up to 100 matches, ordered by ID. More than one account can
-have a character with the same name during development. An empty array
+Returns up to 100 matches, ordered by ID. Multiple records may share a
+name, even on the same account. An empty array
 means no match. Player account names are not returned.
 
 ### alliance.invite

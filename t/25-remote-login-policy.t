@@ -26,10 +26,18 @@ use Skynet::RPC::Account;
 my $server = Local::Server->new(0);
 my $rpc = Local::Account->new(server => $server);
 my $client = Local::Client->new;
-my $message = { username => 'Owner', password => 'TestPass10', managed_only => 0 };
+my $message = { username => 'Owner', password => 'TestPass10', managed_only => 0,
+    character_name => 'Pilot', vo_character_id => 12345 };
 $rpc->rpc_register($client, $message);
 ok(!$client->{reply}{ok}, 'public game signup refused');
 ok(!$rpc->{requests}, 'signup not dispatched to worker');
+$rpc->rpc_login($client, { username => 'Owner', password => 'TestPass10', character_name => 'Pilot' });
+is($client->{reply}{error}, 'VO character ID required', 'public login requires permanent identity');
+for my $invalid (undef, 0, -1, 1.5, [], '1000000000000000') {
+    $rpc->rpc_login($client, { %$message, vo_character_id => $invalid });
+    is($client->{reply}{error}, 'Invalid VO character ID', 'invalid VO ID refused');
+}
+ok(!$rpc->{requests}, 'invalid logins not dispatched');
 $rpc->rpc_login($client, { %$message, password => 'x' x 257 });
 is($client->{reply}{error}, 'Invalid username or password', 'oversized public password denied');
 ok(!$rpc->{requests}, 'oversized password not dispatched');
@@ -39,7 +47,8 @@ is($client->{reply}{error}, 'Identity request pending', 'pending login cannot en
 delete $client->data->{identity_pending};
 $rpc->rpc_login($client, $message);
 is_deeply($rpc->{requests}[0], ['account.login', {
-    username => 'Owner', password => 'TestPass10', managed_only => 1,
+    username => 'Owner', password => 'TestPass10', managed_only => 1, require_vo_id => 1,
+    character_name => 'Pilot', vo_character_id => 12345,
 }], 'public login forces website ownership independently of wire flag');
 for (1..9) {
     $rpc->rpc_login($client, { %$message, username => 'OWNER' });
