@@ -129,6 +129,14 @@ sub authorized_alliance ($self, $params, $permission) {
     return $membership && $membership->{allowed} ? $membership->{alliance_id} : undef;
 }
 
+# Report both independent sighting grants, including for an unallied character.
+sub sighting_access ($self, $params) {
+    my $member = $self->_member($params) or return $self->_error('Character not found');
+    return $self->_ok(alliance_id => $member->{alliance_id},
+        can_report => $self->_allowed($member, 'sighting_report'),
+        can_receive => $self->_allowed($member, 'sighting_receive'));
+}
+
 # Authorize an alliance request and optionally select recipients with a named permission.
 sub authorize ($self, $params) {
     my $member = $self->_member($params);

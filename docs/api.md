@@ -816,6 +816,41 @@ receiving locations. If the new authorization fails, keep the roster
 empty. A later permission or membership change can trigger another
 authorization attempt.
 
+### sighting.access
+
+A game login on a server with automatic sightings adds
+`sighting_live: 1` to the login result. Request both sighting grants
+after login. No alliance or character ID is needed in the request.
+
+```json
+{"action":"sighting.access"}
+```
+
+```json
+{"action":"sighting.access_result","ok":1,"alliance_id":5,"can_report":1,"can_receive":0}
+```
+
+An unallied game character receives a null alliance ID and two zero
+flags. A successful reply is not a permanent grant. The server still
+checks permissions on each report and broadcast. Calling this RPC
+also starts a watch for access changes, even when both grants are
+denied.
+
+### sighting.invalidated
+
+Clear cached sightings and queued reports when this event arrives.
+With `retry: 0`, wait for the change to finish before requesting access
+again. With `retry: 1`, request fresh access. Membership, credentials
+and changes to either sighting permission can invalidate the watch.
+
+```json
+{"action":"sighting.invalidated","retry":0}
+```
+
+```json
+{"action":"sighting.invalidated","retry":1}
+```
+
 ### sighting.report
 
 Report seeing another game character in the current sector. Requires
@@ -827,8 +862,13 @@ Report the current sector with `presence.update` first.
 | `name` | Observed game character name; 1-256 characters, nonblank, without control or line-separator characters |
 | `sector` | Numeric sector ID matching the game session's last reported sector |
 
+The optional `vo_character_id` field is the observed character's
+permanent VO ID (positive integer, up to 15 digits). It is supplied
+by the reporting client, not verified by the server. Older clients
+can still send reports with only the name and sector.
+
 ```json
-{"action":"sighting.report","name":"Visiting Pilot","sector":5597}
+{"action":"sighting.report","name":"Visiting Pilot","sector":5597,"vo_character_id":12345}
 ```
 
 ```json
@@ -856,10 +896,12 @@ logged-in game or desktop connection whose selected character is
 permitted to receive sightings.
 
 ```json
-{"action":"sighting.reported","alliance_id":5,"name":"Visiting Pilot","sector":5597,"sector_name":"Odia M-14","observer":{"id":10,"name":"My Pilot"},"reported_at":1760000000}
+{"action":"sighting.reported","alliance_id":5,"name":"Visiting Pilot","vo_character_id":12345,"sector":5597,"sector_name":"Odia M-14","observer":{"id":10,"name":"My Pilot"},"reported_at":1760000000}
 ```
 
-`name` is the observed character's name, `observer` identifies the
+`name` is the observed character's name. `vo_character_id`, if
+provided in the report, identifies the observed character in VO.
+`observer` identifies the
 reporting Skynet character, and `reported_at` is the server's Unix
 time in seconds when it received the report. The server determines
 the alliance, observer and sector label. This event may arrive while

@@ -106,11 +106,12 @@ sub _set_identity ($self, $target, $result) {
     $state->{game_session} = defined($state->{character}) ? 1 : 0;
     delete $state->{location};
     delete $state->{presence_watch};
+    delete $state->{sighting_watch};
     $self->{server}->presence->refresh;
     return {
         player => $target->player->as_hash,
         character => $target->character ? $target->character->as_hash : undef,
-        ($state->{game_session} ? (presence_live => 1) : ()),
+        ($state->{game_session} ? (presence_live => 1, sighting_live => 1) : ()),
     };
 }
 
@@ -124,6 +125,7 @@ sub rpc_logout ($self, $client, $message) {
     delete $client->data->{game_session};
     delete $client->data->{location};
     delete $client->data->{presence_watch};
+    delete $client->data->{sighting_watch};
     $self->{server}->presence->refresh;
     $self->_reply($client, $action, ok => 1);
 }

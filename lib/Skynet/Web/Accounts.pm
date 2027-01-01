@@ -413,12 +413,16 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
             # Standing/warranty access is cached by clients: invalidate on success
             # or uncertain completion, even when the website session has ended.
             my $settled;
-            if ($fields{permission} eq 'presence_read') {
-                return $callback->(_error('Presence access change pending'))
-                    unless $server->presence->begin_access_change($affected_id, $current_alliance);
+            if ($fields{permission} =~ /\A(?:presence_read|sighting_report|sighting_receive)\z/) {
+                my $presence = $fields{permission} eq 'presence_read';
+                return $callback->(_error($presence ? 'Presence access change pending' : 'Sighting access change pending'))
+                    unless $presence ? $server->presence->begin_access_change($affected_id, $current_alliance)
+                        : $server->begin_sighting_access_change($affected_id, $current_alliance);
                 weaken($server);
                 $settled = sub ($reply, $confirmed) {
-                    $server->presence->finish_access_change($affected_id) if $server;
+                    return unless $server;
+                    $presence ? $server->presence->finish_access_change($affected_id)
+                        : $server->finish_sighting_access_change($affected_id);
                 };
             }
             else { weaken($server) }

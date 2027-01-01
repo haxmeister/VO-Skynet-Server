@@ -329,6 +329,7 @@ sub execute ($self, $request) {
         'account.character_select' => ['accounts', 'character_select'],
         'alliance.status' => ['alliances', 'status'],
         'alliance.authorize' => ['alliances', 'authorize'],
+        'alliance.sighting_access' => ['alliances', 'sighting_access'],
         'alliance.create' => ['alliances', 'create'],
         'alliance.find_character' => ['alliances', 'find_character'],
         'alliance.invite' => ['alliances', 'invite'],

@@ -60,6 +60,7 @@ sub new ($class, %option) {
         listener    => undef,
         connections => {},
         membership_pending => {},
+        sighting_access_pending => {},
         character_removal_pending => {},
         credential_change_pending => {},
         next_id     => 0,
@@ -102,6 +103,38 @@ sub loop ($self) { $self->{loop} }
 # Live presence subscriptions use the existing connection registry.
 sub presence ($self) { $self->{presence} }
 sub _presence_connections ($self) { values %{ $self->{connections} } }
+
+# Sighting grants are independent of presence-read grants. A watch only
+# identifies a client that needs its cached access and observations cleared.
+sub sighting_access_pending ($self, $client) {
+    my $character = $client->character or return 0;
+    return exists $self->{sighting_access_pending}{$character->id};
+}
+
+sub invalidate_sighting_access ($self, $field, $id, $retry) {
+    for my $client (values %{ $self->{connections} }) {
+        next if $client->is_closed || !$client->data->{sighting_watch};
+        my $identity = $field eq 'player' ? $client->player : $client->character;
+        next unless $identity && $identity->id == $id;
+        # Replace the token so an older worker reply cannot restore access.
+        $client->data->{sighting_watch} = {};
+        my $again = $retry && !$self->sighting_access_pending($client);
+        eval { $client->send_message({ action => 'sighting.invalidated', retry => $again ? 1 : 0 }); 1 }
+            or $client->close;
+    }
+}
+
+sub begin_sighting_access_change ($self, $id, $alliance) {
+    return 0 if exists $self->{sighting_access_pending}{$id};
+    $self->{sighting_access_pending}{$id} = $alliance;
+    $self->invalidate_sighting_access('character', $id, 0);
+    return 1;
+}
+
+sub finish_sighting_access_change ($self, $id) {
+    return unless defined delete $self->{sighting_access_pending}{$id};
+    $self->invalidate_sighting_access('character', $id, 1);
+}
 
 # Return the asynchronous database interface while the server is running.
 sub database ($self) { $self->{database} }
@@ -205,6 +238,7 @@ sub change_game_credentials ($self, $params, $callback) {
 
     $self->{credential_change_pending}{$id} = 1;
     $self->presence->invalidate_player($id, 0);
+    $self->invalidate_sighting_access('player', $id, 0);
     $self->presence->refresh;
     my $server = $self;
     weaken($server);
@@ -220,6 +254,7 @@ sub change_game_credentials ($self, $params, $callback) {
         $server->_revoke_game_sessions($id) if !$confirmed || $reply->{ok};
         delete $server->{credential_change_pending}{$id};
         $server->presence->invalidate_player($id, 1);
+        $server->invalidate_sighting_access('player', $id, 1);
         $server->presence->refresh;
     });
 }
@@ -253,6 +288,7 @@ sub remove_character ($self, $params, $callback) {
         delete $server->{character_removal_pending}{$id};
         delete $server->{membership_pending}{$id};
         $server->presence->invalidate_character($id, 1);
+        $server->invalidate_sighting_access('character', $id, 1);
         $server->presence->refresh;
     });
 }
@@ -281,6 +317,7 @@ sub begin_membership_change ($self, $id, @others) {
     return 0 if grep { $self->{membership_pending}{$_} } ($id, @others);
     $self->{membership_pending}{$_} = 1 for ($id, @others);
     $self->presence->invalidate_character($_, 0) for ($id, @others);
+    $self->invalidate_sighting_access('character', $_, 0) for ($id, @others);
     $self->presence->refresh;
     return 1;
 }
@@ -298,6 +335,7 @@ sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance = undef)
     delete $self->{membership_pending}{$id};
     $self->invalidate_standing_access($id);
     $self->presence->invalidate_character($id, 1);
+    $self->invalidate_sighting_access('character', $id, 1);
     $self->presence->refresh;
 }
 
@@ -380,6 +418,7 @@ sub broadcast ($self, $message, %filter) {
         next if $character && $self->character_removal_pending($character->id);
         next if ($require_character || defined($character_id) || $alliance_filter || $restricted) && !$character;
         next if $restricted && !$recipients{$character->id};
+        next if ($message->{action} // '') eq 'sighting.reported' && $self->sighting_access_pending($client);
         next if defined($character_id) && $character->id != $character_id;
         if ($alliance_filter) {
             my $current = $self->alliance_id($client);
@@ -481,6 +520,7 @@ sub _disconnected ($self, $client) {
     delete $client->data->{game_session};
     delete $client->data->{location};
     delete $client->data->{presence_watch};
+    delete $client->data->{sighting_watch};
     $client->data->{player} = undef;
     $client->data->{character} = undef;
     $self->presence->refresh;

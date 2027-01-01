@@ -72,7 +72,7 @@ sub _perform ($self, $client, $action, $message, @fields) {
             $server->invalidate_standing_access($id) if $server && ($reply->{ok} || !$confirmed);
         };
     }
-    if ($action =~ /\Aalliance\.permission_(?:grant|revoke)\z/ && $params{permission} eq 'presence_read') {
+    if ($action =~ /\Aalliance\.permission_(?:grant|revoke)\z/ && $params{permission} =~ /\A(?:presence_read|sighting_report|sighting_receive)\z/) {
         return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')
             if $client->data->{identity_pending};
         my $server = $self->{server};
@@ -85,11 +85,15 @@ sub _perform ($self, $client, $action, $message, @fields) {
         my $other = $server->active_character($id);
         return $self->_reply($client, $action, ok => 0, error => 'Target is not a member of this alliance')
             if $other && (!defined($other->alliance_id) || $other->alliance_id != $alliance);
-        return $self->_reply($client, $action, ok => 0, error => 'Presence access change pending')
-            unless $server->presence->begin_access_change($id, $alliance);
+        my $presence = $params{permission} eq 'presence_read';
+        return $self->_reply($client, $action, ok => 0, error => $presence ? 'Presence access change pending' : 'Sighting access change pending')
+            unless $presence ? $server->presence->begin_access_change($id, $alliance)
+                : $server->begin_sighting_access_change($id, $alliance);
         weaken($server);
         $settled = sub ($reply, $confirmed) {
-            $server->presence->finish_access_change($id) if $server;
+            return unless $server;
+            $presence ? $server->presence->finish_access_change($id)
+                : $server->finish_sighting_access_change($id);
         };
     }
     $self->_request($client, $action, \%params, sub ($target, $result) { return $result }, $settled);

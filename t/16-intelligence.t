@@ -91,7 +91,9 @@ sub call ($peer, $action, %params) {
 sub login ($user, $name = undef, $id = undef) {
     my $p = peer();
     my %game = defined($name) ? (character_name => $name) : ();
-    ok(call($p, 'account.login', username => $user, password => 'x', %game)->{ok}, "$user logged in");
+    my $reply = call($p, 'account.login', username => $user, password => 'x', %game);
+    ok($reply->{ok}, "$user logged in");
+    is($reply->{sighting_live}, 1, 'game login advertises sighting access') if defined $name;
     ok(call($p, 'account.character_select', character_id => $id)->{ok}, 'desktop character selected') if defined $id;
     return $p;
 }
@@ -211,6 +213,47 @@ is_deeply(call($member, 'alliance.status')->{alliance}{permissions},
     ['asteroid_read', 'asteroid_write', 'standing_read'], 'revoked intelligence grants remain revoked after restart');
 is(online($founder)->{1}{sector}, undef, 'presence locations are not persisted');
 ok(!call($member, 'presence.list')->{ok}, 'revoked presence permission survives restart');
+# New game clients can watch the two grants independently of presence.
+sub access ($peer, $alliance, $report, $receive) {
+    is_deeply(call($peer, 'sighting.access', alliance_id => 2),
+        {action => 'sighting.access_result', ok => 1, alliance_id => $alliance,
+            can_report => $report, can_receive => $receive}, 'current trusted sighting access');
+}
+sub sighting_invalidated ($peer, $retry) {
+    is_deeply(receive($peer), {action => 'sighting.invalidated', retry => $retry}, 'sighting access invalidated');
+}
+access($member, 1, 0, 0);
+access($founder, 1, 1, 1);
+ok(!call(peer(), 'sighting.access')->{ok}, 'guest cannot watch sighting access');
+ok(call($founder, 'alliance.permission_grant', target_character_id => 2, permission => 'sighting_receive')->{ok},
+    'receive granted to previously denied watch');
+sighting_invalidated($member, 0);
+sighting_invalidated($member, 1);
+access($member, 1, 0, 1);
+ok(call($founder, 'presence.update', sector => 5)->{ok}, 'reporter location');
+ok(!call($founder, 'sighting.report', name => 'Visitor', sector => 5, vo_character_id => 0)->{ok},
+    'invalid observed ID rejected');
+ok(call($founder, 'sighting.report', name => 'Visitor', sector => 5, vo_character_id => 9876)->{ok},
+    'report may include observed VO ID');
+my $with_id = { action => 'sighting.reported', name => 'Visitor', sector => 5, sector_name => 'Sol II E-1',
+    alliance_id => 1, observer => { id => 1, name => 'Founder' }, vo_character_id => 9876 };
+got_sighting($member, $with_id, 'receive grant works without presence or reporting');
+got_sighting($founder, $with_id, 'observed ID shared with permitted reporter');
+ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'sighting_receive')->{ok},
+    'receive revoked for watch');
+sighting_invalidated($member, 0);
+sighting_invalidated($member, 1);
+access($member, 1, 0, 0);
+ok(call($founder, 'alliance.permission_grant', target_character_id => 2, permission => 'sighting_report')->{ok},
+    'only reporting granted');
+sighting_invalidated($member, 0);
+sighting_invalidated($member, 1);
+access($member, 1, 1, 0);
+ok(call($founder, 'alliance.remove', target_character_id => 2)->{ok}, 'watched member removed');
+sighting_invalidated($member, 0);
+sighting_invalidated($member, 1);
+access($member, undef, 0, 0);
+
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
 is($db->selectrow_array('PRAGMA user_version'), 23, 'version 8 migrated to 23');
