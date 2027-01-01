@@ -29,6 +29,7 @@ use Skynet::RPC::Standing;
 use Skynet::RPC::Warranty;
 use Skynet::RPC::Settings;
 use Skynet::Sector;
+use Skynet::Presence;
 
 # Create a server with its own loop, connection registry, and RPC router.
 sub new ($class, %option) {
@@ -69,6 +70,7 @@ sub new ($class, %option) {
         web_port_option => $web_port,
         web_origin => $web_origin,
     }, $class;
+    $self->{presence} = Skynet::Presence->new(server => $self);
     $self->{rpc} = Skynet::RPC->new(
         system => Skynet::RPC::System->new(server => $self),
         account => Skynet::RPC::Account->new(server => $self),
@@ -96,6 +98,10 @@ sub new ($class, %option) {
 
 # Return the event loop.
 sub loop ($self) { $self->{loop} }
+
+# Live presence subscriptions use the existing connection registry.
+sub presence ($self) { $self->{presence} }
+sub _presence_connections ($self) { values %{ $self->{connections} } }
 
 # Return the asynchronous database interface while the server is running.
 sub database ($self) { $self->{database} }
@@ -198,6 +204,8 @@ sub change_game_credentials ($self, $params, $callback) {
     }
 
     $self->{credential_change_pending}{$id} = 1;
+    $self->presence->invalidate_player($id, 0);
+    $self->presence->refresh;
     my $server = $self;
     weaken($server);
     # Retain a settlement callback even if the website request times out.
@@ -211,6 +219,8 @@ sub change_game_credentials ($self, $params, $callback) {
         return unless $server;
         $server->_revoke_game_sessions($id) if !$confirmed || $reply->{ok};
         delete $server->{credential_change_pending}{$id};
+        $server->presence->invalidate_player($id, 1);
+        $server->presence->refresh;
     });
 }
 
@@ -242,6 +252,8 @@ sub remove_character ($self, $params, $callback) {
         }
         delete $server->{character_removal_pending}{$id};
         delete $server->{membership_pending}{$id};
+        $server->presence->invalidate_character($id, 1);
+        $server->presence->refresh;
     });
 }
 
@@ -268,6 +280,8 @@ sub alliance_id ($self, $client) {
 sub begin_membership_change ($self, $id, @others) {
     return 0 if grep { $self->{membership_pending}{$_} } ($id, @others);
     $self->{membership_pending}{$_} = 1 for ($id, @others);
+    $self->presence->invalidate_character($_, 0) for ($id, @others);
+    $self->presence->refresh;
     return 1;
 }
 
@@ -283,6 +297,8 @@ sub finish_membership_change ($self, $id, $reply, $confirmed, $alliance = undef)
     }
     delete $self->{membership_pending}{$id};
     $self->invalidate_standing_access($id);
+    $self->presence->invalidate_character($id, 1);
+    $self->presence->refresh;
 }
 
 # Tell sessions using the standing API to discard cached data and refresh their grants.
@@ -300,6 +316,7 @@ sub record_location ($self, $client, $sector) {
     $client->data->{location} = {
         sector => $sector, updated_at => time, sequence => ++$self->{location_sequence},
     };
+    $self->presence->refresh;
 }
 
 # Read online game characters in one confirmed alliance, collapsing duplicate sessions.
@@ -463,8 +480,10 @@ sub _disconnected ($self, $client) {
     delete $client->data->{identity_pending};
     delete $client->data->{game_session};
     delete $client->data->{location};
+    delete $client->data->{presence_watch};
     $client->data->{player} = undef;
     $client->data->{character} = undef;
+    $self->presence->refresh;
     say "Connection $id closed";
 }
 

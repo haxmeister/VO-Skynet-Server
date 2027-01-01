@@ -72,6 +72,26 @@ sub _perform ($self, $client, $action, $message, @fields) {
             $server->invalidate_standing_access($id) if $server && ($reply->{ok} || !$confirmed);
         };
     }
+    if ($action =~ /\Aalliance\.permission_(?:grant|revoke)\z/ && $params{permission} eq 'presence_read') {
+        return $self->_reply($client, $action, ok => 0, error => 'Identity request pending')
+            if $client->data->{identity_pending};
+        my $server = $self->{server};
+        my $alliance = $server->alliance_id($client);
+        my $id = $params{target_character_id};
+        return $self->_reply($client, $action, ok => 0, error => 'Alliance administrator required')
+            unless defined($alliance) && $character->alliance_admin;
+        return $self->_reply($client, $action, ok => 0, error => 'Administrator permissions are implicit')
+            if $id == $character->id;
+        my $other = $server->active_character($id);
+        return $self->_reply($client, $action, ok => 0, error => 'Target is not a member of this alliance')
+            if $other && (!defined($other->alliance_id) || $other->alliance_id != $alliance);
+        return $self->_reply($client, $action, ok => 0, error => 'Presence access change pending')
+            unless $server->presence->begin_access_change($id, $alliance);
+        weaken($server);
+        $settled = sub ($reply, $confirmed) {
+            $server->presence->finish_access_change($id) if $server;
+        };
+    }
     $self->_request($client, $action, \%params, sub ($target, $result) { return $result }, $settled);
 }
 

@@ -671,11 +671,11 @@ sending connection receives the event before its successful
 
 ## Presence and sightings
 
-These RPCs are for alliance intelligence. They are limited to local
-development, require a logged-in character, and use the server's
-trusted session and membership. The game plugin is not available yet.
+These RPCs are for alliance intelligence. They require a logged-in
+character and use the server's trusted session and membership.
 A game session is a login with `character_name`; it does not prove
-actual VO identity or location.
+actual VO identity or location. The game client supports presence.
+Player sightings remain a separate feature.
 
 An online character has at least one connected **game** session.
 Desktop sessions alone do not count as being online in game.
@@ -747,6 +747,74 @@ An empty alliance snapshot is a successful empty `characters` array.
 The API returns the current snapshot in one reply (no pagination);
 if it exceeds the protocol frame limit, the server returns an error.
 Request a fresh snapshot when needed rather than on every frame.
+
+### presence.subscribe
+
+Start a live presence subscription for the current game character.
+Requires a confirmed alliance and `presence_read`. No parameters.
+A successful game login on a server supporting this RPC includes
+`presence_live: 1` in its result. Older clients can keep using
+`presence.list`; desktop sessions can use that snapshot API too.
+
+```json
+{"action":"presence.subscribe"}
+```
+
+```json
+{"action":"presence.subscribe_result","ok":1,"alliance_id":5,"revision":0,"characters":[{"id":10,"name":"My Pilot","sector":5597,"sector_name":"Odia M-14","system_id":22,"system_name":"Odia","updated_at":1760000000}]}
+```
+
+The reply contains the same rows as `presence.list` plus a revision.
+Replace the local roster with this snapshot. The server checks the
+permission before installing the subscription. Repeating the request
+replaces the subscription. Logout or disconnect ends it.
+
+The server sends changes only to subscribed characters with confirmed
+access to the alliance. There is no polling, and no separate database
+query for each location change.
+
+### presence.changed
+
+A character came online, changed its reported location, or went offline.
+The revision increases by one for each changed row in this subscription's
+alliance roster. Apply only a matching alliance and the next revision.
+Use the character ID as the row key. A gap requires a fresh subscription
+snapshot; discard the old roster until a new snapshot arrives.
+
+```json
+{"action":"presence.changed","alliance_id":5,"revision":1,"character_id":11,"character":{"id":11,"name":"Other Pilot","sector":null,"updated_at":null}}
+```
+
+```json
+{"action":"presence.changed","alliance_id":5,"revision":2,"character_id":11,"character":null}
+```
+
+A null character removes the row. A character whose sector is null is
+still online, but its location is unknown. Multiple game connections
+for one character are combined in the same way as `presence.list`.
+
+### presence.invalidated
+
+The subscription no longer has confirmed access. Discard the entire
+roster immediately, including any pending snapshot from before this
+event. This event contains no alliance or location data.
+
+```json
+{"action":"presence.invalidated","retry":0}
+```
+
+When `retry` is 0, wait for a later invalidation with `retry: 1`.
+When it is 1, request a fresh subscription to check access again.
+
+```json
+{"action":"presence.invalidated","retry":1}
+```
+
+Membership and presence permission changes pause updates while the
+database write is pending. A removed or revoked member cannot keep
+receiving locations. If the new authorization fails, keep the roster
+empty. A later permission or membership change can trigger another
+authorization attempt.
 
 ### sighting.report
 

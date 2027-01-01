@@ -441,21 +441,32 @@ $server->broadcast(
 );
 ```
 
-This keeps permission checks in one place without caching grants or storing
-sighting events in SQLite. Presence snapshots require `presence_read`.
-Sightings require `sighting_report` to send and `sighting_receive` to
-receive. The worker resolves both grants on each report. The main process
-also rechecks recipient alliance membership at delivery time.
+This keeps permission checks in one place. Presence snapshots require
+`presence_read`. Sightings require `sighting_report` to send and
+`sighting_receive` to receive. The worker resolves both sighting grants on
+each report. The main process also rechecks recipient alliance membership
+at delivery time.
 
 Presence locations are stored on the owning game connection. Desktop
 connections do not count as game presence. The server builds alliance
 presence snapshots from active game connections, deduplicating by
 character and preferring the most recent report. Closing the connection
-or logging out removes its location. Sightings use the reporting session's
-last recorded sector and only contain the observed character's name,
-reporting character, location and server timestamp. They are live events,
-not persisted history. Simulated game sessions can exercise these APIs
-in local development; the actual VO plugin still needs implementation.
+or logging out removes its location.
+
+Game clients may subscribe to presence with one worker permission check.
+`Skynet::Presence` keeps a single in-memory roster per watched alliance
+and sends only changed rows or removals, in revision order. Login,
+location updates, logout, disconnect and membership changes refresh the
+roster. No timer or additional database request is needed for each move.
+Game and website edits to `presence_read` pause the target's subscription
+before the write. Membership and credential changes also pause delivery.
+A data-free invalidation clears the client cache and requests fresh
+authorization after settlement. Old pending authorizations cannot
+restore invalidated subscriptions.
+
+Sightings use the reporting session's last recorded sector and only
+contain the observed character's name, reporting character, location and
+server timestamp. They are live events, not persisted history.
 
 RPC category objects may use a weak reference to their owning server. Keep the messaging code in the server rather than adding a separate message bus.
 

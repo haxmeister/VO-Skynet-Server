@@ -412,8 +412,16 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
             # The database rechecks administrator authority and target membership.
             # Standing/warranty access is cached by clients: invalidate on success
             # or uncertain completion, even when the website session has ended.
-            weaken($server);
             my $settled;
+            if ($fields{permission} eq 'presence_read') {
+                return $callback->(_error('Presence access change pending'))
+                    unless $server->presence->begin_access_change($affected_id, $current_alliance);
+                weaken($server);
+                $settled = sub ($reply, $confirmed) {
+                    $server->presence->finish_access_change($affected_id) if $server;
+                };
+            }
+            else { weaken($server) }
             if ($fields{permission} =~ /\A(?:standing_(?:read|write)|warranty_write)\z/) {
                 $settled = sub ($reply, $confirmed) {
                     $server->invalidate_standing_access($affected_id) if $server && ($reply->{ok} || !$confirmed);

@@ -15,19 +15,38 @@ sub rpc_update ($self, $client, $message) {
             || (!ref($sector) && $sector =~ /\A[1-9][0-9]{0,9}\z/ && $sector <= 2147483647));
     $sector = 0 + $sector if defined $sector;
     $self->{server}->record_location($client, $sector);
+    return if $client->is_closed;
     $self->_reply($client, $action, ok => 1, sector => $sector);
 }
 
 # List only online game characters in the requesting character's own alliance.
 sub rpc_list ($self, $client, $message) {
     my $action = 'presence.list';
+    return $self->_reply($client, $action, ok => 0, error => 'Presence access change pending')
+        if $self->{server}->presence->access_pending($client);
     $self->_alliance_request($client, $action, 'presence_read', undef, sub ($target, $authorized) {
+        return { ok => 0, error => 'Presence access change pending' }
+            if $self->{server}->presence->access_pending($target);
         my $alliance = $authorized->{alliance_id};
         my $result = { ok => 1, alliance_id => $alliance,
             characters => $self->{server}->alliance_presence($alliance) };
         return { ok => 0, error => 'Presence result too large' }
             if length(Skynet::Protocol::encode({ action => $action . '_result', %$result })) > Skynet::Protocol::MAX_FRAME;
         return $result;
+    });
+}
+
+# Start a game client's live roster with a permission-checked snapshot.
+sub rpc_subscribe ($self, $client, $message) {
+    my $action = 'presence.subscribe';
+    return unless $self->_require_game($client, $action);
+    my $presence = $self->{server}->presence;
+    my $watch = $presence->watch($client);
+    $presence->refresh;
+    return $self->_reply($client, $action, ok => 0, error => 'Presence access change pending')
+        if $presence->access_pending($client);
+    $self->_alliance_request($client, $action, 'presence_read', undef, sub ($target, $authorized) {
+        return $self->{server}->presence->subscribe($target, $watch, $authorized->{alliance_id});
     });
 }
 
