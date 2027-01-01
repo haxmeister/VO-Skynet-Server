@@ -26,7 +26,8 @@ Keep invitation, removal, role assignment, and role management permissions separ
 
 The first membership milestone permits administrator invitations and removal,
 recipient acceptance or decline, and regular member departure. The
-administrator cannot leave until transfer or disbanding is implemented.
+administrator must transfer administration or explicitly disband the alliance
+if they are its only member.
 Store one nullable alliance ID on the character row, the administrator
 character ID on the alliance row, and invitations in their own table.
 Joining clears the recipient's remaining invitations. Check membership
@@ -87,8 +88,18 @@ only with `asteroid_read`. Never trust alliance IDs supplied by clients.
 Prefer the public record if the same asteroid is also known privately.
 Use the same visibility filter for individual searches, grouped searches,
 and ore summaries. Discard private replies if the connection's identity
-or membership changes during the worker request. Voluntary publication of private data and the handling of data
-when an alliance disbands are later decisions.
+or membership changes during the worker request. Alliance administrators
+can copy missing private scans to the public collection or offer them to
+a different alliance. Only that alliance's
+current administrator can accept the offer. Offers survive a restart and
+copy the current private collection at acceptance. Existing public and
+destination records win; no records are overwritten. A change of source
+administrator cancels pending outgoing offers.
+The last administrator may disband after settling pending offers. They may
+publish missing scans or discard the remaining private collection. The
+worker does the copy and cleanup in one transaction, deletes only that
+alliance's private data and clears the character's membership. Public
+scans and earlier accepted contributions remain.
 
 Collect scans automatically when the game API permits it. Preserve the
 original Flyboy backup during migration. Verify the imported data before

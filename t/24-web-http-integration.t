@@ -379,6 +379,29 @@ is(request('POST', '/api/alliance/leave', { character_id => $creator_id }, %tran
 is(request('POST', '/api/alliance/leave', { character_id => $invitee }, %transfer_http)->{status},
     409, 'new administrator cannot leave');
 
+my %contribution_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.37');
+my $temporary = request('POST', '/api/alliance/create', { character_id => $creator_id,
+    name => 'Temporary Alliance' }, %contribution_http);
+is($temporary->{status}, 201, 'live character creates temporary alliance');
+my $temp_id = $temporary->{body}{result}{alliance}{id};
+my $sender = { character_id => $creator_id, alliance_id => $temp_id };
+my $receiver = { character_id => $invitee, alliance_id => $created_alliance->{id} };
+is(request('POST', '/api/alliance/contribution-offer', { %$sender, name => 'HTTP Alliance' }, %contribution_http)->{status},
+    200, 'HTTP administrator offers scans');
+my $in = request('POST', '/api/alliance/contribution-list', $receiver, %contribution_http)->{body}{result}{offers}[0];
+is($in->{direction}, 'incoming', 'HTTP recipient sees incoming offer');
+is(request('POST', '/api/alliance/contribution-accept', { %$sender, offer_id => $in->{id} }, %contribution_http)->{status},
+    404, 'HTTP sender cannot accept own offer');
+is(request('POST', '/api/alliance/disband', { %$sender, disposition => 'discard' }, %contribution_http)->{status},
+    409, 'HTTP disband does not discard pending offer');
+is(request('POST', '/api/alliance/contribution-accept', { %$receiver, offer_id => $in->{id} }, %contribution_http)->{status},
+    200, 'HTTP recipient administrator accepts');
+is(request('POST', '/api/alliance/disband', { %$sender, disposition => 'discard' }, %contribution_http)->{status},
+    200, 'HTTP sole administrator can disband');
+is($server->active_character($creator_id)->alliance_id, undef, 'live character freed from disbanded alliance');
+is(request('POST', '/api/alliance/status', { character_id => $creator_id }, %contribution_http)->{body}{result}{alliance},
+    undef, 'website sees no alliance');
+
 my %settings_http = (Cookie => $cookie, 'X-Real-IP' => '192.0.2.36');
 my $settings = request('POST', '/api/settings/get', { character_id => $invitee }, %settings_http);
 is($settings->{status}, 200, 'real HTTP settings read succeeds');

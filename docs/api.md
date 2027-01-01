@@ -508,7 +508,9 @@ Only the chosen invitation is removed.
 
 Leave the selected character's current alliance. Regular members only;
 an administrator must first transfer administration to another member
-through the [account website](web-http.md#account-website). No parameters.
+through the [account website](web-http.md#account-website), or disband
+there if they are the sole member. Disbanding and asteroid contributions
+are website-only operations. No parameters for the regular leave action.
 
 ```json
 {"action":"alliance.leave"}

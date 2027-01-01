@@ -153,6 +153,24 @@ my $html = <<'HTML';
         </div>
         <p id="alliance-admin-notice" hidden>Transfer administration to another member before leaving.</p>
       </section>
+      <section id="alliance-contributions" class="section-heading" hidden>
+        <h2>Asteroid contributions</h2>
+        <p>Share missing asteroid discoveries without changing either collection's existing scans. Offers copy the current private collection when accepted.</p>
+        <button type="button" id="alliance-contribute-public" class="secondary">Contribute to public collection</button>
+        <form id="alliance-contribution-form" method="post" action="/api/alliance/contribution-offer">
+          <label>Receiving alliance name<input name="name" required maxlength="64" autocomplete="off"></label>
+          <button type="submit">Offer asteroid data</button>
+        </form>
+        <p id="alliance-contribution-status" role="status"></p>
+        <div id="alliance-contribution-list" class="alliance-list"></div>
+      </section>
+      <section id="alliance-disband-controls" class="section-heading" hidden>
+        <h2>Disband alliance</h2>
+        <p>You are the only member. Disbanding removes the alliance, its private scans, standings, warranties and invitations permanently. Public data and previously accepted contributions remain.</p>
+        <p>To contribute privately to another alliance, send an offer above and wait for acceptance before disbanding. Resolve pending offers first.</p>
+        <button type="button" id="alliance-disband-public" class="danger">Disband and publish scans</button>
+        <button type="button" id="alliance-disband-discard" class="danger">Disband and discard private scans</button>
+      </section>
       <section id="alliance-invitations" class="section-heading" hidden>
         <h2>Invitations</h2>
         <p id="invitation-status" role="status"></p>
@@ -521,6 +539,11 @@ function clearAllianceControls() {
   byId('alliance-own-permission-list').replaceChildren();
   byId('alliance-leave-controls').hidden = true;
   byId('alliance-admin-notice').hidden = true;
+  byId('alliance-contributions').hidden = true;
+  byId('alliance-contribution-status').textContent = '';
+  byId('alliance-contribution-list').replaceChildren();
+  byId('alliance-contribution-form').reset();
+  byId('alliance-disband-controls').hidden = true;
   byId('alliance-invitations').hidden = true;
   byId('alliance-invite-section').hidden = true;
   byId('alliance-extra-status').hidden = true;
@@ -708,7 +731,12 @@ function allianceError(error) {
     'Character is not in an alliance', 'Cannot remove the administrator',
     'Cannot transfer administration to yourself',
     'Administrator cannot leave until administration is transferred',
-    'Invalid permission', 'Unknown alliance permission', 'Administrator permissions are implicit'
+    'Invalid permission', 'Unknown alliance permission', 'Administrator permissions are implicit',
+    'Alliance membership changed; refresh', 'Target alliance not found',
+    'Cannot contribute to your own alliance', 'Contribution offer already pending',
+    'Contribution offer not found', 'Transfer administration before disbanding',
+    'Resolve pending contribution offers before disbanding', 'Invalid disband disposition',
+    'Alliance name must be nonblank and at most 64 characters'
   ];
   if (allowed.includes(error.detail)) return error.detail + '.';
   return 'Alliance request could not be confirmed. Refresh before trying again.';
@@ -802,6 +830,68 @@ async function changePermission(member, permission, grant) {
   }
 }
 
+// Contributions and disbanding use the alliance ID shown to the user.
+async function changeContribution(action, fields, prompt, success) {
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  if (!character || character.alliance_id == null || !window.confirm(prompt)) return;
+  message();
+  try {
+    const result = await api('/api/alliance/' + action, {
+      character_id: selectedCharacter, alliance_id: character.alliance_id, ...fields
+    });
+    if (await readAccount({ expired: true, panel: 'alliance' })) {
+      message(typeof success === 'function' ? success(result) : success);
+    }
+  } catch (error) {
+    await allianceFailure(error, true);
+  }
+}
+
+async function loadContributions(alliance) {
+  byId('alliance-contributions').hidden = false;
+  try {
+    const result = await api('/api/alliance/contribution-list', {
+      character_id: selectedCharacter, alliance_id: alliance.id
+    });
+    const list = byId('alliance-contribution-list');
+    for (const offer of result.offers) {
+      const incoming = offer.direction === 'incoming';
+      const label = (incoming ? 'From ' + offer.source_name : 'To ' + offer.target_name)
+        + ' — ' + offer.state + (offer.state === 'accepted' ? ' (' + offer.copied + ' new scans copied)' : '');
+      const buttons = [];
+      if (offer.state === 'pending') {
+        if (incoming) {
+          buttons.push(allianceButton('Accept data', () => changeContribution('contribution-accept', { offer_id: offer.id },
+            'Accept asteroid data from ' + offer.source_name + '? Existing scans will not be overwritten.',
+            result => result.copied + ' new asteroid scans contributed.')));
+          buttons.push(allianceButton('Decline', () => changeContribution('contribution-decline', { offer_id: offer.id },
+            'Decline the offer from ' + offer.source_name + '?', 'Contribution declined.'), true));
+        } else {
+          buttons.push(allianceButton('Cancel offer', () => changeContribution('contribution-cancel', { offer_id: offer.id },
+            'Cancel the offer to ' + offer.target_name + '?', 'Contribution cancelled.'), true));
+        }
+      }
+      list.append(allianceRow(label, ...buttons));
+    }
+    byId('alliance-contribution-status').textContent = result.offers.length ? '' : 'No contribution offers.';
+  } catch (error) {
+    if (error.status === 401) throw error;
+    byId('alliance-contribution-status').textContent = 'Contribution offers could not be loaded. Refresh to try again.';
+  }
+}
+
+function disbandAlliance(disposition) {
+  const character = characterContexts.find(entry => String(entry.id) === selectedCharacter);
+  if (!character) return;
+  const warning = disposition === 'public'
+    ? 'Missing discoveries will become public and cannot be made private again.'
+    : 'Any private scans not already contributed will be permanently lost.';
+  return changeContribution('disband', { disposition },
+    'Permanently disband ' + character.alliance_name + '? ' + warning
+    + ' Standings, warranties, permissions and invitations will be deleted.',
+    result => disposition === 'public' ? 'Alliance disbanded. ' + result.copied + ' new public scans.' : 'Alliance disbanded.');
+}
+
 function renderRoster(result) {
   const admin = result.alliance.role === 'administrator';
   const list = byId('alliance-member-list');
@@ -819,7 +909,8 @@ function renderRoster(result) {
     list.append(allianceRow(characterLabel(member, '', description), ...buttons));
   }
   byId('alliance-leave-controls').hidden = admin;
-  byId('alliance-admin-notice').hidden = !admin;
+  byId('alliance-admin-notice').hidden = !admin || result.members.length === 1;
+  byId('alliance-disband-controls').hidden = !admin || result.members.length !== 1;
   byId('alliance-roster').hidden = false;
   if (admin) {
     if (permissionEditor && permissionEditor.characterId === selectedCharacter
@@ -883,6 +974,7 @@ async function loadAlliance() {
     }
     renderRoster(result);
     byId('alliance-invite-section').hidden = !result.alliance.permissions.includes('invite');
+    if (result.alliance.role === 'administrator') await loadContributions(result.alliance);
   } catch (error) {
     if (error.status === 401) throw error;
     byId('alliance-extra-status').textContent = 'Alliance details could not be loaded. Refresh to try again.';
@@ -1487,6 +1579,15 @@ byId('alliance-permission-close').addEventListener('click', () => {
   byId('alliance-permission-list').replaceChildren();
 });
 byId('alliance-leave').addEventListener('click', () => run(() => changeMembership('leave')));
+byId('alliance-contribute-public').addEventListener('click', () => run(() =>
+  changeContribution('contribute-public', {}, 'Make missing private asteroid discoveries public? This cannot be undone.',
+    result => result.copied + ' new public asteroid scans contributed.')));
+byId('alliance-disband-public').addEventListener('click', () => run(() => disbandAlliance('public')));
+byId('alliance-disband-discard').addEventListener('click', () => run(() => disbandAlliance('discard')));
+submit(byId('alliance-contribution-form'), fields => run(() =>
+  changeContribution('contribution-offer', { name: fields.name }, 'Offer the private asteroid collection to ' + fields.name
+    + '? The receiving administrator must accept before any data is copied.', 'Contribution offer sent.')));
+
 byId('refresh-alliance').addEventListener('click', () => run(async () => {
   message();
   await readAccount({ expired: true, panel: 'alliance' });

@@ -33,6 +33,7 @@ let globalAdmin = 0, failAdminList = 0;
 const adminCharacters = [{ id: 11, player_id: 7, name: "Test Pilot", vo_character_id: null, retired_at: null }];
 let invitations = [{ id: 21, alliance_id: 7, alliance_name: "Other Alliance", invited_by: "Other Pilot" }];
 let traderInvitations = [];
+let contributions = [];
 const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
 
 (async () => {
@@ -145,6 +146,34 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
           .map(entry => ({ id: entry.id, name: entry.name, role: entry.alliance_role,
             ...(character.alliance_role === 'administrator' ? { permissions: entry.alliance_role === 'administrator'
               ? allPermissions : (entry.permissions || []) } : {}) })) });
+      }
+      if (path === '/api/alliance/contribution-list') {
+        const actor = characters.find(entry => String(entry.id) === fields.character_id);
+        assert.equal(actor.alliance_role, 'administrator');
+        assert.equal(fields.alliance_id, actor.alliance_id);
+        return answer(200, { offers: contributions.filter(offer =>
+          offer.source_name === actor.alliance_name || offer.target_name === actor.alliance_name).map(offer => ({
+            ...offer, direction: offer.source_name === actor.alliance_name ? 'outgoing' : 'incoming'
+          })) });
+      }
+      if (path === '/api/alliance/contribution-offer') {
+        assert.deepEqual(fields, { character_id: '12', alliance_id: 6, name: 'ITO' });
+        contributions = [{ id: 41, state: 'pending', copied: 0, source_name: 'Traders', target_name: 'ITO' }];
+        return answer(200);
+      }
+      if (path === '/api/alliance/contribution-accept') {
+        assert.equal(fields.character_id, '11');
+        assert.equal(fields.offer_id, 41);
+        contributions[0].state = 'accepted';
+        contributions[0].copied = 3;
+        return answer(200, { copied: 3 });
+      }
+      if (path === '/api/alliance/disband') {
+        assert.deepEqual(fields, { character_id: '12', alliance_id: 6, disposition: 'discard' });
+        assert.equal(contributions[0].state, 'accepted');
+        Object.assign(characters.find(entry => entry.id === 12), { alliance_id: null, alliance_name: null, alliance_role: null });
+        contributions = [];
+        return answer(200, { copied: 0 });
       }
       if (path === '/api/alliance/permission-grant' || path === '/api/alliance/permission-revoke') {
         assert.deepEqual(fields, { character_id: '11', target_character_id: 13, permission: 'invite' });
@@ -557,6 +586,30 @@ const allPermissions = ['invite', 'asteroid_read', 'standing_read'];
     assert.equal(await page.locator('#alliance-create-form').isVisible(), false);
     await page.locator('#nav-characters').click();
     await text('#character-alliance', 'Traders');
+    await page.locator('#nav-alliance').click();
+    await visible(page.locator('#alliance-disband-controls'));
+    await fill('#alliance-contribution-form', { name: 'ITO' });
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#alliance-contribution-form button[type=submit]').click();
+    await text('#notice', 'Contribution offer sent');
+    await text('#alliance-contribution-list', 'To ITO — pending');
+    assert.equal(await page.locator('#alliance-contribution-list').getByRole('button', { name: 'Accept data' }).count(), 0);
+    await page.locator('#character-select').selectOption('11');
+    await text('#alliance-contribution-list', 'From Traders — pending');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#alliance-contribution-list').getByRole('button', { name: 'Accept data' }).click();
+    await text('#notice', '3 new asteroid scans contributed');
+    await page.locator('#character-select').selectOption('12');
+    await text('#alliance-contribution-list', 'accepted (3 new scans copied)');
+    const beforeDisband = writes;
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.locator('#alliance-disband-discard').click();
+    assert.equal(writes, beforeDisband, 'cancelled disband sends no request');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#alliance-disband-discard').click();
+    await text('#notice', 'Alliance disbanded');
+    await text('#alliance-name', 'No alliance');
+    assert.equal(await page.locator('#alliance-contributions').isVisible(), false);
     await page.locator('#nav-account').click();
     await visible(page.locator('#account'));
     await text('#pending-email', valid.email);

@@ -47,6 +47,22 @@ sub create_permissions_schema ($class, $dbh) {
     });
 }
 
+# Store offers until the receiving administrator accepts or declines them.
+sub create_contribution_schema ($class, $dbh) {
+    $dbh->do(q{
+        CREATE TABLE alliance_asteroid_offers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+            target_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+            state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'accepted', 'declined', 'cancelled')),
+            copied INTEGER NOT NULL DEFAULT 0,
+            CHECK (source_id <> target_id),
+            UNIQUE (source_id, target_id)
+        )
+    });
+    $dbh->do('CREATE INDEX asteroid_offers_target ON alliance_asteroid_offers(target_id)');
+}
+
 # Give existing ordinary members a newly introduced default permission once.
 sub seed_member_permission ($class, $dbh, $permission) {
     $dbh->do(q{
@@ -289,6 +305,147 @@ sub leave ($self, $p) {
     });
 }
 
+# Verify current ownership, administrator authority and the alliance shown
+# when the website asked for confirmation. Never act on a different alliance.
+sub _contribution_admin ($self, $p) {
+    my $member = $self->_member($p);
+    return ($self->_error('Alliance administrator required')) unless $self->_admin($member);
+    return ($self->_error('Alliance membership changed; refresh'))
+        unless defined($p->{alliance_id}) && $p->{alliance_id} == $member->{alliance_id};
+    return (undef, $member);
+}
+
+# Copy complete ore maps only for missing rocks. Public rocks already count
+# as known to every alliance. The caller owns the transaction.
+sub _copy_asteroids ($self, $source, $destination) {
+    my $dbh = $self->{dbh};
+    $dbh->do(q{
+        CREATE TEMP TABLE skynet_contribution AS
+        SELECT a.id, a.sector, a.object_id FROM asteroids a
+        WHERE a.alliance_id = ? AND NOT EXISTS (
+            SELECT 1 FROM asteroids d WHERE d.sector = a.sector
+                AND d.object_id = a.object_id AND d.alliance_id IS NULL
+        ) AND NOT EXISTS (
+            SELECT 1 FROM asteroids d WHERE d.sector = a.sector
+                AND d.object_id = a.object_id AND d.alliance_id = ?
+        )
+    }, undef, $source, $destination);
+    my ($count) = $dbh->selectrow_array('SELECT count(*) FROM skynet_contribution');
+    $dbh->do(q{
+        INSERT INTO asteroids (sector, object_id, alliance_id)
+        SELECT sector, object_id, ? FROM skynet_contribution
+    }, undef, $destination);
+    # Use the appropriate partial index rather than searching all asteroids.
+    my $owner = defined($destination) ? 'd.alliance_id = ?' : 'd.alliance_id IS NULL';
+    $dbh->do(qq{
+        INSERT INTO asteroid_ores (asteroid_id, ore, percentage)
+        SELECT d.id, o.ore, o.percentage FROM skynet_contribution c
+        JOIN asteroid_ores o ON o.asteroid_id = c.id
+        JOIN asteroids d ON d.sector = c.sector AND d.object_id = c.object_id
+            AND $owner
+    }, undef, defined($destination) ? ($destination) : ());
+    $dbh->do('DROP TABLE skynet_contribution');
+    return 0 + $count;
+}
+
+sub contribute_public ($self, $p) {
+    return $self->_transaction(sub {
+        my ($error, $member) = $self->_contribution_admin($p);
+        return $error if $error;
+        return $self->_ok(copied => $self->_copy_asteroids($member->{alliance_id}, undef));
+    });
+}
+
+# Only administrators of the two alliances may see their offers.
+sub contribution_list ($self, $p) {
+    my ($error, $member) = $self->_contribution_admin($p);
+    return $error if $error;
+    my $id = $member->{alliance_id};
+    my $offers = $self->{dbh}->selectall_arrayref(q{
+        SELECT o.id, o.state, o.copied, s.name AS source_name, t.name AS target_name,
+            CASE WHEN o.source_id = ? THEN 'outgoing' ELSE 'incoming' END AS direction
+        FROM alliance_asteroid_offers o
+        JOIN alliances s ON s.id = o.source_id
+        JOIN alliances t ON t.id = o.target_id
+        WHERE o.source_id = ? OR o.target_id = ?
+        ORDER BY o.state <> 'pending', o.id DESC
+    }, { Slice => {} }, $id, $id, $id);
+    return $self->_ok(offers => $offers);
+}
+
+# A pending offer grants no read or write access to either alliance.
+sub contribution_offer ($self, $p) {
+    return $self->_transaction(sub {
+        my ($error, $member) = $self->_contribution_admin($p);
+        return $error if $error;
+        my $source = $member->{alliance_id};
+        my $dbh = $self->{dbh};
+        my ($target) = $dbh->selectrow_array('SELECT id FROM alliances WHERE name = ?', undef, $p->{name});
+        return $self->_error('Target alliance not found') unless defined $target;
+        return $self->_error('Cannot contribute to your own alliance') if $target == $source;
+        my ($state) = $dbh->selectrow_array(q{
+            SELECT state FROM alliance_asteroid_offers WHERE source_id = ? AND target_id = ?
+        }, undef, $source, $target);
+        return $self->_error('Contribution offer already pending') if defined($state) && $state eq 'pending';
+        # A new offer must have a new ID. A stale acceptance can never
+        # accept a replacement offer.
+        $dbh->do('DELETE FROM alliance_asteroid_offers WHERE source_id = ? AND target_id = ?', undef, $source, $target);
+        $dbh->do('INSERT INTO alliance_asteroid_offers (source_id, target_id) VALUES (?, ?)', undef, $source, $target);
+        return $self->_ok();
+    });
+}
+
+sub _resolve_contribution ($self, $p, $state) {
+    return $self->_transaction(sub {
+        my ($error, $member) = $self->_contribution_admin($p);
+        return $error if $error;
+        my $id = $member->{alliance_id};
+        my $dbh = $self->{dbh};
+        my $offer = $dbh->selectrow_hashref(q{
+            SELECT source_id, target_id FROM alliance_asteroid_offers WHERE id = ? AND state = 'pending'
+        }, undef, $p->{offer_id});
+        return $self->_error('Contribution offer not found') unless $offer
+            && $id == ($state eq 'cancelled' ? $offer->{source_id} : $offer->{target_id});
+        my $copied = $state eq 'accepted'
+            ? $self->_copy_asteroids($offer->{source_id}, $offer->{target_id}) : 0;
+        $dbh->do('UPDATE alliance_asteroid_offers SET state = ?, copied = ? WHERE id = ?',
+            undef, $state, $copied, $p->{offer_id});
+        return $self->_ok(copied => $copied);
+    });
+}
+
+sub contribution_accept ($self, $p) { return $self->_resolve_contribution($p, 'accepted') }
+sub contribution_decline ($self, $p) { return $self->_resolve_contribution($p, 'declined') }
+sub contribution_cancel ($self, $p) { return $self->_resolve_contribution($p, 'cancelled') }
+
+# Disband only a sole-member alliance. Publication and cleanup must either
+# both succeed or both roll back. Never delete a public asteroid record.
+sub disband ($self, $p) {
+    return $self->_transaction(sub {
+        my ($error, $member) = $self->_contribution_admin($p);
+        return $error if $error;
+        return $self->_error('Invalid disband disposition')
+            unless defined($p->{disposition}) && $p->{disposition} =~ /\A(?:public|discard)\z/;
+        my $dbh = $self->{dbh};
+        my $id = $member->{alliance_id};
+        my ($others) = $dbh->selectrow_array('SELECT count(*) FROM characters WHERE alliance_id = ? AND id <> ?',
+            undef, $id, $member->{id});
+        return $self->_error('Transfer administration before disbanding') if $others;
+        my ($pending) = $dbh->selectrow_array(q{
+            SELECT count(*) FROM alliance_asteroid_offers
+            WHERE state = 'pending' AND (source_id = ? OR target_id = ?)
+        }, undef, $id, $id);
+        return $self->_error('Resolve pending contribution offers before disbanding') if $pending;
+        my $copied = $p->{disposition} eq 'public' ? $self->_copy_asteroids($id, undef) : 0;
+        $dbh->do('DELETE FROM asteroids WHERE alliance_id = ?', undef, $id);
+        $dbh->do('DELETE FROM alliance_invitations WHERE alliance_id = ?', undef, $id);
+        $dbh->do('UPDATE characters SET alliance_id = NULL WHERE id = ?', undef, $member->{id});
+        # Cascades remove alliance standings, warranties, grants and offers.
+        $dbh->do('DELETE FROM alliances WHERE id = ?', undef, $id);
+        return $self->_ok(alliance => undef, members => [], copied => $copied);
+    });
+}
+
 # Allow only the administrator to remove another member of that same alliance.
 sub remove ($self, $p) {
     return $self->_transaction(sub {
@@ -318,6 +475,9 @@ sub transfer ($self, $p) {
         }, undef, $target_id, $alliance_id);
         return $self->_error('Target is not a member of this alliance') unless defined $target;
         $dbh->do('UPDATE alliances SET admin_character_id = ? WHERE id = ?', undef, $target_id, $alliance_id);
+        # The new administrator must explicitly offer any private data.
+        $dbh->do(q{UPDATE alliance_asteroid_offers SET state = 'cancelled'
+            WHERE source_id = ? AND state = 'pending'}, undef, $alliance_id);
         # The new administrator has implicit authority. The former administrator
         # receives the same default grants as any newly joined member.
         $self->_clear_permissions($alliance_id, $_) for ($member->{id}, $target_id);

@@ -191,6 +191,29 @@ settles, even if the website session ends or the request times out.
 An uncertain result invalidates both characters' cached membership.
 The operation is not exposed on the game port.
 
+## Asteroid contributions and disbanding
+
+Only the current alliance administrator may contribute private scans.
+The website can publish missing records immediately or offer them to a
+different alliance by its exact name. The recipient's administrator
+must accept the offer. Both administrators can see its status. The
+recipient may decline and the sender may cancel a pending offer.
+
+Acceptance copies the source's current private collection, skipping
+rocks already present in the public or recipient collection. The source
+keeps its records. A new offer receives a new ID; a stale acceptance
+cannot accept a replacement offer. Transferring source administration
+cancels pending outgoing offers.
+
+Only the last member may disband. They must resolve pending offers first.
+The administrator chooses to publish or discard the remaining private
+scans. To donate privately before disbanding, send an offer and wait
+until it is accepted, then disband. The disband operation is atomic and
+pauses live membership using the same settlement path as regular leave.
+Public data and previously accepted contributions are not deleted.
+Standings, warranties, permissions, invitations and offer rows belonging
+to the disbanded alliance are removed. The character and account remain.
+
 ## Skynet administration
 
 A Skynet administrator is a website account, not a character or an

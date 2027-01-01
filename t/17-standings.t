@@ -37,6 +37,7 @@ $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version=9');
 $db->disconnect;
 
@@ -241,7 +242,7 @@ is(call($founder, 'standing.list')->{revision}, $revision, 'revision persisted')
 is(call($other, 'standing.get', vo_character_id => 9001)->{record}{standing}, 'ally', 'independent standing persisted');
 $server->stop;
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
-is($db->selectrow_array('PRAGMA user_version'), 22, 'v9 migrated to v22');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'v9 migrated to v23');
 is_deeply($db->selectall_arrayref('PRAGMA foreign_key_check'), [], 'migration and edits preserve integrity');
 $db->disconnect;
 done_testing;

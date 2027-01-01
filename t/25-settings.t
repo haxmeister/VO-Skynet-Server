@@ -168,6 +168,7 @@ $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version = 14');
 $db->disconnect;
 $server = Skynet::Server->new(port => 0, database_path => $path);
@@ -178,7 +179,7 @@ is_deeply(web_call('settings_get', $owner, { character_id => $miner_id })->{resu
     character_id => $miner_id, account => $account_defaults, character => $character_defaults,
 }, 'v14 migration preserves account and character and supplies defaults');
 $db = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1 });
-is($db->selectrow_array('PRAGMA user_version'), 22, 'v14 marked as migrated');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'v14 marked as migrated');
 $db->disconnect;
 $server->stop;
 done_testing;

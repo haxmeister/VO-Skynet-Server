@@ -36,13 +36,14 @@ ok($alliances->invite({%leader, target_character_id => $member})->{ok}, 'invited
 # Recreate v21 from actual records. Only the new columns are absent.
 $database->do('ALTER TABLE characters DROP COLUMN faction_id');
 $database->do('ALTER TABLE characters DROP COLUMN guild_tag');
+$database->do('DROP TABLE alliance_asteroid_offers');
 $database->do('PRAGMA user_version = 21');
 $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $database = $worker->{dbh};
 $accounts = $worker->{accounts};
 $alliances = $worker->{alliances};
-is($database->selectrow_array('PRAGMA user_version'), 22, 'v21 migrated');
+is($database->selectrow_array('PRAGMA user_version'), 23, 'v21 migrated');
 my $unknown = $accounts->web_characters({player_id => $owner})->{result}{characters}[0];
 is($unknown->{id}, $leader, 'existing character preserved');
 ok(!exists $unknown->{faction_id} && !exists $unknown->{guild_tag}, 'nothing guessed for legacy records');

@@ -146,6 +146,32 @@ use Skynet::Web::HTTP;
         return $cb->({ ok => 0, error => 'Target is not a member of this alliance' }) if $params->{target_character_id} == 99;
         $cb->({ ok => 1, result => { alliance => { private => 'secret' }, members => [] } });
     }
+    sub alliance_contribution_list ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { offers => [{ id => 7, state => 'pending', copied => 0,
+            source_name => 'ITO', target_name => 'Traders', direction => 'outgoing', player_id => 99 }] } });
+    }
+    sub alliance_contribution_offer ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub alliance_contribution_accept ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Contribution offer not found' }) if $params->{offer_id} == 99;
+        $cb->({ ok => 1, result => { copied => 5, private => 'secret' } });
+    }
+    sub alliance_contribution_decline ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub alliance_contribution_cancel ($self, $token, $params, $cb) {
+        $cb->({ ok => 1, result => { private => 'secret' } });
+    }
+    sub alliance_contribute_public ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} == 12;
+        $cb->({ ok => 1, result => { copied => 5, private => 'secret' } });
+    }
+    sub alliance_disband ($self, $token, $params, $cb) {
+        return $cb->({ ok => 0, error => 'Resolve pending contribution offers before disbanding' }) if $params->{alliance_id} == 99;
+        return $cb->({ ok => 0, error => 'Invalid disband disposition' }) if $params->{disposition} ne 'public';
+        $cb->({ ok => 1, result => { copied => 5, private => 'secret' } });
+    }
     sub alliance_permission_grant ($self, $token, $params, $cb) {
         return $cb->({ ok => 0, error => 'Alliance administrator required' }) if $params->{character_id} != 11;
         return $cb->({ ok => 0, error => 'Administrator permissions are implicit' }) if $params->{target_character_id} == 11;
@@ -487,6 +513,40 @@ for my $case ([12, 11, 403], [11, 11, 409], [11, 99, 404]) {
     is(status(request(path => '/api/alliance/transfer',
         body => Skynet::Protocol::encode({ character_id => $actor, target_character_id => $target }),
         headers => \%transfer_headers)), $expected, 'transfer error mapped');
+}
+my %contribution_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.37');
+my %identity = (character_id => 11, alliance_id => 5);
+for my $case (
+    ['contribution-list', { %identity }, { offers => [{ id => 7, state => 'pending', copied => 0,
+        source_name => 'ITO', target_name => 'Traders', direction => 'outgoing' }] }],
+    ['contribution-offer', { %identity, name => 'Traders' }, {}],
+    ['contribution-accept', { %identity, offer_id => 7 }, { copied => 5 }],
+    ['contribution-decline', { %identity, offer_id => 7 }, {}],
+    ['contribution-cancel', { %identity, offer_id => 7 }, {}],
+    ['contribute-public', { %identity }, { copied => 5 }],
+    ['disband', { %identity, disposition => 'public' }, { copied => 5 }],
+) {
+    my ($route, $fields, $result) = @$case;
+    my $path = "/api/alliance/$route";
+    my $body = Skynet::Protocol::encode($fields);
+    is(status(request(path => $path, body => $body, headers => { 'X-Real-IP' => '192.0.2.37' })), 401, "$route requires session");
+    is(status(request(path => $path, body => $body, headers => { %contribution_headers, Origin => 'https://other.test' })),
+        403, "$route denies foreign origin");
+    is(status(request(path => $path, body => Skynet::Protocol::encode({ %$fields, player_id => 99 }),
+        headers => \%contribution_headers)), 400, "$route rejects forged owner");
+    my $reply = request(path => $path, body => $body, headers => \%contribution_headers);
+    is(status($reply), 200, "$route succeeds");
+    is_deeply(Skynet::Protocol::decode($reply->{reply}{body})->{result}, $result, "$route safe response");
+}
+for my $case (
+    ['contribution-accept', { %identity, offer_id => 99 }, 404],
+    ['contribute-public', { %identity, character_id => 12 }, 403],
+    ['disband', { %identity, alliance_id => 99, disposition => 'public' }, 409],
+    ['disband', { %identity, disposition => 'invalid' }, 400],
+) {
+    my ($route, $fields, $expected) = @$case;
+    is(status(request(path => "/api/alliance/$route", body => Skynet::Protocol::encode($fields),
+        headers => \%contribution_headers)), $expected, "$route error mapped");
 }
 my %settings_headers = (Cookie => $old, 'X-Real-IP' => '192.0.2.36');
 for my $case (

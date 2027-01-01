@@ -65,13 +65,14 @@ $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version = 15');
 $worker->close;
 rejected($path, 'grant', 'WebOwner');
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 22, 'v15 migrated to v22');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'v15 migrated to v23');
 is($accounts->web_details({ player_id => $id })->{result}{is_admin}, 0,
     'existing website account remains an ordinary player');
 is($accounts->login_web({ username => 'WebOwner', password => $signup{web_password} })->{result}{player_id},

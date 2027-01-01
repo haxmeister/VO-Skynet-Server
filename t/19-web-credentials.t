@@ -34,13 +34,14 @@ $dbh->do('DROP INDEX characters_legacy_name');
 $dbh->do('ALTER TABLE characters DROP COLUMN retired_at');
 $dbh->do('DROP INDEX characters_vo_id');
 $dbh->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$dbh->do('DROP TABLE alliance_asteroid_offers');
 $dbh->do('PRAGMA user_version = 11');
 $dbh->disconnect;
 
 my $worker = Skynet::Database::Worker->new($path);
 $dbh = $worker->{dbh};
 $accounts = Skynet::Database::Account->new($dbh);
-is($dbh->selectrow_array('PRAGMA user_version'), 22, 'version 11 migrated to 22');
+is($dbh->selectrow_array('PRAGMA user_version'), 23, 'version 11 migrated to 23');
 is($dbh->selectrow_array('SELECT count(*) FROM player_web_credentials'), 0,
     'migration grants no website ownership to existing game accounts');
 is($dbh->selectrow_array('SELECT password_hash FROM players WHERE id = ?', undef, $id),

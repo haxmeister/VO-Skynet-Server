@@ -40,12 +40,13 @@ $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version = 16');
 $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 22, 'migrated version 16 to 22');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'migrated version 16 to 23');
 is_deeply($db->selectall_arrayref('SELECT vo_character_id FROM characters ORDER BY id'), [[undef], [undef]],
     'no identity guessed from names');
 
@@ -78,12 +79,13 @@ is($worker->{settings}->get({ player_id => $admin, character_id => $id })->{resu
 $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('CREATE UNIQUE INDEX characters_v17_name ON characters(player_id, name)');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version = 17');
 $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $db = $worker->{dbh};
 $accounts = $worker->{accounts};
-is($db->selectrow_array('PRAGMA user_version'), 22, 'v17 upgrades to v22');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'v17 upgrades to v23');
 is($db->selectrow_array('SELECT vo_character_id FROM characters WHERE id = ?', undef, $id), 12345,
     'v17 link remains after schema rebuild');
 is($db->selectrow_array('SELECT admin_character_id FROM alliances WHERE id = ?', undef, $alliance_id), $id,

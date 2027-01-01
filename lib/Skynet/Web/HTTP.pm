@@ -187,7 +187,8 @@ sub _failure ($tx, $action, $reply) {
             if $error eq 'Character not found' || $error eq 'Character not found on this account';
         return _error($tx, 404, $error)
             if $error eq 'Invitation not found' || $error eq 'Target character not found'
-            || $error eq 'Target is not a member of this alliance';
+            || $error eq 'Target is not a member of this alliance'
+            || $error eq 'Target alliance not found' || $error eq 'Contribution offer not found';
         return _error($tx, 403, $error)
             if $error eq 'Alliance invitation permission required' || $error eq 'Alliance administrator required';
         return _error($tx, 409, $error)
@@ -198,13 +199,20 @@ sub _failure ($tx, $action, $reply) {
             || $error eq 'Character is not in an alliance' || $error eq 'Cannot remove the administrator'
             || $error eq 'Administrator cannot leave until administration is transferred'
             || $error eq 'Administrator permissions are implicit'
-            || $error eq 'Cannot transfer administration to yourself';
+            || $error eq 'Cannot transfer administration to yourself'
+            || $error eq 'Alliance membership changed; refresh'
+            || $error eq 'Cannot contribute to your own alliance'
+            || $error eq 'Contribution offer already pending'
+            || $error eq 'Transfer administration before disbanding'
+            || $error eq 'Resolve pending contribution offers before disbanding';
         return _error($tx, 400, $error)
             if $error eq 'Invalid character ID'
             || $error eq 'Alliance name must be nonblank and at most 64 characters'
             || $error eq 'Character name required'
             || $error eq 'Invalid target_character_id' || $error eq 'Invalid invitation_id'
-            || $error eq 'Invalid permission' || $error eq 'Unknown alliance permission';
+            || $error eq 'Invalid permission' || $error eq 'Unknown alliance permission'
+            || $error eq 'Invalid alliance_id' || $error eq 'Invalid offer_id'
+            || $error eq 'Invalid disband disposition';
         return _error($tx, 503, 'Alliance request could not be confirmed; refresh before retrying');
     }
     return _error($tx, 401, 'Invalid username or password') if $action eq 'login';
@@ -318,6 +326,19 @@ sub _complete ($self, $tx, $action, $old_token, $reply) {
         my $invitation = $result->{invitation};
         $safe{invitation} = { map { $_ => $invitation->{$_} } qw(id alliance_id character_id) };
     }
+    elsif ($action eq 'alliance_contribution_list') {
+        $safe{offers} = [map {
+            my $offer = $_;
+            +{ map { $_ => $offer->{$_} } qw(id state copied source_name target_name direction) }
+        } @{ $result->{offers} }];
+    }
+    elsif ($action eq 'alliance_disband' || $action eq 'alliance_contribute_public'
+        || $action eq 'alliance_contribution_accept') {
+        $safe{copied} = 0 + $result->{copied};
+    }
+    elsif ($action =~ /\Aalliance_contribution_(?:offer|decline|cancel)\z/) {
+        # Acknowledgement only.
+    }
     elsif ($action eq 'alliance_decline' || $action eq 'alliance_leave' || $action eq 'alliance_remove' || $action eq 'alliance_transfer'
         || $action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') {
         # Acknowledgement only.
@@ -373,6 +394,13 @@ sub handle ($self, $tx, $req) {
         '/api/alliance/leave' => ['POST', 'alliance_leave'],
         '/api/alliance/remove' => ['POST', 'alliance_remove'],
         '/api/alliance/transfer' => ['POST', 'alliance_transfer'],
+        '/api/alliance/disband' => ['POST', 'alliance_disband'],
+        '/api/alliance/contribute-public' => ['POST', 'alliance_contribute_public'],
+        '/api/alliance/contribution-list' => ['POST', 'alliance_contribution_list'],
+        '/api/alliance/contribution-offer' => ['POST', 'alliance_contribution_offer'],
+        '/api/alliance/contribution-accept' => ['POST', 'alliance_contribution_accept'],
+        '/api/alliance/contribution-decline' => ['POST', 'alliance_contribution_decline'],
+        '/api/alliance/contribution-cancel' => ['POST', 'alliance_contribution_cancel'],
         '/api/alliance/permission-grant' => ['POST', 'alliance_permission_grant'],
         '/api/alliance/permission-revoke' => ['POST', 'alliance_permission_revoke'],
         '/api/account/register' => ['POST', 'register'],
@@ -427,6 +455,10 @@ sub handle ($self, $tx, $req) {
             : ($action eq 'alliance_invite' || $action eq 'alliance_remove' || $action eq 'alliance_transfer') ? qw(character_id target_character_id)
             : ($action eq 'alliance_accept' || $action eq 'alliance_decline') ? qw(character_id invitation_id)
             : ($action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') ? qw(character_id target_character_id permission)
+            : $action eq 'alliance_disband' ? qw(character_id alliance_id disposition)
+            : ($action eq 'alliance_contribute_public' || $action eq 'alliance_contribution_list') ? qw(character_id alliance_id)
+            : $action eq 'alliance_contribution_offer' ? qw(character_id alliance_id name)
+            : $action =~ /\Aalliance_contribution_(?:accept|decline|cancel)\z/ ? qw(character_id alliance_id offer_id)
             : $action eq 'change' ? qw(web_password game_username game_password)
             : $action eq 'request_email' ? qw(email web_password)
             : $action eq 'verify_email' ? qw(token)
@@ -499,7 +531,9 @@ sub handle ($self, $tx, $req) {
         || $action eq 'alliance_invite' || $action eq 'alliance_invitations'
         || $action eq 'alliance_accept' || $action eq 'alliance_decline'
         || $action eq 'alliance_leave' || $action eq 'alliance_remove' || $action eq 'alliance_transfer'
-        || $action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke') {
+        || $action eq 'alliance_permission_grant' || $action eq 'alliance_permission_revoke'
+        || $action eq 'alliance_disband' || $action eq 'alliance_contribute_public'
+        || $action =~ /\Aalliance_contribution_(?:list|offer|accept|decline|cancel)\z/) {
         $accounts->$action($token, $fields, $cb);
     }
     elsif ($action eq 'change') {

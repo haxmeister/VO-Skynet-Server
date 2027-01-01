@@ -26,12 +26,13 @@ $db->do('DROP INDEX characters_legacy_name');
 $db->do('ALTER TABLE characters DROP COLUMN retired_at');
 $db->do('DROP INDEX characters_vo_id');
 $db->do('ALTER TABLE characters DROP COLUMN vo_character_id');
+$db->do('DROP TABLE alliance_asteroid_offers');
 $db->do('PRAGMA user_version = 12');
 $worker->close;
 $worker = Skynet::Database::Worker->new($path);
 $accounts = $worker->{accounts};
 $db = $worker->{dbh};
-is($db->selectrow_array('PRAGMA user_version'), 22, 'version 12 upgraded');
+is($db->selectrow_array('PRAGMA user_version'), 23, 'version 12 upgraded');
 is($accounts->login_web({ username => 'OldWeb', password => $credentials{web_password} })->{result}{player_id}, $id, 'website account preserved');
 is($accounts->login({ username => 'OldGame', password => $credentials{game_password} })->{result}{player}{id}, $id, 'game account preserved');
 

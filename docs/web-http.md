@@ -173,6 +173,13 @@ allow CORS. Requests use exact paths without query strings.
 | POST | /api/alliance/leave | character_id |
 | POST | /api/alliance/remove | character_id, target_character_id |
 | POST | /api/alliance/transfer | character_id, target_character_id |
+| POST | /api/alliance/disband | character_id, alliance_id, disposition |
+| POST | /api/alliance/contribute-public | character_id, alliance_id |
+| POST | /api/alliance/contribution-list | character_id, alliance_id |
+| POST | /api/alliance/contribution-offer | character_id, alliance_id, name |
+| POST | /api/alliance/contribution-accept | character_id, alliance_id, offer_id |
+| POST | /api/alliance/contribution-decline | character_id, alliance_id, offer_id |
+| POST | /api/alliance/contribution-cancel | character_id, alliance_id, offer_id |
 | POST | /api/alliance/permission-grant | character_id, target_character_id, permission |
 | POST | /api/alliance/permission-revoke | character_id, target_character_id, permission |
 | POST | /api/account/game-credentials | web_password, game_username, game_password |
@@ -303,6 +310,41 @@ non-administrator, 404 for an unrelated target, or 409 for self-transfer
 or a pending membership change. Both affected characters' live
 membership and standing access are refreshed when the worker settles.
 Transfer is available only through the authenticated website API.
+
+### Asteroid contributions and disbanding
+
+These actions are available only through the authenticated website API.
+All require ownership of the selected character, current alliance
+administration, and the ID of the alliance shown when the action was
+confirmed. A stale alliance ID returns 409.
+
+Contribute-public copies missing private scans into the public collection
+and returns HTTP 200 with a numeric `copied` count. Existing records in
+either collection are not overwritten.
+
+Contribution-offer takes the receiving alliance's exact name and returns
+HTTP 200 with an empty result. It does not copy data. Contribution-list
+returns `offers`, with each entry containing `id`, `source_name`,
+`target_name`, `state` (pending, accepted, declined or cancelled),
+`direction` (incoming or outgoing), and `copied`. Only administrators
+of the two alliances can see an offer.
+
+Contribution-accept requires the receiving administrator. It copies
+missing scans from the sending alliance's current collection and returns
+the `copied` count. Contribution-decline requires the receiver;
+contribution-cancel requires the sender. Both return empty results.
+A non-administrator gets 403, an unknown or inaccessible offer or
+target gets 404, and a duplicate pending offer gets 409.
+
+Disband requires a sole-member alliance and `disposition` of
+`public` or `discard`. Pending incoming or outgoing offers must be
+resolved first; other members or pending offers cause 409. Public copies
+missing scans before the private records are removed. Discard does not
+copy any data. Both return HTTP 200 with the `copied` count and clear
+the live character's alliance membership. The alliance's standings,
+warranties, invitations, grants and offers are deleted. Existing public
+data, copied data in other alliances, and the character are retained.
+
 
 Permission grant and revoke use the same fields and rules as the
 [game alliance API](api.md#alliancepermission_grant). Only the

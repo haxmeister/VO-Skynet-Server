@@ -77,7 +77,7 @@ should retain its value. These are temporary development operations.
 
 Do not point the server at an old Flyboy database. The worker refuses to
 initialize a database that is not empty or marked as a supported Skynet
-database. Version 1 through 21 Skynet databases are migrated to version 22
+database. Version 1 through 22 Skynet databases are migrated to version 23
 automatically, preserving the counter, accounts, characters, alliances,
 invitations, permission grants, and any imported asteroid data. Version 6
 uses the same asteroid tables for public and alliance-owned records.
@@ -109,6 +109,8 @@ client sends its current faction and guild at login; the website uses
 the actual VO faction colors and displays the guild tag before the
 name. Unknown data is left blank, and older clients do not erase known
 appearance data.
+Version 23 adds persistent asteroid contribution offers between alliances.
+Existing asteroid and alliance records are unchanged by the upgrade.
 Presence and sightings themselves
 are temporary and are not stored in SQLite.
 The worker restricts database files to the owner.
@@ -151,8 +153,8 @@ the Skynet and VO IDs. Removal is permanent. It ends any game sessions
 for that character, removes its database record, character settings,
 alliance membership, permission grants and pending invitations (both
 sent and received). Other characters and account-wide settings remain
-unchanged. An alliance administrator must transfer leadership before
-removal.
+unchanged. An alliance administrator must transfer leadership or disband the
+sole-member alliance before removal.
 
 When the same VO character logs in again, Skynet creates a new record
 with a fresh Skynet ID, default character settings and no alliance.
@@ -202,6 +204,11 @@ characters in other alliances and declined without leaving. Members can view the
 and leave; administrators can remove other members and manage their
 individual permissions. Administrators can transfer authority to another
 member through the website, then leave as a regular member.
+Administrators may contribute their private asteroid scans to the public
+collection or offer them to another alliance. The receiving administrator
+must accept before any private data is copied. Existing scans are never
+overwritten. A sole administrator may disband the alliance after resolving
+pending offers, choosing to publish or discard the remaining private scans.
 The **Settings** view allows players to change account-wide and
 per-character plugin preferences. Each change is saved immediately and
 connected game plugins refresh their settings. The game displays that use

@@ -323,10 +323,14 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
     for my $field (@required_fields) {
         my $value = $params->{$field};
         if ($field eq 'name') {
-            return $callback->(_error($operation eq 'alliance.create'
+            return $callback->(_error($operation eq 'alliance.create' || $operation eq 'private.alliance.contribution_offer'
                 ? 'Alliance name must be nonblank and at most 64 characters' : 'Character name required'))
                 unless defined($value) && !ref($value) && $value =~ /\S/
-                    && ($operation ne 'alliance.create' || length($value) <= 64);
+                    && ($operation !~ /(?:alliance\.create|contribution_offer)\z/ || length($value) <= 64);
+        }
+        elsif ($field eq 'disposition') {
+            return $callback->(_error('Invalid disband disposition'))
+                unless defined($value) && !ref($value) && $value =~ /\A(?:public|discard)\z/;
         }
         elsif ($field eq 'permission') {
             return $callback->(_error('Invalid permission'))
@@ -350,7 +354,8 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
     # membership. The existing worker methods enforce the selected identity.
     my $permission_change = $operation =~ /\Aalliance\.permission_(?:grant|revoke)\z/;
     my $transfer = $operation eq 'private.alliance.transfer';
-    if (!$transfer && !$permission_change && $operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
+    my $disband = $operation eq 'private.alliance.disband';
+    if (!$disband && !$transfer && !$permission_change && $operation !~ /\Aalliance\.(?:create|accept|leave|remove)\z/) {
         return $self->_request($operation, { %identity, %fields }, $respond);
     }
 
@@ -358,7 +363,7 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
     # must not interfere with another player's alliance delivery.
     # Removal must first prove the caller administers the target's alliance,
     # not merely owns the selected character. Never pause an unrelated target.
-    my $preflight = ($operation eq 'alliance.remove' || $permission_change || $transfer) ? 'alliance.status' : 'account.character_select';
+    my $preflight = ($operation eq 'alliance.remove' || $permission_change || $transfer || $disband) ? 'alliance.status' : 'account.character_select';
     return $self->_request($preflight, \%identity, sub ($owned) {
         my $current = $self->_session($token, 0);
         return $callback->(_error('Website login required'))
@@ -379,6 +384,15 @@ sub _alliance_operation ($self, $token, $params, $callback, $operation, @require
             return $callback->(_error('Target is not a member of this alliance'))
                 unless grep { $_->{id} == $affected_id && $_->{role} eq 'member' } @{ $owned->{result}{members} };
             $current_alliance = $alliance->{id};
+        }
+        elsif ($disband) {
+            my $alliance = $owned->{result}{alliance};
+            return $callback->(_error('Alliance administrator required'))
+                unless $alliance && $alliance->{role} eq 'administrator';
+            return $callback->(_error('Alliance membership changed; refresh'))
+                unless $alliance->{id} == $fields{alliance_id};
+            return $callback->(_error('Transfer administration before disbanding'))
+                if @{ $owned->{result}{members} } != 1;
         }
         elsif ($operation eq 'alliance.leave') {
             return $callback->(_error('Character is not in an alliance'))
@@ -465,6 +479,30 @@ sub alliance_remove ($self, $token, $params, $callback) {
 
 sub alliance_transfer ($self, $token, $params, $callback) {
     return $self->_alliance_operation($token, $params, $callback, 'private.alliance.transfer', 'target_character_id');
+}
+
+# Destructive and contribution actions are website-only and require the
+# alliance ID the administrator saw before confirming.
+sub alliance_disband ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.disband', 'alliance_id', 'disposition');
+}
+sub alliance_contribute_public ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribute_public', 'alliance_id');
+}
+sub alliance_contribution_list ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribution_list', 'alliance_id');
+}
+sub alliance_contribution_offer ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribution_offer', 'alliance_id', 'name');
+}
+sub alliance_contribution_accept ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribution_accept', 'alliance_id', 'offer_id');
+}
+sub alliance_contribution_decline ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribution_decline', 'alliance_id', 'offer_id');
+}
+sub alliance_contribution_cancel ($self, $token, $params, $callback) {
+    return $self->_alliance_operation($token, $params, $callback, 'private.alliance.contribution_cancel', 'alliance_id', 'offer_id');
 }
 
 sub alliance_permission_grant ($self, $token, $params, $callback) {

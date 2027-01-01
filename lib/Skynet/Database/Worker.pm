@@ -33,7 +33,7 @@ sub new ($class, $path) {
     elsif ($application != 0x534B594E) { # "SKYN"
         die "Database is not a Skynet database\n";
     }
-    elsif ($version < 1 || $version > 22) {
+    elsif ($version < 1 || $version > 23) {
         die "Unsupported Skynet database version: $version\n";
     }
     # Account hashes are private, including in a migrated development database.
@@ -209,6 +209,12 @@ sub new ($class, $path) {
         $dbh->do('PRAGMA user_version = 22');
         $dbh->commit;
     }
+    if ($version < 23) {
+        $dbh->begin_work;
+        Skynet::Database::Alliance->create_contribution_schema($dbh);
+        $dbh->do('PRAGMA user_version = 23');
+        $dbh->commit;
+    }
     my $alliances = Skynet::Database::Alliance->new($dbh);
     # Check that the expected row exists before reporting readiness.
     my $self = bless {
@@ -230,6 +236,7 @@ sub new ($class, $path) {
     $dbh->selectrow_array('SELECT asteroid_id, ore, percentage FROM asteroid_ores LIMIT 0');
     $dbh->selectrow_array('SELECT alliance_id, vo_character_id, name, standing, note, warranty_expires_at FROM alliance_standings LIMIT 0');
     $dbh->selectrow_array('SELECT standing_revision FROM alliances LIMIT 0');
+    $dbh->selectrow_array('SELECT id, source_id, target_id, state, copied FROM alliance_asteroid_offers LIMIT 0');
     $dbh->selectrow_array('SELECT player_id, name, value FROM player_settings LIMIT 0');
     $dbh->selectrow_array('SELECT character_id, name, value FROM character_settings LIMIT 0');
     return $self;
@@ -331,6 +338,13 @@ sub execute ($self, $request) {
         'alliance.leave' => ['alliances', 'leave'],
         'alliance.remove' => ['alliances', 'remove'],
         'private.alliance.transfer' => ['alliances', 'transfer'],
+        'private.alliance.disband' => ['alliances', 'disband'],
+        'private.alliance.contribute_public' => ['alliances', 'contribute_public'],
+        'private.alliance.contribution_list' => ['alliances', 'contribution_list'],
+        'private.alliance.contribution_offer' => ['alliances', 'contribution_offer'],
+        'private.alliance.contribution_accept' => ['alliances', 'contribution_accept'],
+        'private.alliance.contribution_decline' => ['alliances', 'contribution_decline'],
+        'private.alliance.contribution_cancel' => ['alliances', 'contribution_cancel'],
         'alliance.permission_grant' => ['alliances', 'permission_grant'],
         'alliance.permission_revoke' => ['alliances', 'permission_revoke'],
     );
