@@ -829,7 +829,8 @@ authorization attempt.
 ### sighting.access
 
 A game login on a server with automatic sightings adds
-`sighting_live: 1` to the login result. Request both sighting grants
+`sighting_live: 1` to the login result. Servers that support batched
+reports also advertise `sighting_batch: 1`. Request both sighting grants
 after login. No alliance or character ID is needed in the request.
 
 ```json
@@ -899,6 +900,27 @@ before requesting presence or reporting a sighting. A sighting is a report from 
 about the observed character. No Skynet account for that character is
 required. Reports are not stored and do not change presence locations.
 
+### sighting.report_batch
+
+The same permission and sector rules as `sighting.report` apply.
+Send 1–64 observed players, each with a unique `vo_character_id`
+and name. A single invalid contact rejects the whole request.
+Optional `faction_id` (1–3) and `guild_tag` (up to 32 characters)
+are display hints also accepted by `sighting.report`.
+
+```json
+{"action":"sighting.report_batch","sector":5597,"players":[{"vo_character_id":12345,"name":"Visiting Pilot","faction_id":3,"guild_tag":"TAG"},{"vo_character_id":12346,"name":"Another Pilot"}]}
+```
+
+```json
+{"action":"sighting.report_batch_result","ok":1}
+```
+
+The server checks permissions once per batch, then sends the normal
+`sighting.reported` event for each contact to authorized receivers.
+The game client renews confirmed sightings about every 10 seconds;
+receivers drop sightings after 30 seconds without confirmation.
+
 ### sighting.reported
 
 This is a server-pushed event, not an RPC to call. Listen for it on a
@@ -914,7 +936,11 @@ provided in the report, identifies the observed character in VO.
 `observer` identifies the
 reporting Skynet character, and `reported_at` is the server's Unix
 time in seconds when it received the report. The server determines
-the alliance, observer and sector label. This event may arrive while
+the alliance, observer and sector label. Optional `faction_id`
+and `guild_tag` describe the observed character, not the reporter.
+When known, `sector_faction_id` comes from the observer's last
+presence report. These fields are display hints, not grants.
+This event may arrive while
 a client is waiting for an RPC reply. There is no replay or historical
 sighting query yet.
 

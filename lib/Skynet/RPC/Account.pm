@@ -111,7 +111,7 @@ sub _set_identity ($self, $target, $result) {
     return {
         player => $target->player->as_hash,
         character => $target->character ? $target->character->as_hash : undef,
-        ($state->{game_session} ? (presence_live => 1, sighting_live => 1) : ()),
+        ($state->{game_session} ? (presence_live => 1, sighting_live => 1, sighting_batch => 1) : ()),
     };
 }
 

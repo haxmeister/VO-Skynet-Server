@@ -94,6 +94,7 @@ sub login ($user, $name = undef, $id = undef) {
     my $reply = call($p, 'account.login', username => $user, password => 'x', %game);
     ok($reply->{ok}, "$user logged in");
     is($reply->{sighting_live}, 1, 'game login advertises sighting access') if defined $name;
+    is($reply->{sighting_batch}, 1, 'game login advertises batch reports') if defined $name;
     ok(call($p, 'account.character_select', character_id => $id)->{ok}, 'desktop character selected') if defined $id;
     return $p;
 }
@@ -173,6 +174,26 @@ no_sighting($other, 'other alliance receives nothing');
 no_sighting($alt, 'unallied alternate receives nothing');
 no_sighting($guest, 'guest receives nothing');
 
+my $batch_players = [{ name => 'Batch One', vo_character_id => 1234, faction_id => 1, guild_tag => 'TAG' },
+    { name => 'Batch Two', vo_character_id => 5678 }];
+ok(!call($member, 'sighting.report_batch', sector => 5597,
+    players => [$batch_players->[0], { name => 'Invalid' }])->{ok}, 'invalid batch rejected as a whole');
+no_sighting($founder, 'bad batch never partially broadcast');
+ok(!call($desk, 'sighting.report_batch', sector => 5597, players => $batch_players)->{ok},
+    'desktop cannot report a batch');
+ok(call($member, 'presence.update', sector => 5597, sector_faction_id => 3)->{ok},
+    'report sector alignment');
+ok(call($member, 'sighting.report_batch', sector => 5597, players => $batch_players)->{ok},
+    'valid batch accepted');
+for my $peer ($member, $founder, $desk) {
+    got_sighting($peer, { %$event, %{ $batch_players->[0] }, sector_faction_id => 3 },
+        'first batched sighting includes observed appearance and sector faction');
+    got_sighting($peer, { %$event, %{ $batch_players->[1] }, sector_faction_id => 3 },
+        'second batched sighting uses legacy event format');
+}
+no_sighting($other, 'batch remains inside alliance');
+ok(call($member, 'presence.update', sector => 5597)->{ok}, 'clear optional sector metadata');
+
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'sighting_receive')->{ok},
     'receive permission revoked');
 ok(call($member, 'sighting.report', name => 'Second', sector => 5597)->{ok}, 'receive revocation does not block reporting');
@@ -183,6 +204,7 @@ no_sighting($member, 'revoked sender receives no echo');
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'sighting_report')->{ok},
     'report permission revoked');
 ok(!call($member, 'sighting.report', name => 'Denied', sector => 5597)->{ok}, 'revoked reporter refused');
+ok(!call($member, 'sighting.report_batch', sector => 5597, players => $batch_players)->{ok}, 'revoked reporter cannot batch');
 no_sighting($founder, 'denied report never broadcast');
 ok(call($founder, 'alliance.permission_revoke', target_character_id => 2, permission => 'presence_read')->{ok},
     'presence reading revoked');
