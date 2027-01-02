@@ -692,8 +692,15 @@ Required `sector`: positive numeric sector ID (up to 2147483647),
 or null when there is no known sector. Send on entering or leaving a
 sector, not on every frame.
 
+Optional `sector_faction_id`: a positive numeric faction ID (up to
+2147483647) reported by the game for its current sector. Omit it or
+send null if unknown. Send it with a known sector only. This value
+is for display, not access control. It may arrive in a follow-up
+update for the same sector once the game has loaded it. A report
+without this field clears the previous faction value.
+
 ```json
-{"action":"presence.update","sector":5597}
+{"action":"presence.update","sector":5597,"sector_faction_id":3}
 ```
 
 ```json
@@ -731,6 +738,9 @@ Each row describes a character that is currently connected in game.
 `sector` and `updated_at` (server Unix time in seconds) may be null
 if there is no location or report yet. When the sector is known, the
 reply includes `sector_name`, `system_id`, and `system_name`.
+If the reporting client supplied a sector faction, the row also
+includes `sector_faction_id`. A live presence snapshot or delta uses
+the same row fields.
 Unmapped locations have numeric labels. Characters are ordered by
 name, then ID.
 

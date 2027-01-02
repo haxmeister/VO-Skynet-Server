@@ -350,9 +350,9 @@ sub invalidate_standing_access ($self, $id) {
 }
 
 # Keep the last reported in-game sector on its owning connection, not in SQLite.
-sub record_location ($self, $client, $sector) {
+sub record_location ($self, $client, $sector, $faction = undef) {
     $client->data->{location} = {
-        sector => $sector, updated_at => time, sequence => ++$self->{location_sequence},
+        sector => $sector, sector_faction_id => $faction, updated_at => time, sequence => ++$self->{location_sequence},
     };
     $self->presence->refresh;
 }
@@ -374,6 +374,8 @@ sub alliance_presence ($self, $alliance) {
         $seen{$character->id} = {
             %{ $character->display_identity },
             sector => $sector, updated_at => $location->{updated_at}, sequence => $sequence,
+            (defined($sector) && defined($location->{sector_faction_id})
+                ? (sector_faction_id => $location->{sector_faction_id}) : ()),
             (defined($sector) ? (sector_name => Skynet::Sector::label($sector),
                 system_id => $system, system_name => Skynet::Sector::system_name($system) // "System $system") : ()),
         };

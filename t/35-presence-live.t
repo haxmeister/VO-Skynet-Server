@@ -84,6 +84,7 @@ sub delta ($peer, $id, $sector, $removed = 0) {
         is($event->{character}{id}, $id, 'row identity');
         is($event->{character}{sector}, $sector, 'effective sector');
     }
+    return $event;
 }
 sub invalidated ($peer, $retry) {
     my $event = shift(@{ $peer->{events} }) // receive($peer);
@@ -101,18 +102,25 @@ delta($founder, 2, undef); # online before first sector report
 my $other = login('Other', 'Other');
 subscribe($other, 3);
 quiet($founder, 'other alliance login is private');
-ok(call($member, 'presence.update', sector => 5597)->{ok}, 'report own location');
-delta($founder, 2, 5597);
-subscribe($member, 1, 2);
+ok(call($member, 'presence.update', sector => 5597, sector_faction_id => 3)->{ok}, 'report own location and sector faction');
+is(delta($founder, 2, 5597)->{character}{sector_faction_id}, 3, 'delta includes sector faction');
+is(subscribe($member, 1, 2)->{characters}[1]{sector_faction_id}, 3, 'snapshot includes sector faction');
+ok(!call($member, 'presence.update', sector => 5597, sector_faction_id => 'bad')->{ok},
+    'reject invalid faction');
+ok(!call($member, 'presence.update', sector => undef, sector_faction_id => 3)->{ok},
+    'reject faction for unknown location');
+quiet($founder, 'invalid updates do not alter location');
+
 my $second = login('Member', 'Member');
 quiet($founder, 'duplicate login does not change effective location');
 quiet($member, 'duplicate login emits no event to member');
 ok(call($second, 'presence.update', sector => 6)->{ok}, 'second session reports a newer location');
-delta($founder, 2, 6);
-delta($member, 2, 6);
+ok(!exists(delta($founder, 2, 6)->{character}{sector_faction_id}), 'legacy update uses unknown faction');
+ok(!exists(delta($member, 2, 6)->{character}{sector_faction_id}), 'no stale faction in another session');
+
 close $second->{socket};
-delta($founder, 2, 5597);
-delta($member, 2, 5597);
+is(delta($founder, 2, 5597)->{character}{sector_faction_id}, 3, 'fallback restores location faction');
+is(delta($member, 2, 5597)->{character}{sector_faction_id}, 3, 'fallback restores faction for all viewers');
 quiet($other, 'other alliance did not see any locations');
 my $desk = login('Member');
 ok(call($desk, 'account.character_select', character_id => 4)->{ok}, 'desktop selects character');

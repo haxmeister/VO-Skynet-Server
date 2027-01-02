@@ -14,7 +14,13 @@ sub rpc_update ($self, $client, $message) {
         unless exists($message->{sector}) && (!defined($sector)
             || (!ref($sector) && $sector =~ /\A[1-9][0-9]{0,9}\z/ && $sector <= 2147483647));
     $sector = 0 + $sector if defined $sector;
-    $self->{server}->record_location($client, $sector);
+    my $faction = $message->{sector_faction_id};
+    # Optional display metadata; never use it to grant access or infer identity.
+    return $self->_reply($client, $action, ok => 0, error => 'Invalid sector faction ID')
+        if defined($faction) && (!defined($sector) || ref($faction)
+            || $faction !~ /\A[1-9][0-9]{0,9}\z/ || $faction > 2147483647);
+    $faction = 0 + $faction if defined $faction;
+    $self->{server}->record_location($client, $sector, $faction);
     return if $client->is_closed;
     $self->_reply($client, $action, ok => 1, sector => $sector);
 }
